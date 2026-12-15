@@ -21,12 +21,17 @@ Release blockers (owner decision: cannot release before these land):
 5. **Configurable general keybinds** — nav hardcoded; voice keybinds are
    configurable. Upstream: d5c36254 (#1857) incl. keybind layer.
 6. **Discover stub on native** — iframe on web, stub on native.
-7. **Small items batch**: managed roles + bot default permissions (1684c40e
-   #204), transfer group ownership (60ec3430 #1263), mark server folder as
-   read (4c1493ea #1802), font scaling in accessibility.
-8. **Onboarding partial** — no early-access/notification-rationale sheets.
+7. **Onboarding partial** — no early-access/notification-rationale sheets.
 
 ## Verified present (do not redo)
+
+Small-items parity batch (e9dd621): managed roles are identified and cannot
+be deleted in the role editor, bot default permissions use the keymap
+permission editor, group ownership can be transferred from group settings,
+unread server folders expose mark-as-read, and accessibility font scaling is
+implemented as a composable MediaQuery scaler. `project/lib/src/ui/font_scale.dart`
+documents the one-line root `app.dart` integration point because that file is
+owned by parallel work.
 
 Voice incl. real PTT/PTM with desktop global keybind capture, voice
 messages with waveform (ahead of web), quick switcher, timed mutes wired
