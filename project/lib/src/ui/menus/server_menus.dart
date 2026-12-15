@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
+import '../../api/notification_settings.dart';
 import '../../api/permissions.dart';
 import '../../router.dart';
 import '../../state/server_ordering.dart';
@@ -59,7 +60,9 @@ List<MenuItem> serverMenu(BuildContext context, String serverId) {
         Perm.manageServer,
         Perm.manageWebhooks,
       ].any((p) => store.canInServer(serverId, p));
-  final level = settings.notifFor('server', serverId) ?? 'mention';
+  final level =
+      store.notificationPreferenceFor('server', serverId) ??
+      NotificationSetting.mentions;
 
   Widget radio(bool on) => Builder(
     builder: (c) => Icon(
@@ -69,8 +72,7 @@ List<MenuItem> serverMenu(BuildContext context, String serverId) {
     ),
   );
   void setLevel(String v) {
-    settings.setNotif('server', serverId, v);
-    store.refresh();
+    store.setNotificationPreference('server', serverId, v);
   }
 
   final mute = notificationMenu(context, store, 'server', serverId).first;
@@ -128,20 +130,20 @@ List<MenuItem> serverMenu(BuildContext context, String serverId) {
         MenuItem.button(
           tr('All Messages'),
           icon: Icons.notifications_active_outlined,
-          trailing: radio(level == 'all'),
-          onTap: () => setLevel('all'),
+          trailing: radio(level == NotificationSetting.allMessages),
+          onTap: () => setLevel(NotificationSetting.allMessages),
         ),
         MenuItem.button(
           tr('Mentions Only'),
           icon: Icons.alternate_email,
-          trailing: radio(level == 'mention'),
-          onTap: () => setLevel('mention'),
+          trailing: radio(level == NotificationSetting.mentions),
+          onTap: () => setLevel(NotificationSetting.mentions),
         ),
         MenuItem.button(
           tr('None'),
           icon: Icons.notifications_off_outlined,
-          trailing: radio(level == 'none'),
-          onTap: () => setLevel('none'),
+          trailing: radio(level == NotificationSetting.none),
+          onTap: () => setLevel(NotificationSetting.none),
         ),
       ],
     ),

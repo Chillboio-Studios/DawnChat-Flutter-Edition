@@ -166,6 +166,38 @@ class ApiClient {
   Future<dynamic> delete(String path, {Object? body}) =>
       request('DELETE', path, body: body);
 
+  Future<Map<String, dynamic>> fetchChannelNotificationSettings(
+    String channelId,
+  ) async => ((await get('/channels/$channelId/notifications')) as Map)
+      .cast<String, dynamic>();
+
+  Future<Map<String, dynamic>> fetchServerNotificationSettings(
+    String serverId,
+  ) async => ((await get('/servers/$serverId/notifications')) as Map)
+      .cast<String, dynamic>();
+
+  Future<void> setChannelNotificationSettings(
+    String channelId, {
+    String? preference,
+    String? mutedUntil,
+  }) async {
+    await put('/channels/$channelId/notifications', {
+      'preference': ?preference,
+      'muted_until': ?mutedUntil,
+    });
+  }
+
+  Future<void> setServerNotificationSettings(
+    String serverId, {
+    String? preference,
+    String? mutedUntil,
+  }) async {
+    await put('/servers/$serverId/notifications', {
+      'preference': ?preference,
+      'muted_until': ?mutedUntil,
+    });
+  }
+
   /// Uploads to the files service and returns the file id.
   Future<String> uploadFile(
     String tag,

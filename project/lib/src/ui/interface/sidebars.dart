@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
+import '../../api/notification_settings.dart';
 import '../../api/permissions.dart';
 import '../../router.dart';
 import '../../state/channel_ordering.dart';
@@ -47,29 +48,28 @@ Future<void> showNotificationOptions(
   String id,
 ) {
   final store = context.read<ClientStore>();
-  final s = store.settings;
   return showDialog<void>(
     context: context,
-    builder: (c) => StatefulBuilder(
-      builder: (c, set) {
-        final level = s.notifFor(kind, id);
-        final muted = s.isMuted(kind, id);
-        void apply(VoidCallback fn) {
-          fn();
-          store.refresh();
-          set(() {});
-        }
+    builder: (c) => AnimatedBuilder(
+      animation: store,
+      builder: (c, _) {
+        final level = store.notificationPreferenceFor(kind, id);
+        final muted = store.isNotificationMuted(kind, id);
 
         Widget mute(String label, Duration? d) => ListTile(
           dense: true,
           title: Text(tr(label)),
-          onTap: () => apply(
-            () => s.setMute(
-              kind,
-              id,
-              d == null ? -1 : DateTime.now().add(d).millisecondsSinceEpoch,
-            ),
-          ),
+          onTap: () {
+            if (d == null) {
+              store.setNotificationPreference(
+                kind,
+                id,
+                NotificationSetting.none,
+              );
+            } else {
+              store.setNotificationMuteUntil(kind, id, DateTime.now().add(d));
+            }
+          },
         );
 
         return AlertDialog(
@@ -81,7 +81,13 @@ Future<void> showNotificationOptions(
               children: [
                 RadioGroup<String?>(
                   groupValue: level,
-                  onChanged: (v) => apply(() => s.setNotif(kind, id, v)),
+                  onChanged: (v) {
+                    store.setNotificationPreference(
+                      kind,
+                      id,
+                      v ?? NotificationSetting.mentions,
+                    );
+                  },
                   child: Column(
                     children: [
                       RadioListTile<String?>(
@@ -90,15 +96,15 @@ Future<void> showNotificationOptions(
                       ),
                       RadioListTile<String?>(
                         title: Text(tr('All Messages')),
-                        value: 'all',
+                        value: NotificationSetting.allMessages,
                       ),
                       RadioListTile<String?>(
                         title: Text(tr('Mentions Only')),
-                        value: 'mention',
+                        value: NotificationSetting.mentions,
                       ),
                       RadioListTile<String?>(
                         title: Text(tr('None')),
-                        value: 'none',
+                        value: NotificationSetting.none,
                       ),
                     ],
                   ),
@@ -109,11 +115,14 @@ Future<void> showNotificationOptions(
                     dense: true,
                     title: Text(tr('Unmute')),
                     leading: const Icon(Icons.notifications_active_outlined),
-                    onTap: () => apply(() => s.setMute(kind, id, null)),
+                    onTap: () {
+                      store.clearNotificationMute(kind, id);
+                    },
                   )
                 else ...[
                   mute('Mute for 15 minutes', const Duration(minutes: 15)),
                   mute('Mute for 1 hour', const Duration(hours: 1)),
+                  mute('Mute for 3 hours', const Duration(hours: 3)),
                   mute('Mute for 8 hours', const Duration(hours: 8)),
                   mute('Mute for 24 hours', const Duration(hours: 24)),
                   mute('Mute until I turn it back on', null),
@@ -539,7 +548,6 @@ class ServerSidebar extends StatelessWidget {
       await showCreateCategory(context, serverId);
     }
   }
-
 }
 
 /// Server overflow menu shown as a bottom sheet — shared by the desktop

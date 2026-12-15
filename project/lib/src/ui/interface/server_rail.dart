@@ -315,9 +315,8 @@ class _ServerRailState extends State<ServerRail> {
     Widget serverEntry(String serverId, {String? parent}) {
       final s = store.servers[serverId]!;
       final chs = store.channelsOfServer(serverId);
-      final muted = settings.isMuted('server', serverId);
-      final unread =
-          chs.any((c) => store.isUnread(c['_id'] as String)) && !muted;
+      final muted = store.isServerMuted(serverId);
+      final unread = chs.any((c) => store.isUnread(c['_id'] as String));
       final mentions = chs.fold<int>(
         0,
         (a, c) => a + store.mentionCount(c['_id'] as String),
@@ -468,11 +467,9 @@ class _ServerRailState extends State<ServerRail> {
                 ),
       );
       final unread = e.servers.any(
-        (sid) =>
-            !settings.isMuted('server', sid) &&
-            store
-                .channelsOfServer(sid)
-                .any((c) => store.isUnread(c['_id'] as String)),
+        (sid) => store
+            .channelsOfServer(sid)
+            .any((c) => store.isUnread(c['_id'] as String)),
       );
       final holdsSelected = e.servers.contains(target.serverId);
       final colour = f.colour == null ? null : parseColour(f.colour!);

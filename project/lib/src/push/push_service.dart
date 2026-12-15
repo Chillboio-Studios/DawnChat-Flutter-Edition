@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../api/client_store.dart';
+import '../api/notification_settings.dart';
 import '../core/i18n.dart';
 import '../state/settings_store.dart';
 import '../ui/widgets.dart';
@@ -386,7 +387,29 @@ class PushService extends ChangeNotifier {
   void _showFromPayload(String json) {
     try {
       final m = jsonDecode(json) as Map<String, dynamic>;
+      final message = (m['message'] as Map?)?.cast<String, dynamic>();
       final ch = m['channel'] as Map<String, dynamic>?;
+      if (message != null && message['channel'] is String) {
+        if (!store.shouldNotifyForMessage(message)) {
+          return;
+        }
+      } else {
+        // Production web-push payloads are size-trimmed and may omit the
+        // message object. They still carry the channel id as `tag`, which is
+        // enough to enforce the two absolute suppressions (mute / None);
+        // mention-only evaluation needs the full message and is left to the
+        // gateway path where that object is available.
+        final channelId =
+            (ch?['_id'] as String?) ??
+            (m['tag'] is String && (m['tag'] as String).isNotEmpty
+                ? m['tag'] as String
+                : null);
+        if (channelId != null &&
+            (store.isMuted(channelId) ||
+                store.notifyLevel(channelId) == NotificationSetting.none)) {
+          return;
+        }
+      }
       final title =
           (m['title'] as String?) ??
           (ch == null
@@ -452,14 +475,10 @@ class PushService extends ChangeNotifier {
     if (e['type'] != 'Message') return;
     if (settings.desktopNotifications != 'allowed') return;
     final channel = e['channel'] as String;
-    if (e['author'] == store.userId) return;
     if (appInForeground && activeChannel == channel) return;
     final c = store.channels[channel];
     if (c == null) return;
-    final mentioned = (e['mentions'] as List?)?.contains(store.userId) ?? false;
-    if (store.isMuted(channel)) return;
-    final level = store.notifyLevel(channel);
-    if (level == 'none' || (level == 'mention' && !mentioned)) return;
+    if (!store.shouldNotifyForMessage(e)) return;
     final isServer = c['channel_type'] == 'TextChannel';
     final author = store.displayName(
       e['author'] as String?,

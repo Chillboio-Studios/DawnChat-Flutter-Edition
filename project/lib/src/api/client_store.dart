@@ -9,9 +9,11 @@ import '../core/css_colour.dart';
 import '../core/image_cache.dart';
 import '../core/json.dart';
 import '../core/links.dart';
+import '../core/timeout_tracker.dart';
 import '../state/server_ordering.dart';
 import '../state/settings_store.dart';
 import 'api_client.dart';
+import 'notification_settings.dart';
 import 'permissions.dart';
 import 'transport.dart';
 
@@ -37,11 +39,13 @@ Map<String, dynamic> _decodeEvent(String text) =>
 /// Holds all synced client state; the Dart equivalent of stoat.js `Client`.
 class ClientStore extends ChangeNotifier {
   ClientStore(this.settings, {String? host}) {
+    _notificationMuteTracker = ExpiryTracker(_notificationMutesExpired);
     _setHost(host);
     settings.onSyncQueued = _scheduleSyncSave;
   }
 
   Timer? _syncTimer;
+  late final ExpiryTracker _notificationMuteTracker;
 
   /// Downloads rail icons and avatars of people you talk to in parallel.
   void _prefetchImages() {
@@ -71,6 +75,7 @@ class ClientStore extends ChangeNotifier {
   }
 
   Future<void> _initialSync() async {
+    var fetched = false;
     try {
       final res = await api.post('/sync/settings/fetch', {
         'keys': SettingsStore.syncKeys,
@@ -83,8 +88,17 @@ class ClientStore extends ChangeNotifier {
           v[1] as String,
         );
       }
+      fetched = true;
       notifyListeners();
-      if (settings.syncQueue.isNotEmpty) _scheduleSyncSave();
+      if (settings.syncQueue.isNotEmpty) {
+        _scheduleSyncSave();
+      }
+    } catch (_) {}
+    if (!fetched) {
+      return;
+    }
+    try {
+      await _migrateLegacyNotificationSettings();
     } catch (_) {}
   }
 
@@ -100,6 +114,99 @@ class ClientStore extends ChangeNotifier {
       );
     } catch (_) {
       settings.syncQueue.addAll(p.payload.keys);
+    }
+  }
+
+  Future<void> _migrateLegacyNotificationSettings() async {
+    final uid = userId;
+    if (uid == null || _legacyNotificationMigrationRunning) {
+      return;
+    }
+    final key = 'notifications.backendMigrated.${host ?? dawnchatHost}.$uid';
+    if (settings.raw<bool>(key) == true) {
+      return;
+    }
+
+    final migrationToken = api.token;
+    _legacyNotificationMigrationRunning = true;
+    var complete = true;
+    try {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      for (final kind in const ['server', 'channel']) {
+        final levels = Map<String, dynamic>.from(
+          settings.raw<Map>('notif.$kind') ?? const {},
+        );
+        final mutes = Map<String, dynamic>.from(
+          settings.raw<Map>('mute.$kind') ?? const {},
+        );
+        final ids = <String>{...levels.keys, ...mutes.keys};
+        for (final id in ids) {
+          // The migration is fire-and-forget; abort rather than writing old
+          // account data if the user logs out or switches account mid-run.
+          if (userId != uid || api.token != migrationToken) {
+            return;
+          }
+          final known = kind == 'server'
+              ? servers.containsKey(id)
+              : channels.containsKey(id);
+          if (!known) {
+            continue;
+          }
+          final existing = notificationSettings.forTarget(kind, id);
+
+          // A backend row holding Mentions exists only to carry its mute:
+          // Mentions-without-mute is deleted as the inherit/default value, so
+          // it is not evidence of an explicit cross-device level choice.
+          final backendHasExplicitPreference =
+              existing != null &&
+              existing.preference != NotificationSetting.mentions;
+          String? preference = !backendHasExplicitPreference
+              ? switch (levels[id]) {
+                  'all' => NotificationSetting.allMessages,
+                  'mention' => NotificationSetting.mentions,
+                  'none' => NotificationSetting.none,
+                  _ => null,
+                }
+              : null;
+          final until = (mutes[id] as num?)?.toInt();
+          // Very old clients encoded an indefinite mute as the pseudo-level
+          // "muted" before mutes moved to their own map.
+          final legacyForeverMute = levels[id] == 'muted' && until == null;
+          String? mutedUntil;
+          if (until == -1 || legacyForeverMute) {
+            // Forever mutes are represented as preference None, so they can
+            // coexist with (and outlast) an already-synced timed mute.
+            if (existing?.preference != NotificationSetting.none) {
+              preference = NotificationSetting.none;
+            }
+          } else if (!((existing?.muteActive()) ?? false) &&
+              until != null &&
+              until > now) {
+            mutedUntil = DateTime.fromMillisecondsSinceEpoch(
+              until,
+              isUtc: true,
+            ).toUtc().toIso8601String();
+          }
+          if ((preference == null ||
+                  preference == NotificationSetting.mentions) &&
+              mutedUntil == null) {
+            continue;
+          }
+
+          final ok = await updateNotificationSettings(
+            kind,
+            id,
+            preference: preference,
+            mutedUntil: mutedUntil,
+          );
+          complete = complete && ok;
+        }
+      }
+    } finally {
+      _legacyNotificationMigrationRunning = false;
+    }
+    if (complete) {
+      settings.setRaw(key, true);
     }
   }
 
@@ -124,6 +231,11 @@ class ClientStore extends ChangeNotifier {
   final Map<String, Set<String>> typing = {};
   final Map<String, Json> unreads = {};
   final Map<String, Map<String, Json>> voiceStates = {};
+  final NotificationSettingsState notificationSettings =
+      NotificationSettingsState();
+  int _notificationMutationCounter = 0;
+  final Map<String, int> _notificationTargetVersions = {};
+  bool _legacyNotificationMigrationRunning = false;
 
   final _eventController = StreamController<Json>.broadcast();
   Stream<Json> get events => _eventController.stream;
@@ -281,6 +393,46 @@ class ClientStore extends ChangeNotifier {
   /// Notifies listeners after in-place mutation of cached maps.
   void refresh() => notifyListeners();
 
+  void _syncNotificationMuteTracker() {
+    _notificationMuteTracker.sync(notificationSettings.activeMuteExpiries());
+  }
+
+  String _notificationTargetKey(String kind, String id) => '$kind:$id';
+
+  int _bumpNotificationTarget(String kind, String id) {
+    final version = ++_notificationMutationCounter;
+    _notificationTargetVersions[_notificationTargetKey(kind, id)] = version;
+    return version;
+  }
+
+  void _invalidateNotificationTargets() {
+    _notificationMutationCounter++;
+    _notificationTargetVersions.clear();
+  }
+
+  (String, String)? _notificationEventTarget(Json event) {
+    final channel = event['channel'];
+    if (channel is String && channel.isNotEmpty) {
+      return ('channel', channel);
+    }
+    final server = event['server'];
+    if (server is String && server.isNotEmpty) {
+      return ('server', server);
+    }
+    return null;
+  }
+
+  void _notificationMutesExpired() {
+    final affected = notificationSettings.sweepExpiredTargets();
+    for (final (kind, id) in affected) {
+      _bumpNotificationTarget(kind, id);
+    }
+    _syncNotificationMuteTracker();
+    if (affected.isNotEmpty) {
+      notifyListeners();
+    }
+  }
+
   void _teardown() {
     _gwSub?.cancel();
     _gateway.close();
@@ -293,6 +445,9 @@ class ClientStore extends ChangeNotifier {
     typing.clear();
     unreads.clear();
     voiceStates.clear();
+    notificationSettings.clear();
+    _invalidateNotificationTargets();
+    _syncNotificationMuteTracker();
     ready = false;
     userId = null;
     api.token = null;
@@ -308,8 +463,21 @@ class ClientStore extends ChangeNotifier {
     notifyListeners();
     _gwSub?.cancel();
     _gwSub = _gateway.events.listen(_onGateway);
+    // Once any Ready field is requested, the gateway only sends the requested
+    // fields. Keep the default payload explicit while opting into the
+    // backend-synced notification settings extension.
+    final readyFields = [
+      'users',
+      'servers',
+      'channels',
+      'members',
+      'emojis',
+      'voice_states',
+      'policy_changes',
+      'notification_settings',
+    ].map((field) => 'ready=$field').join('&');
     _gateway.connect(
-      '${cfg.ws}/?version=1&format=json&token=${Uri.encodeQueryComponent(api.token!)}',
+      '${cfg.ws}/?version=1&format=json&token=${Uri.encodeQueryComponent(api.token!)}&$readyFields',
     );
   }
 
@@ -369,6 +537,9 @@ class ClientStore extends ChangeNotifier {
             m[p['id']] = (p as Map).cast<String, dynamic>();
           }
         }
+        notificationSettings.hydrate(e['notification_settings']);
+        _invalidateNotificationTargets();
+        _syncNotificationMuteTracker();
         // Unacknowledged policy changes arrive in the Ready payload.
         final pendingPolicies = e['policy_changes'] as List?;
         if (pendingPolicies != null && pendingPolicies.isNotEmpty) {
@@ -384,13 +555,30 @@ class ClientStore extends ChangeNotifier {
       case 'UserSettingsUpdate':
         for (final entry in ((e['update'] as Map?) ?? const {}).entries) {
           final v = entry.value;
-          if (v is List && v.length >= 2)
+          if (v is List && v.length >= 2) {
             settings.importSync(
               entry.key as String,
               (v[0] as num).toInt(),
               v[1] as String,
             );
+          }
         }
+      case 'NotificationSettingsUpdate':
+        if (e['user'] != userId) {
+          return;
+        }
+        final target = _notificationEventTarget(e);
+        if (target == null) {
+          return;
+        }
+        // Even a no-op event is authoritative for this target (it may be the
+        // echo of a write whose HTTP response was lost), so it must disarm any
+        // pending optimistic rollback before the state comparison below.
+        _bumpNotificationTarget(target.$1, target.$2);
+        if (!notificationSettings.applyUpdate(e)) {
+          return;
+        }
+        _syncNotificationMuteTracker();
       case 'Message':
         final ch = e['channel'] as String;
         final list = messages[ch];
@@ -639,23 +827,215 @@ class ClientStore extends ChangeNotifier {
     if (mentioned) (u['mentions'] as List).add(mid);
   }
 
-  bool isMuted(String channel) {
-    final c = channels[channel];
-    if (c == null) return false;
-    if (settings.isMuted('channel', channel)) return true;
-    final s = c['server'] as String?;
-    return s != null && settings.isMuted('server', s);
+  String? notificationPreferenceFor(String kind, String id) =>
+      notificationSettings.forTarget(kind, id)?.preference;
+
+  DateTime? notificationMuteUntil(String kind, String id) {
+    final setting = notificationSettings.forTarget(kind, id);
+    if (setting == null || !setting.muteActive()) {
+      return null;
+    }
+    return setting.muteExpiry;
   }
 
-  /// Effective notification level: all | mention | none.
-  String notifyLevel(String channel) {
-    final c = channels[channel];
-    final own = settings.notifFor('channel', channel);
-    if (own != null) return own;
-    final s = c?['server'] as String?;
-    if (s != null) return settings.notifFor('server', s) ?? 'mention';
-    return 'all';
+  bool isNotificationMuted(String kind, String id) =>
+      notificationSettings.forTarget(kind, id)?.muteActive() ?? false;
+
+  bool isServerMuted(String serverId) =>
+      isNotificationMuted('server', serverId);
+
+  NotificationSetting? _effectiveNotificationSetting(String channel) {
+    final direct = notificationSettings.channels[channel];
+    if (direct != null) {
+      return direct;
+    }
+    final server = channels[channel]?['server'] as String?;
+    return server == null ? null : notificationSettings.servers[server];
   }
+
+  bool isMuted(String channel) {
+    if (!channels.containsKey(channel)) {
+      return false;
+    }
+    return _effectiveNotificationSetting(channel)?.muteActive() ?? false;
+  }
+
+  /// Effective wire preference: AllMessages | Mentions | None.
+  ///
+  /// Cascade mirrors upstream's NotificationOptions.computeForChannel: a
+  /// channel override wins, then the server override, then the type default —
+  /// Mentions for server text channels, AllMessages for DMs, groups and saved
+  /// messages (matching the backend, which pushes every DM/group message).
+  String notifyLevel(String channel) {
+    final preference = _effectiveNotificationSetting(channel)?.preference;
+    if (preference != null) {
+      return preference;
+    }
+    final type = channels[channel]?['channel_type'];
+    if (type == 'DirectMessage' || type == 'Group' || type == 'SavedMessages') {
+      return NotificationSetting.allMessages;
+    }
+    return NotificationSetting.mentions;
+  }
+
+  /// Whether a message counts as mentioning the signed-in user using the
+  /// upstream semantics: direct user mentions, everyone/online flags, or a
+  /// mentioned role assigned to the user's member object.
+  bool messageMentionsUser(Json message) {
+    final uid = userId;
+    if (uid == null) {
+      return false;
+    }
+    final flags = (message['flags'] as Map?) ?? const {};
+    if (flags['com.dawnchat.flags.MentionsEveryone'] == true ||
+        flags['com.dawnchat.flags.MentionsOnline'] == true) {
+      return true;
+    }
+    if ((message['mentions'] as List?)?.contains(uid) ?? false) {
+      return true;
+    }
+    final roleMentions = (message['role_mentions'] as List?) ?? const [];
+    if (roleMentions.isEmpty) {
+      return false;
+    }
+    final server = channels[message['channel']]?['server'] as String?;
+    if (server == null) {
+      return false;
+    }
+    final assigned =
+        (members[server]?[uid]?['roles'] as List?)?.cast<String>() ??
+        const <String>[];
+    return roleMentions.any(assigned.contains);
+  }
+
+  /// Notification decision chain ported from upstream's NotificationsWorker:
+  /// own messages, blocked authors, muted targets and the effective
+  /// preference level, then the Busy/Focus presence suppressions.
+  bool shouldNotifyForMessage(Json message) {
+    final channel = message['channel'] as String?;
+    if (channel == null || !channels.containsKey(channel)) {
+      return false;
+    }
+    final author = message['author'];
+    if (author != null && author == userId) {
+      return false;
+    }
+    if (author is String && users[author]?['relationship'] == 'Blocked') {
+      return false;
+    }
+    // Sender-opted silent messages never notify; the backend already skips
+    // their push fanout, this covers the connected in-app path.
+    final flags = (message['flags'] as Map?) ?? const {};
+    if (flags['com.dawnchat.flags.SuppressNotifications'] == true) {
+      return false;
+    }
+    if (isMuted(channel)) {
+      return false;
+    }
+    final level = notifyLevel(channel);
+    if (level == NotificationSetting.none) {
+      return false;
+    }
+    final mentioned = messageMentionsUser(message);
+    if (level == NotificationSetting.mentions && !mentioned) {
+      return false;
+    }
+    final presence = me?['status']?['presence'];
+    if (presence == 'Busy' || (presence == 'Focus' && !mentioned)) {
+      return false;
+    }
+    return true;
+  }
+
+  Future<bool> updateNotificationSettings(
+    String kind,
+    String id, {
+    String? preference,
+    String? mutedUntil,
+  }) async {
+    if (kind != 'channel' && kind != 'server') {
+      throw ArgumentError.value(kind, 'kind');
+    }
+    if (preference != null &&
+        !NotificationSetting.validPreference(preference)) {
+      throw ArgumentError.value(preference, 'preference');
+    }
+    if (preference == null && mutedUntil == null) {
+      return false;
+    }
+
+    final previous = notificationSettings.forTarget(kind, id);
+    final resolvedPreference =
+        preference ?? previous?.preference ?? NotificationSetting.mentions;
+    final resolvedMute = mutedUntil == null
+        ? previous?.mutedUntil
+        : mutedUntil.isEmpty
+        ? null
+        : mutedUntil;
+    final changed = notificationSettings.setTarget(
+      kind,
+      id,
+      resolvedPreference,
+      resolvedMute,
+    );
+    final optimistic = notificationSettings.forTarget(kind, id);
+    final version = _bumpNotificationTarget(kind, id);
+    _syncNotificationMuteTracker();
+    if (changed) {
+      notifyListeners();
+    }
+
+    try {
+      if (kind == 'server') {
+        await api.setServerNotificationSettings(
+          id,
+          preference: preference,
+          mutedUntil: mutedUntil,
+        );
+      } else {
+        await api.setChannelNotificationSettings(
+          id,
+          preference: preference,
+          mutedUntil: mutedUntil,
+        );
+      }
+      return true;
+    } catch (_) {
+      final current = notificationSettings.forTarget(kind, id);
+      if (_notificationTargetVersions[_notificationTargetKey(kind, id)] ==
+              version &&
+          current == optimistic) {
+        final restored = notificationSettings.setEntry(kind, id, previous);
+        if (restored) {
+          _bumpNotificationTarget(kind, id);
+        }
+        _syncNotificationMuteTracker();
+        if (restored) {
+          notifyListeners();
+        }
+      }
+      return false;
+    }
+  }
+
+  Future<bool> setNotificationPreference(
+    String kind,
+    String id,
+    String preference,
+  ) => updateNotificationSettings(kind, id, preference: preference);
+
+  Future<bool> setNotificationMuteUntil(
+    String kind,
+    String id,
+    DateTime until,
+  ) => updateNotificationSettings(
+    kind,
+    id,
+    mutedUntil: until.toUtc().toIso8601String(),
+  );
+
+  Future<bool> clearNotificationMute(String kind, String id) =>
+      updateNotificationSettings(kind, id, mutedUntil: '');
 
   bool isUnread(String channel) {
     final c = channels[channel];
@@ -669,8 +1049,9 @@ class ClientStore extends ChangeNotifier {
     return seen == null || seen.compareTo(last) < 0;
   }
 
-  int mentionCount(String channel) =>
-      (unreads[channel]?['mentions'] as List?)?.length ?? 0;
+  int mentionCount(String channel) => isUnread(channel)
+      ? (unreads[channel]?['mentions'] as List?)?.length ?? 0
+      : 0;
 
   Future<void> ack(String channel, String messageId) async {
     try {
@@ -1301,6 +1682,7 @@ class ClientStore extends ChangeNotifier {
   void dispose() {
     _gwSub?.cancel();
     _gateway.close();
+    _notificationMuteTracker.dispose();
     _eventController.close();
     super.dispose();
   }
