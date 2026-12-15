@@ -19,6 +19,7 @@ import '../../voice/voice_manager.dart';
 import '../../voice/voice_utils.dart';
 import 'home_page.dart' show PageHeader;
 import 'sidebars.dart' show showServerActionsSheet;
+import 'view_as_banner.dart';
 
 /// Full-screen channel list for a server — the phone equivalent of the
 /// Android app's `ServerChannelsScreen` (`main/server/{serverId}` route).
@@ -229,6 +230,7 @@ class _ServerChannelsScreenState extends State<ServerChannelsScreen> {
               errorBuilder: (_, _, _) => const SizedBox.shrink(),
             ),
           ),
+        ViewAsBanner(serverId: serverId),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.only(bottom: 24),

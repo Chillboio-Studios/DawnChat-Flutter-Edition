@@ -46,12 +46,10 @@ class Perm {
   static const mentionRoles = 'com.dawnchat.permissions.MentionRoles';
   static const bypassSlowmode = 'com.dawnchat.permissions.BypassSlowmode';
   static const viewAuditLogs = 'com.dawnchat.permissions.ViewAuditLogs';
-  static const useExternalEmojis =
-      'com.dawnchat.permissions.UseExternalEmojis';
+  static const useExternalEmojis = 'com.dawnchat.permissions.UseExternalEmojis';
   static const shareScreen = 'com.dawnchat.permissions.ShareScreen';
   static const shareCamera = 'com.dawnchat.permissions.ShareCamera';
-  static const disconnectMembers =
-      'com.dawnchat.permissions.DisconnectMembers';
+  static const disconnectMembers = 'com.dawnchat.permissions.DisconnectMembers';
 
   /// Every permission key this client knows about. "Grant all" semantics are
   /// the universe of known keys; keys newer than the client are additive
@@ -143,14 +141,53 @@ void _applyOverride(Set<String> perm, Object? v) {
   });
 }
 
+/// Role ids present on [server], ordered from lowest to highest priority.
+///
+/// Ranks are smaller for more powerful roles. Applying lower-priority
+/// overrides first means the highest-priority role wins, matching the backend
+/// and stoat.js permission calculator.
+List<String> _rolesLowestPriorityFirst(Json server, Iterable<String> ids) {
+  final roles = ((server['roles'] as Map?) ?? const {}).cast<String, dynamic>();
+  final unique = <String>[];
+  final seen = <String>{};
+  for (final id in ids) {
+    if (roles.containsKey(id) && seen.add(id)) unique.add(id);
+  }
+  final indexed =
+      [
+        for (var i = 0; i < unique.length; i++) (id: unique[i], index: i),
+      ]..sort((a, b) {
+        double rank(String id) =>
+            (((roles[id] as Map?)?['rank']) as num?)?.toDouble() ?? 0;
+        // Descending numeric rank: numerically larger ranks are lower priority
+        // and must be applied first. Ties keep the member's original order.
+        final byRank = rank(b.id).compareTo(rank(a.id));
+        return byRank != 0 ? byRank : a.index.compareTo(b.index);
+      });
+  return [for (final entry in indexed) entry.id];
+}
+
+Json _previewMember(List<String> roleIds) => {
+  'roles': List<String>.of(roleIds),
+};
+
 /// Mirrors backend permission resolution for a user in a channel.
 /// Returns the set of granted wire permission keys.
+///
+/// When [previewRoleIds] is non-null, permissions are calculated for a
+/// stand-in member holding exactly those roles (the empty list means the
+/// everyone/default role). In preview mode the owner and privileged-user
+/// shortcuts are deliberately suspended; this is the core of view-as-role.
+/// Callers only pass preview roles for channels in the previewed server.
 Set<String> channelPermissions({
   required Json channel,
   required Json? server,
   required Json? member,
   required String userId,
+  bool privileged = false,
+  List<String>? previewRoleIds,
 }) {
+  final previewing = previewRoleIds != null;
   final type = channel['channel_type'];
   switch (type) {
     case 'SavedMessages':
@@ -158,7 +195,9 @@ Set<String> channelPermissions({
     case 'DirectMessage':
       return Set.of(Perm.dmDefault);
     case 'Group':
-      if (channel['owner'] == userId) return Set.of(Perm.all);
+      if (!previewing && (privileged || channel['owner'] == userId)) {
+        return Set.of(Perm.all);
+      }
       final recipients = (channel['recipients'] as List?) ?? const [];
       if (!recipients.contains(userId)) return <String>{};
       return channel['permissions'] != null
@@ -166,20 +205,24 @@ Set<String> channelPermissions({
           : Set.of(Perm.dmDefault);
   }
   if (server == null) return <String>{};
-  if (server['owner'] == userId) return Set.of(Perm.all);
+  if (!previewing && (privileged || server['owner'] == userId)) {
+    return Set.of(Perm.all);
+  }
 
-  var p = serverPermissions(server: server, member: member);
+  final effectiveMember = previewing ? _previewMember(previewRoleIds) : member;
+  var p = serverPermissions(
+    server: server,
+    member: effectiveMember,
+    userId: userId,
+    privileged: privileged,
+    previewRoleIds: previewRoleIds,
+  );
 
   _applyOverride(p, channel['default_permissions']);
 
-  final roles = ((server['roles'] as Map?) ?? const {}).cast<String, dynamic>();
-  final memberRoles = ((member?['roles'] as List?) ?? const []).cast<String>();
-  final ordered = memberRoles.where(roles.containsKey).toList()
-    ..sort(
-      (a, b) => ((roles[b]['rank'] as num?) ?? 0).compareTo(
-        (roles[a]['rank'] as num?) ?? 0,
-      ),
-    );
+  final memberRoles = ((effectiveMember?['roles'] as List?) ?? const [])
+      .cast<String>();
+  final ordered = _rolesLowestPriorityFirst(server, memberRoles);
 
   final overrides = ((channel['role_permissions'] as Map?) ?? const {})
       .cast<String, dynamic>();
@@ -188,7 +231,7 @@ Set<String> channelPermissions({
     _applyOverride(p, overrides[id]);
   }
 
-  final timeout = member?['timeout'];
+  final timeout = effectiveMember?['timeout'];
   if (timeout is String &&
       DateTime.tryParse(timeout)?.isAfter(DateTime.now()) == true) {
     p = p.intersection(Perm.allowInTimeout);
@@ -197,21 +240,34 @@ Set<String> channelPermissions({
 }
 
 /// Server-wide permissions (default + member roles), without channel overrides.
-Set<String> serverPermissions({required Json server, required Json? member}) {
+///
+/// A non-null [previewRoleIds] substitutes a stand-in member and suspends the
+/// owner/privileged grant-all shortcuts. Passing `const []` previews a user
+/// with no roles (the server default permissions only).
+Set<String> serverPermissions({
+  required Json server,
+  required Json? member,
+  String? userId,
+  bool privileged = false,
+  List<String>? previewRoleIds,
+}) {
+  final previewing = previewRoleIds != null;
+  if (!previewing &&
+      (privileged || (userId != null && server['owner'] == userId))) {
+    return Set.of(Perm.all);
+  }
+
+  final effectiveMember = previewing ? _previewMember(previewRoleIds) : member;
   final p = _grants(server['default_permissions']);
   final roles = ((server['roles'] as Map?) ?? const {}).cast<String, dynamic>();
-  final mine = ((member?['roles'] as List?) ?? const []).cast<String>();
-  final ordered = mine.where(roles.containsKey).toList()
-    ..sort(
-      (a, b) => ((roles[b]['rank'] as num?) ?? 0).compareTo(
-        (roles[a]['rank'] as num?) ?? 0,
-      ),
-    );
+  final mine = ((effectiveMember?['roles'] as List?) ?? const [])
+      .cast<String>();
+  final ordered = _rolesLowestPriorityFirst(server, mine);
   for (final id in ordered) {
     _applyOverride(p, roles[id]['permissions']);
   }
 
-  final timeout = member?['timeout'];
+  final timeout = effectiveMember?['timeout'];
   if (timeout is String &&
       DateTime.tryParse(timeout)?.isAfter(DateTime.now()) == true) {
     return p.intersection(Perm.allowInTimeout);

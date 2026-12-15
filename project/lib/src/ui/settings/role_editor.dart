@@ -330,6 +330,27 @@ class _RoleEditorState extends State<RoleEditor> {
               onPressed: () => copyText(context, widget.roleId),
               icon: const Icon(Icons.copy),
             ),
+            // Upstream role editor entry point for the view-as-role preview.
+            // The default/everyone editor previews with no roles at all.
+            if (store.canPreviewRole(
+              widget.serverId,
+              widget.roleId == 'default' ? null : widget.roleId,
+            ))
+              IconButton(
+                tooltip: tr('View server as role'),
+                icon: const Icon(Icons.visibility_outlined),
+                onPressed: () {
+                  store.setViewAs(
+                    widget.serverId,
+                    widget.roleId == 'default'
+                        ? const <String>[]
+                        : [widget.roleId],
+                  );
+                  // The settings page becomes read-only during the preview;
+                  // close it so the channel list and banner show instead.
+                  Navigator.of(context, rootNavigator: true).maybePop();
+                },
+              ),
             if (!_managed)
               IconButton(
                 tooltip: tr('Delete Role'),

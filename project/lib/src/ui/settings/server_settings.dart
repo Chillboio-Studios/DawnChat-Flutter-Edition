@@ -15,6 +15,7 @@ import '../widgets.dart';
 import '../modals/channel_modals.dart';
 import '../modals/member_modals.dart';
 import '../modals/server_modals.dart';
+import '../modals/view_as_role_modal.dart';
 import '../profile/profile.dart' show showUserRoles;
 import '../../core/i18n.dart';
 import 'permission_editor.dart';
@@ -57,7 +58,7 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
         server['name'] as String? ?? '',
         [
           ('overview', 'Overview', Icons.info_outline),
-          if (server['owner'] == store.userId)
+          if (store.hasOwnerPrivileges(sid))
             ('discover', 'Discover', Icons.public),
           if (has(Perm.manageChannel) || has(Perm.manageServer))
             ('channels', 'Channels', Icons.account_tree_outlined),
@@ -130,7 +131,7 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
             ),
         ],
         const Divider(),
-        if (server['owner'] == store.userId)
+        if (store.hasOwnerPrivileges(widget.serverId))
           ListTile(
             leading: Icon(Icons.delete_outline, color: cs.error),
             title: Text(tr('Delete Server'), style: TextStyle(color: cs.error)),
@@ -792,6 +793,13 @@ class _Roles extends StatelessWidget {
       applyOrder(next);
     }
 
+    void preview([String? roleId]) {
+      store.setViewAs(serverId, roleId == null ? const <String>[] : [roleId]);
+      // The settings page itself becomes read-only during the preview; close
+      // it so the channel list and banner are immediately visible.
+      Navigator.of(context, rootNavigator: true).maybePop();
+    }
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -827,6 +835,16 @@ class _Roles extends StatelessWidget {
           style: TextStyle(fontSize: 12, color: context.cs.onSurfaceVariant),
         ),
         const SizedBox(height: 8),
+        if (store.canPreviewRole(serverId))
+          CategoryButton(
+            icon: const Icon(Icons.visibility_outlined),
+            title: Text(tr('View server as')),
+            description: Text(
+              tr('Preview permissions and channel access as selected roles'),
+            ),
+            action: const Icon(Icons.chevron_right),
+            onTap: () => showViewAsRoleModal(context, serverId),
+          ),
         ReorderableListView(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
@@ -858,6 +876,12 @@ class _Roles extends StatelessWidget {
                   action: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
+                      if (store.canPreviewRole(serverId, ordered[i]))
+                        IconButton(
+                          tooltip: tr('View server as role'),
+                          icon: const Icon(Icons.visibility_outlined, size: 18),
+                          onPressed: () => preview(ordered[i]),
+                        ),
                       if (canEdit)
                         IconButton(
                           tooltip: tr('Move up'),
@@ -908,7 +932,18 @@ class _Roles extends StatelessWidget {
           icon: const Icon(Icons.public),
           title: Text(tr('Everyone')),
           description: Text(tr('Permissions available without any role')),
-          action: const Icon(Icons.chevron_right),
+          action: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (store.canPreviewRole(serverId))
+                IconButton(
+                  tooltip: tr('View server as role'),
+                  icon: const Icon(Icons.visibility_outlined, size: 18),
+                  onPressed: preview,
+                ),
+              const Icon(Icons.chevron_right),
+            ],
+          ),
           onTap: () => onEdit('default'),
         ),
       ],

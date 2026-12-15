@@ -10,6 +10,7 @@ import '../modals/channel_modals.dart';
 import '../modals/member_modals.dart';
 import '../modals/message_modals.dart';
 import '../modals/server_modals.dart';
+import '../modals/view_as_role_modal.dart';
 import '../settings/channel_settings.dart';
 import '../settings/server_settings.dart';
 import '../widgets.dart';
@@ -36,7 +37,7 @@ List<MenuItem> serverMenu(BuildContext context, String serverId) {
   final settings = store.settings;
   final server = store.servers[serverId];
   if (server == null) return const [];
-  final isOwner = server['owner'] == store.userId;
+  final isOwner = store.hasOwnerPrivileges(serverId);
   final folders = store.ordering.folders();
   final inFolder = store.ordering.folderOf(serverId);
   final channels = store.channelsOfServer(serverId);
@@ -166,7 +167,16 @@ List<MenuItem> serverMenu(BuildContext context, String serverId) {
         icon: Icons.settings_outlined,
         onTap: () => showServerSettings(context, serverId),
       ),
-    if (inviteChannel != null || canIdentity || canSettings)
+    if (store.canPreviewRole(serverId))
+      MenuItem.button(
+        tr('View server as'),
+        icon: Icons.visibility_outlined,
+        onTap: () => showViewAsRoleModal(context, serverId),
+      ),
+    if (inviteChannel != null ||
+        canIdentity ||
+        canSettings ||
+        store.canPreviewRole(serverId))
       const MenuItem.divider(),
     MenuItem.button(
       tr('Server info'),

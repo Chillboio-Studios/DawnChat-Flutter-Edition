@@ -775,6 +775,11 @@ class ServerHome extends StatelessWidget {
       }
       return const SizedBox.shrink();
     }
+    // Upstream ServerHome does not redirect away during a role preview which
+    // hides every channel; it explains the empty server instead.
+    if (store.isPreviewingServer(serverId)) {
+      return Center(child: Text(tr("This role can't see any channels.")));
+    }
     return const Center(child: Text('No channels!'));
   }
 }

@@ -15,6 +15,8 @@ import '../state/settings_store.dart';
 import 'api_client.dart';
 import 'notification_settings.dart';
 import 'permissions.dart';
+import 'preview_guarded_api_client.dart';
+import 'role_preview.dart';
 import 'transport.dart';
 
 export '../core/json.dart';
@@ -246,7 +248,7 @@ class ClientStore extends ChangeNotifier {
   void _setHost(String? h) {
     host = h;
     final url = h == null || h == dawnchatHost ? dawnchatApiUrl : 'https://$h';
-    api = ApiClient(url);
+    api = PreviewGuardedApiClient(url, _blockedWhilePreviewing);
   }
 
   Future<void> switchHost(String? h) async {
@@ -446,6 +448,7 @@ class ClientStore extends ChangeNotifier {
     unreads.clear();
     voiceStates.clear();
     notificationSettings.clear();
+    _viewAs = null;
     _invalidateNotificationTargets();
     _syncNotificationMuteTracker();
     ready = false;
@@ -659,10 +662,14 @@ class ClientStore extends ChangeNotifier {
         servers.remove(e['id']);
         channels.removeWhere((_, c) => c['server'] == e['id']);
         members.remove(e['id']);
+        if (_viewAs?.serverId == e['id']) _viewAs = null;
       case 'ServerMemberJoin':
         loadMembers(e['id'] as String);
       case 'ServerMemberLeave':
         members[e['id']]?.remove(e['user']);
+        if (e['user'] == userId && _viewAs?.serverId == e['id']) {
+          _viewAs = null;
+        }
       case 'UserUpdate':
         final u = users[e['id']];
         if (u != null) {
@@ -1073,6 +1080,113 @@ class ClientStore extends ChangeNotifier {
 
   Json? get me => users[userId];
 
+  // ----- view-as-role preview -----
+
+  RolePreviewState? _viewAs;
+
+  /// Active role preview, if any. Only one server can be previewed at a time,
+  /// matching stoat.js `Client.viewAs`.
+  RolePreviewState? get viewAs => _viewAs;
+
+  /// Calculate permissions in [serverId] as if the current member held only
+  /// [roleIds]. Pass no server (or a null server id) to leave preview mode.
+  void setViewAs([String? serverId, Iterable<String> roleIds = const []]) {
+    final next = serverId == null ? null : RolePreviewState(serverId, roleIds);
+    if (next == null && _viewAs == null) return;
+    _viewAs = next;
+    notifyListeners();
+  }
+
+  bool isPreviewingServer(String serverId) => _viewAs?.serverId == serverId;
+
+  /// Null means no preview; an empty list means previewing with no roles.
+  List<String>? previewRoleIdsFor(String serverId) =>
+      isPreviewingServer(serverId) ? _viewAs!.roleIds : null;
+
+  /// Servers are read-only for the entire duration of a role preview.
+  bool serverReadOnly(String serverId) => isPreviewingServer(serverId);
+
+  /// Owner grant-all access, suspended while that server is being previewed.
+  bool hasOwnerPrivileges(String serverId) =>
+      servers[serverId]?['owner'] == userId && !isPreviewingServer(serverId);
+
+  /// Previewed roles present on the server, ordered lowest-to-highest priority
+  /// like stoat.js `Server.previewRoles`.
+  List<Json> previewRoles(String serverId) {
+    final ids = previewRoleIdsFor(serverId);
+    if (ids == null) return const [];
+    final roles =
+        (servers[serverId]?['roles'] as Map?)?.cast<String, dynamic>() ??
+        const {};
+    double rank(Json role) => ((role['rank'] as num?) ?? 0).toDouble();
+    final out = [
+      for (final id in ids)
+        if (roles[id] is Map)
+          {...(roles[id] as Map).cast<String, dynamic>(), '_id': id},
+    ]..sort((a, b) => rank(b).compareTo(rank(a)));
+    return out;
+  }
+
+  /// Lower is more powerful; the owner outranks everyone. This deliberately
+  /// ignores any active preview and is used to decide what may be previewed.
+  double realMemberRank(String? serverId, String? userId) {
+    if (serverId == null) return double.infinity;
+    if (servers[serverId]?['owner'] == userId) {
+      return double.negativeInfinity;
+    }
+    final roles = memberRoles(serverId, userId);
+    return roles.isEmpty
+        ? double.infinity
+        : ((roles.first['rank'] as num?) ?? 0).toDouble();
+  }
+
+  /// Whether the current user's real (non-preview) permissions allow them to
+  /// preview [roleId], or everyone/default permissions when no role is given.
+  bool canPreviewRole(String serverId, [String? roleId]) {
+    final server = servers[serverId];
+    final uid = userId;
+    if (server == null || uid == null) return false;
+    final member = members[serverId]?[uid];
+    if (member == null) return false;
+
+    final permissions = serverPermissions(
+      server: server,
+      member: member,
+      userId: uid,
+      privileged: me?['privileged'] == true,
+    );
+    if (!permissions.contains(Perm.manageRole)) return false;
+    if (roleId == null) return true;
+
+    final role = ((server['roles'] as Map?)?.cast<String, dynamic>())?[roleId];
+    final rank = (role as Map?)?['rank'];
+    if (rank is! num) return false;
+    return rank.toDouble() > realMemberRank(serverId, uid);
+  }
+
+  /// Whether a channel remains visible under the active preview. Outside a
+  /// preview every synced channel is visible exactly as before.
+  bool channelVisible(String channelId) {
+    final channel = channels[channelId];
+    if (channel == null) return false;
+    final serverId = channel['server'] as String?;
+    if (serverId == null || !isPreviewingServer(serverId)) return true;
+    return can(channelId, Perm.viewChannel);
+  }
+
+  bool _blockedWhilePreviewing(String method, String path, Object? body) {
+    final preview = _viewAs;
+    if (preview == null) return false;
+    return rolePreviewBlocksRequest(
+      method: method,
+      path: path,
+      serverId: preview.serverId,
+      body: body,
+      channelById: (id) => channels[id],
+      emojiById: (id) => emojis[id],
+    );
+  }
+
   /// Server roles a member holds, highest ranked first.
   List<Json> memberRoles(String? serverId, String? userId) {
     if (serverId == null || userId == null) return const [];
@@ -1093,14 +1207,19 @@ class ClientStore extends ChangeNotifier {
     return out;
   }
 
-  /// Lower is more powerful; the owner outranks everyone.
+  /// Lower is more powerful; the owner outranks everyone. For the current
+  /// user this follows the previewed role hierarchy while a preview is active,
+  /// matching stoat.js `ServerMember.ranking`.
   double memberRank(String? serverId, String? userId) {
     if (serverId == null) return double.infinity;
-    if (servers[serverId]?['owner'] == userId) return double.negativeInfinity;
-    final roles = memberRoles(serverId, userId);
-    return roles.isEmpty
-        ? double.infinity
-        : ((roles.first['rank'] as num?) ?? 0).toDouble();
+    if (userId == this.userId && isPreviewingServer(serverId)) {
+      final preview = previewRoles(serverId);
+      if (preview.isEmpty) return double.infinity;
+      // previewRoles is lowest-to-highest priority, so the last entry is the
+      // top previewed role.
+      return ((preview.last['rank'] as num?) ?? 0).toDouble();
+    }
+    return realMemberRank(serverId, userId);
   }
 
   /// Whether [userId] ranks below the current user in [serverId].
@@ -1108,11 +1227,18 @@ class ClientStore extends ChangeNotifier {
       memberRank(serverId, userId) > memberRank(serverId, this.userId);
 
   /// Server-level permission check for the current user (ignores channel overrides).
+  /// An active preview substitutes the stand-in role set and suspends owner /
+  /// privileged grant-all shortcuts inside [serverPermissions].
   bool canInServer(String serverId, String perm) {
     final s = servers[serverId];
     if (s == null || userId == null) return false;
-    if (s['owner'] == userId) return true;
-    final p = serverPermissions(server: s, member: members[serverId]?[userId]);
+    final p = serverPermissions(
+      server: s,
+      member: members[serverId]?[userId],
+      userId: userId,
+      privileged: me?['privileged'] == true,
+      previewRoleIds: previewRoleIdsFor(serverId),
+    );
     return p.contains(perm);
   }
 
@@ -1154,7 +1280,9 @@ class ClientStore extends ChangeNotifier {
         : (roles[withIcon.first] as Map).cast<String, dynamic>();
   }
 
-  /// Whether the current user holds a permission in a channel.
+  /// Whether the current user holds a permission in a channel. In a server's
+  /// role preview this is the permission of the stand-in member, not the real
+  /// owner/privileged user.
   bool can(String channelId, String perm) {
     final c = channels[channelId];
     if (c == null || userId == null) return false;
@@ -1164,6 +1292,8 @@ class ClientStore extends ChangeNotifier {
       server: sid == null ? null : servers[sid],
       member: sid == null ? null : members[sid]?[userId],
       userId: userId!,
+      privileged: me?['privileged'] == true,
+      previewRoleIds: sid == null ? null : previewRoleIdsFor(sid),
     );
     return p.contains(perm);
   }
@@ -1253,7 +1383,18 @@ class ClientStore extends ChangeNotifier {
   List<Json> channelsOfServer(String serverId) {
     final s = servers[serverId];
     final ids = (s?['channels'] as List?)?.cast<String>() ?? [];
-    return ids.map((i) => channels[i]).whereType<Json>().toList();
+    return ids
+        .map((i) => channels[i])
+        .whereType<Json>()
+        // Upstream view-as semantics hide inaccessible channels rather than
+        // rendering them locked. Keeping the filter here also removes their
+        // unread/mention badges from the server rail and quick switcher.
+        .where(
+          (channel) =>
+              !isPreviewingServer(serverId) ||
+              channelVisible(channel['_id'] as String),
+        )
+        .toList();
   }
 
   List<Json> get dmList {

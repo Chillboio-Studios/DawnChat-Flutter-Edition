@@ -23,6 +23,7 @@ import '../settings/channel_settings.dart';
 import '../voice/voice_ui.dart';
 import '../widgets.dart';
 import 'home_page.dart' show PageHeader;
+import 'view_as_banner.dart';
 import '../../core/i18n.dart';
 
 const _memberSidebarKey = 'member_sidebar';
@@ -46,14 +47,17 @@ class ChannelPage extends StatelessWidget {
       });
       return const Center(child: CircularProgressIndicator());
     }
-    return _AgeGate(
-      enabled: channel['nsfw'] == true,
-      contentId: channelId,
-      contentName: '#${channel['name']}',
-      child: TextChannelView(
-        key: ValueKey('chan-$channelId'),
-        channel: channel,
-        messageId: messageId,
+    return RolePreviewChannelGate(
+      channel: channel,
+      child: _AgeGate(
+        enabled: channel['nsfw'] == true,
+        contentId: channelId,
+        contentName: '#${channel['name']}',
+        child: TextChannelView(
+          key: ValueKey('chan-$channelId'),
+          channel: channel,
+          messageId: messageId,
+        ),
       ),
     );
   }
@@ -142,14 +146,20 @@ class _TextChannelViewState extends State<TextChannelView> {
       children: [
         if (showCard) VoiceCallCardSlot(channel: c),
         Expanded(
-          child: MessageList(
+          child: RolePreviewHistoryGate(
             channel: c,
-            highlightId: widget.messageId,
-            controller: _listCtl,
+            child: MessageList(
+              channel: c,
+              highlightId: widget.messageId,
+              controller: _listCtl,
+            ),
           ),
         ),
         CompositionInfoBar(channel: c),
-        MessageComposer(channel: c, onSent: _listCtl.jumpToBottom),
+        RolePreviewComposerLock(
+          channel: c,
+          child: MessageComposer(channel: c, onSent: _listCtl.jumpToBottom),
+        ),
       ],
     );
 
@@ -176,9 +186,12 @@ class _TextChannelViewState extends State<TextChannelView> {
                 ),
               ),
               Expanded(
-                child: mode == _SidebarMode.search
-                    ? SearchSidebar(channel: c, query: query)
-                    : SearchSidebar(channel: c, pinned: true),
+                child: RolePreviewHistoryGate(
+                  channel: c,
+                  child: mode == _SidebarMode.search
+                      ? SearchSidebar(channel: c, query: query)
+                      : SearchSidebar(channel: c, pinned: true),
+                ),
               ),
             ],
           ),

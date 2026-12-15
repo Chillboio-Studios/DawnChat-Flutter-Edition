@@ -14,6 +14,7 @@ import '../../state/settings_store.dart';
 import '../../theme/tokens.dart';
 import '../settings/server_settings.dart';
 import '../modals/server_modals.dart';
+import '../modals/view_as_role_modal.dart';
 import '../voice/voice_ui.dart';
 import '../widgets.dart';
 import '../../voice/voice_manager.dart';
@@ -21,6 +22,7 @@ import '../../voice/voice_utils.dart';
 import '../menus/context_menu.dart';
 import '../menus/server_menus.dart' as menus;
 import 'interface_shell.dart';
+import 'view_as_banner.dart';
 import '../../core/i18n.dart';
 
 class SidebarPanel extends StatelessWidget {
@@ -490,6 +492,7 @@ class ServerSidebar extends StatelessWidget {
             ),
           ),
         ),
+        ViewAsBanner(serverId: serverId),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.only(bottom: 8),
@@ -558,7 +561,7 @@ Future<void> showServerActionsSheet(
 ) async {
     final store = context.read<ClientStore>();
     final serverId = server['_id'] as String? ?? '';
-    final isOwner = server['owner'] == store.userId;
+    final isOwner = store.hasOwnerPrivileges(serverId);
     final choice = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -576,6 +579,12 @@ Future<void> showServerActionsSheet(
               title: const Text('Server settings'),
               onTap: () => Navigator.pop(c, 'settings'),
             ),
+            if (store.canPreviewRole(serverId))
+              ListTile(
+                leading: const Icon(Icons.visibility_outlined),
+                title: Text(tr('View server as')),
+                onTap: () => Navigator.pop(c, 'view-as'),
+              ),
             ListTile(
               leading: const Icon(Icons.add),
               title: Text(tr('Create channel')),
@@ -624,6 +633,8 @@ Future<void> showServerActionsSheet(
         );
       case 'settings':
         showServerSettings(context, serverId);
+      case 'view-as':
+        await showViewAsRoleModal(context, serverId);
       case 'notif':
         await showNotificationOptions(context, 'server', serverId);
       case 'channel':
