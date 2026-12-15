@@ -1,0 +1,42 @@
+# Flutter port status — honest tracking (replaces the overclaimed COMPLETE)
+
+The stoatcompat.md "COMPLETE" claim was inaccurate: it covered the cluster
+waves that ran (voice, quick switcher, message sync, moderation,
+notifications+timed mutes) but not the full upstream feature set. This file
+is the real tracking.
+
+## Verified gaps vs upstream main @ 2026-12-13 (as of 2026-12-15 audit)
+
+Release blockers (owner decision: cannot release before these land):
+
+1. **Multi-account switching** — nothing exists: no multi-session storage,
+   no switcher UI, no per-account storage isolation (drafts/settings/
+   favourites are global keys), no per-account push isolation.
+   Upstream: da8dd844 (#1217) + four fix rounds.
+2. **View-as-role preview** — zero presence. Upstream: 7f852e70 (#1733),
+   1719a68b (#202).
+3. **Favourites don't sync** — GIF/emoji favourites are local-only
+   (`favourites.store` not in syncKeys). Upstream: 5b677514 (#1714).
+4. **Drafts memory-only** — no persistence, no queued-message UI.
+5. **Configurable general keybinds** — nav hardcoded; voice keybinds are
+   configurable. Upstream: d5c36254 (#1857) incl. keybind layer.
+6. **Discover stub on native** — iframe on web, stub on native.
+7. **Small items batch**: managed roles + bot default permissions (1684c40e
+   #204), transfer group ownership (60ec3430 #1263), mark server folder as
+   read (4c1493ea #1802), font scaling in accessibility.
+8. **Onboarding partial** — no early-access/notification-rationale sheets.
+
+## Verified present (do not redo)
+
+Voice incl. real PTT/PTM with desktop global keybind capture, voice
+messages with waveform (ahead of web), quick switcher, timed mutes wired
+to backend (muted_until), moderation with live timeout expiry, server
+folders + drag/drop, full server settings (roles/emojis/webhooks/invites),
+message search, rich embeds, desktop shell (tray/updater/autostart),
+i18n+RTL, age/geo gate, embedded admin panel (20 pages — ahead of web),
+keymap permissions (com.dawnchat.permissions.* — Go-backend compatible).
+
+## Rules for agents
+
+- Update this file when a gap lands: move it to present with the commit ref.
+- NEVER claim completeness without existence-verification in source.
