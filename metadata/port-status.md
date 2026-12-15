@@ -13,17 +13,24 @@ Release blockers (owner decision: cannot release before these land):
    no switcher UI, no per-account storage isolation (drafts/settings/
    favourites are global keys), no per-account push isolation.
    Upstream: da8dd844 (#1217) + four fix rounds.
-2. **View-as-role preview** — zero presence. Upstream: 7f852e70 (#1733),
-   1719a68b (#202).
-3. **Favourites don't sync** — GIF/emoji favourites are local-only
+2. **Favourites don't sync** — GIF/emoji favourites are local-only
    (`favourites.store` not in syncKeys). Upstream: 5b677514 (#1714).
-4. **Drafts memory-only** — no persistence, no queued-message UI.
-5. **Configurable general keybinds** — nav hardcoded; voice keybinds are
+3. **Drafts memory-only** — no persistence, no queued-message UI.
+4. **Configurable general keybinds** — nav hardcoded; voice keybinds are
    configurable. Upstream: d5c36254 (#1857) incl. keybind layer.
-6. **Discover stub on native** — iframe on web, stub on native.
-7. **Onboarding partial** — no early-access/notification-rationale sheets.
+5. **Discover stub on native** — iframe on web, stub on native.
+6. **Onboarding partial** — no early-access/notification-rationale sheets.
 
 ## Verified present (do not redo)
+
+View-as-role preview (e7c634a, upstream 7f852e70/#1733 + 1719a68b/#202):
+stand-in permission calculation suspends owner/privileged grant-all, hidden
+channels drop out of channel lists/unreads/navigation, history+search+pins
+gate behind ReadMessageHistory, previewed servers are read-only with a
+pre-network ViewingAsRole API guard (ack/search exempt), persistent banner
+with change/stop actions, and entry points in server menus, the roles
+overview, the everyone row and the role editor. Mirrored upstream
+viewAs.test.ts matrix in project/test/view_as_role_test.dart.
 
 Small-items parity batch (e9dd621): managed roles are identified and cannot
 be deleted in the role editor, bot default permissions use the keymap
