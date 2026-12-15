@@ -701,4 +701,16 @@ class SettingsStore extends ChangeNotifier {
       for (final e in v)
         if (e is String) e,
   ];
+
+  // --- accessibility font scaling ---
+  // Additive local setting for the small-items parity batch; kept in one
+  // block at the end of the class to avoid colliding with parallel work.
+  double get fontScale => _get<num>('settings.accessibility:font_scale', 1)
+      .toDouble()
+      .clamp(0.8, 1.5)
+      .toDouble();
+  set fontScale(double v) => _set(
+    'settings.accessibility:font_scale',
+    v.clamp(0.8, 1.5).toDouble(),
+  );
 }

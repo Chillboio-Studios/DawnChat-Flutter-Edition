@@ -9,6 +9,8 @@ import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../image_cropper.dart';
 import '../widgets.dart';
+import '../font_scale.dart';
+import '../modals/app_dialog.dart';
 import '../modals/member_modals.dart';
 import '../../core/i18n.dart';
 import 'permission_editor.dart';
@@ -141,9 +143,13 @@ class _ChannelSettingsPageState extends State<ChannelSettingsPage> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 740),
             child: switch (_page) {
-              'permissions' => _Permissions(channelId: widget.channelId),
-              'webhooks' => _Webhooks(channelId: widget.channelId),
-              _ => _Overview(channelId: widget.channelId),
+              'permissions' => FontScale(
+                child: _Permissions(channelId: widget.channelId),
+              ),
+              'webhooks' => FontScale(
+                child: _Webhooks(channelId: widget.channelId),
+              ),
+              _ => FontScale(child: _Overview(channelId: widget.channelId)),
             },
           ),
         ),
@@ -264,6 +270,126 @@ class _OverviewState extends State<_Overview> {
     _name.dispose();
     _desc.dispose();
     super.dispose();
+  }
+
+  /// Pick a group member and confirm the upstream ownership-transfer action.
+  /// The wire call is the same as the web client: `PATCH /channels/<id>` with
+  /// `{owner: userId}`.
+  Future<void> _transferOwnership() async {
+    final store = context.read<ClientStore>();
+    final channel = store.channels[widget.channelId];
+    if (channel == null) return;
+    final recipients = ((channel['recipients'] as List?) ?? const [])
+        .whereType<String>()
+        .where((id) => id != store.userId)
+        .toList();
+    if (recipients.isEmpty) {
+      showSnack(context, tr('There is nobody else in this group.'));
+      return;
+    }
+
+    // Group recipients are normally present in the user cache. Fetch any
+    // missing profiles so the picker never degrades to bare ULIDs.
+    for (final id in recipients) {
+      if (store.users[id] == null) {
+        try {
+          await store.fetchUser(id);
+        } catch (_) {}
+      }
+    }
+    if (!mounted) return;
+
+    // Both the Rust and Go backends reject bot owners (IsBot), so bot
+    // recipients are shown disabled rather than producing a predictable error.
+    final candidates = recipients
+        .where((id) => store.user(id)?['bot'] == null)
+        .toList();
+    if (candidates.isEmpty) {
+      showSnack(context, tr('There is no eligible member to transfer to.'));
+      return;
+    }
+
+    final target = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 420),
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Text(
+                  tr('Transfer Ownership'),
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              for (final id in recipients)
+                ListTile(
+                  enabled: candidates.contains(id),
+                  leading: UserAvatar(userId: id, size: 36),
+                  title: Text(store.displayName(id)),
+                  subtitle: Text(
+                    store.user(id)?['bot'] != null
+                        ? tr('Bots cannot own groups')
+                        : store.userTag(store.user(id)),
+                  ),
+                  onTap: candidates.contains(id)
+                      ? () => Navigator.pop(sheetContext, id)
+                      : null,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (target == null || !mounted) return;
+
+    final targetName = store.displayName(target);
+    await showAppDialog<void>(
+      context,
+      title: tr('Transfer Ownership'),
+      maxWidth: 420,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          UserAvatar(userId: target, size: 64),
+          const SizedBox(height: 16),
+          Text(
+            tr(
+              'Are you sure you want to transfer ownership to {name}?',
+              {'name': targetName},
+            ),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+      actions: [
+        DlgAction(tr('Cancel')),
+        DlgAction(
+          tr('Confirm'),
+          onPressed: () async {
+            final response = await store.api.patch(
+              '/channels/${widget.channelId}',
+              {'owner': target},
+            );
+            final current = store.channels[widget.channelId];
+            if (response is Map) {
+              current?.addAll(response.cast<String, dynamic>());
+            }
+            // Rust returns the updated channel, but make the ownership change
+            // locally even if a compatible backend returns an empty body.
+            current?['owner'] = target;
+            store.refresh();
+            return null;
+          },
+        ),
+      ],
+    );
   }
 
   @override
@@ -413,6 +539,35 @@ class _OverviewState extends State<_Overview> {
                 : tr('Mark as Mature'),
           ),
         ),
+        if (channel['channel_type'] == 'Group' &&
+            channel['owner'] == store.userId) ...[
+          const SizedBox(height: 24),
+          const Divider(),
+          const SizedBox(height: 16),
+          Text(
+            tr('Transfer Ownership'),
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            tr(
+              'Give ownership of this group to another member. You will remain in the group, but will no longer be its owner.',
+            ),
+            style: TextStyle(fontSize: 13, color: context.cs.onSurfaceVariant),
+          ),
+          const SizedBox(height: 12),
+          CategoryGroup(
+            children: [
+              CategoryButton(
+                icon: const Icon(Icons.person_add_alt),
+                title: Text(tr('Transfer Ownership')),
+                description: Text(tr('Choose the new group owner')),
+                destructive: true,
+                onTap: _transferOwnership,
+              ),
+            ],
+          ),
+        ],
       ],
     );
   }

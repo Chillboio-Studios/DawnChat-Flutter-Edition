@@ -471,6 +471,24 @@ class _ServerRailState extends State<ServerRail> {
             .channelsOfServer(sid)
             .any((c) => store.isUnread(c['_id'] as String)),
       );
+      final folderItems = [
+        if (unread) ...[
+          MenuItem.button(
+            tr('Mark folder as read'),
+            icon: Icons.mark_chat_read_outlined,
+            onTap: () {
+              // Match upstream: acknowledge every unread server in the folder.
+              // markServerRead no-ops for read/muted channels and ack() keeps
+              // local state when an individual request fails.
+              for (final sid in e.servers) {
+                markServerRead(store, sid);
+              }
+            },
+          ),
+          const MenuItem.divider(),
+        ],
+        ...folderMenu(context, f),
+      ];
       final holdsSelected = e.servers.contains(target.serverId);
       final colour = f.colour == null ? null : parseColour(f.colour!);
       final head = KeyedSubtree(
@@ -486,7 +504,7 @@ class _ServerRailState extends State<ServerRail> {
           onSecondary: (d) => showContextMenu(
             context,
             d.globalPosition,
-            folderMenu(context, f),
+            folderItems,
           ),
           child: badge(
             collapsed && e.servers.isNotEmpty

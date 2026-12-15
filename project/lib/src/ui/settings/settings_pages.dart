@@ -26,7 +26,9 @@ import '../messaging/markdown_view.dart';
 import '../messaging/time_utils.dart';
 import '../modals/app_dialog.dart';
 import '../widgets.dart';
+import '../font_scale.dart';
 import 'settings_page.dart' show isDesktopPlatform;
+import 'permission_editor.dart';
 import 'profile_editor.dart';
 import '../../core/i18n.dart';
 
@@ -37,24 +39,26 @@ class SettingsBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (page.startsWith('bots/')) {
-      return BotView(id: page.substring(5), onBack: () => onNavigate('bots'));
-    }
-    return switch (page) {
-      'account' => const AccountPage(),
-      'profile' => ProfilePage(onNavigate: onNavigate),
-      'sessions' => const SessionsPage(),
-      'bots' => BotsPage(onOpen: (id) => onNavigate('bots/$id')),
-      'feedback' => const FeedbackPage(),
-      'voice' => const VoicePage(),
-      'appearance' => const AppearancePage(),
-      'accessibility' => const AccessibilityPage(),
-      'notifications' => const NotificationsPage(),
-      'language' => const LanguagePage(),
-      'native' => const NativePage(),
-      'advanced' => const AdvancedPage(),
-      _ => const SizedBox.shrink(),
-    };
+    final body = page.startsWith('bots/')
+        ? BotView(id: page.substring(5), onBack: () => onNavigate('bots'))
+        : switch (page) {
+            'account' => const AccountPage(),
+            'profile' => ProfilePage(onNavigate: onNavigate),
+            'sessions' => const SessionsPage(),
+            'bots' => BotsPage(onOpen: (id) => onNavigate('bots/$id')),
+            'feedback' => const FeedbackPage(),
+            'voice' => const VoicePage(),
+            'appearance' => const AppearancePage(),
+            'accessibility' => const AccessibilityPage(),
+            'notifications' => const NotificationsPage(),
+            'language' => const LanguagePage(),
+            'native' => const NativePage(),
+            'advanced' => const AdvancedPage(),
+            _ => const SizedBox.shrink(),
+          };
+    // Owned integration surface for font scaling while `app.dart` (the root
+    // MaterialApp builder) is owned by parallel work. See ui/font_scale.dart.
+    return FontScale(child: body);
   }
 }
 
@@ -773,6 +777,8 @@ class _BotViewState extends State<BotView> {
   String? _token;
   bool _public = false;
   bool _loading = true;
+  bool _editingPermissions = false;
+  PermissionValue _defaultPermissions = const PermissionValue({});
   String? _error;
 
   Future<void> _load() async {
@@ -790,6 +796,9 @@ class _BotViewState extends State<BotView> {
         setState(() {
           _token = bot['token'] as String?;
           _public = bot['public'] == true;
+          _defaultPermissions = PermissionValue.from(
+            bot['default_permissions'],
+          );
           _loading = false;
           _error = null;
         });
@@ -830,6 +839,59 @@ class _BotViewState extends State<BotView> {
           TextButton(onPressed: _load, child: Text(tr('Try again'))),
         ],
       );
+    if (_editingPermissions) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextButton.icon(
+            onPressed: () => setState(() => _editingPermissions = false),
+            icon: const Icon(Icons.arrow_back),
+            label: Text(tr('Bot settings')),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  tr('Permissions'),
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  tr('Permissions this bot is added to servers with'),
+                  style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+          PermissionSettings(
+            key: ValueKey('bot-permissions-${widget.id}'),
+            initial: _defaultPermissions.cached,
+            overrides: false,
+            server: true,
+            onSave: (value) async {
+              final response = await store.api.patch('/bots/${widget.id}', {
+                'default_permissions': value.payload,
+              });
+              Object? updated = value.cached;
+              if (response is Map) {
+                final bot = (response['bot'] as Map?) ?? response;
+                updated = bot['default_permissions'] ?? value.cached;
+              }
+              if (mounted) {
+                setState(
+                  () => _defaultPermissions = PermissionValue.from(updated),
+                );
+              }
+            },
+          ),
+        ],
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -876,6 +938,15 @@ class _BotViewState extends State<BotView> {
                   });
                 }
               },
+            ),
+            CategoryButton(
+              icon: const Icon(Icons.admin_panel_settings_outlined),
+              title: Text(tr('Permissions')),
+              description: Text(
+                tr('Permissions this bot is added to servers with'),
+              ),
+              action: const Icon(Icons.chevron_right),
+              onTap: () => setState(() => _editingPermissions = true),
             ),
             CategoryButton(
               icon: const Icon(Icons.person_add_outlined),
@@ -1576,6 +1647,49 @@ class AccessibilityPage extends StatelessWidget {
               Icons.send_outlined,
               s.showSendButton,
               (v) => s.showSendButton = v,
+            ),
+          ],
+        ),
+        SectionTitle(tr('Text'), small: true),
+        CategoryGroup(
+          children: [
+            CategoryButton(
+              icon: const Icon(Icons.format_size),
+              title: Text(tr('Font size')),
+              description: Text(
+                tr(
+                  'Scale text throughout the app. System font scaling still applies.',
+                ),
+              ),
+              action: Text('${(s.fontScale * 100).round()}%'),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(
+                left: Gap.l + 4,
+                right: Gap.sm,
+                bottom: Gap.sm,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Slider(
+                      value: s.fontScale,
+                      min: 0.8,
+                      max: 1.5,
+                      divisions: 14,
+                      label: '${(s.fontScale * 100).round()}%',
+                      onChanged: (v) => s.fontScale = v,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: tr('Reset'),
+                    onPressed: s.fontScale == 1.0
+                        ? null
+                        : () => s.fontScale = 1.0,
+                    icon: const Icon(Icons.restart_alt),
+                  ),
+                ],
+              ),
             ),
           ],
         ),
