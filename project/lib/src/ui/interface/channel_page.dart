@@ -14,6 +14,7 @@ import '../../state/settings_store.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../../voice/voice_manager.dart';
+import '../../voice/voice_utils.dart';
 import '../channel/channel_sidebars.dart';
 import '../channel/composer.dart';
 import '../channel/message_list.dart';
@@ -272,7 +273,9 @@ class _ChannelHeader extends StatelessWidget {
     switch (type) {
       case 'TextChannel':
       case 'Group':
-        icon = const Icon(Icons.grid_3x3);
+        icon = type == 'TextChannel'
+            ? Icon(channelIcon(channel))
+            : const Icon(Icons.grid_3x3);
         title = InkWell(
           onTap: () => showChannelInfo(context, channel),
           child: Text(channel['name'] as String? ?? ''),

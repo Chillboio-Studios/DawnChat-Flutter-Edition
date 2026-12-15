@@ -11,6 +11,7 @@ import '../api/permissions.dart';
 import '../api/transport.dart';
 import '../call/call_service.dart';
 import '../state/settings_store.dart';
+import 'voice_keybinds.dart';
 
 /// Plays the client sounds from assets/sounds.
 class SoundService {
@@ -78,6 +79,18 @@ class VoiceTile {
 /// LiveKit voice/video session; behaviour follows the web client's `rtc/state.tsx`.
 class VoiceManager extends ChangeNotifier {
   VoiceManager(this.store, this.settings, this.sounds) {
+    keybinds = VoiceKeybindController(
+      settings,
+      inCall: () => inCall,
+      pushToTalkMode: () => pushToTalk,
+      canSpeak: () => speakingPermission,
+      canListen: () => listenPermission,
+      setPushToTalk: setPushToTalk,
+      setPushToMute: setPushToMute,
+      toggleMute: toggleMute,
+      toggleDeafen: toggleDeafen,
+    );
+    _lastInputMode = settings.inputMode;
     settings.addListener(_applySettings);
     CallService.listen(_onCallServiceEvent);
   }
@@ -105,6 +118,7 @@ class VoiceManager extends ChangeNotifier {
   final ClientStore store;
   final SettingsStore settings;
   final SoundService sounds;
+  late final VoiceKeybindController keybinds;
 
   Room? room;
   EventsListener<RoomEvent>? _listener;
@@ -116,11 +130,21 @@ class VoiceManager extends ChangeNotifier {
   final Set<String> speaking = {};
   final ValueNotifier<String?> lastError = ValueNotifier(null);
   final Set<String> _screenShareTracks = {};
+  Timer? _pushToTalkTimer;
+  bool pushToTalkActive = false;
+  bool pushToMuteActive = false;
+  Future<void> _micSync = Future.value();
+  int _connectGeneration = 0;
+  String? _lastInputMode;
 
   bool get inCall => channelId != null && state != VoiceState.ready;
   bool get connected => state == VoiceState.connected;
   bool get connecting => state == VoiceState.connecting;
   bool get microphone => settings.micOn && !settings.deafen;
+  bool get pushToTalk => settings.inputMode == 'push_to_talk';
+  bool get _keysAllowMic =>
+      pushToTalk ? pushToTalkActive : !pushToMuteActive;
+  bool get transmitting => microphone && _keysAllowMic;
   bool get deafened => settings.deafen;
   bool get video => room?.localParticipant?.isCameraEnabled() ?? false;
   bool get screenshare =>
@@ -179,7 +203,7 @@ class VoiceManager extends ChangeNotifier {
 
   Future<String?> _probeNode() async {
     final nodes =
-        ((store.api.config?.features['livekit'] as Map?)?['nodes'] as List?) ??
+        ((store.api.config?.services['voice'] as Map?)?['nodes'] as List?) ??
         const [];
     if (nodes.isEmpty) return null;
     final completer = Completer<String?>();
@@ -188,7 +212,7 @@ class VoiceManager extends ChangeNotifier {
       final node = n as Map;
       sendRequest(
             'GET',
-            (node['public_url'] as String).replaceFirst('wss', 'https'),
+            (node['url'] as String).replaceFirst('wss', 'https'),
           )
           .then((_) {
             if (!completer.isCompleted)
@@ -208,13 +232,18 @@ class VoiceManager extends ChangeNotifier {
 
   Future<void> connect(String channel) async {
     await disconnect(playSound: false);
+    final generation = ++_connectGeneration;
+    bool current() => generation == _connectGeneration;
+
     channelId = channel;
     state = VoiceState.connecting;
     lastError.value = null;
     notifyListeners();
     try {
       final node = await _probeNode();
+      if (!current()) return;
       final auth = await store.joinCall(channel, node: node);
+      if (!current()) return;
       final r = Room(
         roomOptions: RoomOptions(
           adaptiveStream: true,
@@ -283,6 +312,13 @@ class VoiceManager extends ChangeNotifier {
         auth.token,
         connectOptions: const ConnectOptions(autoSubscribe: false),
       );
+      if (!current()) {
+        try {
+          await r.disconnect();
+          await r.dispose();
+        } catch (_) {}
+        return;
+      }
       state = VoiceState.connected;
       _syncCallService();
       for (final p in r.remoteParticipants.values) {
@@ -294,36 +330,30 @@ class VoiceManager extends ChangeNotifier {
       }
       if (settings.audioOutput != null) {
         final outs = await Hardware.instance.audioOutputs();
+        if (!current()) return;
         final match = outs.where((d) => d.deviceId == settings.audioOutput);
         if (match.isNotEmpty)
           await Hardware.instance.selectAudioOutput(match.first);
+        if (!current()) return;
       }
-      if (speakingPermission) {
-        try {
-          final pub = await r.localParticipant?.setMicrophoneEnabled(
-            settings.micOn && !settings.deafen,
-          );
-          settings.micOn = pub != null || !settings.micOn
-              ? settings.micOn && pub != null
-              : false;
-        } catch (e) {
-          settings.micOn = false;
-          // Permission denied etc. — tell the user instead of joining
-          // silently muted (matches the web client's mic error toast).
-          lastError.value =
-              'Microphone unavailable — check the app\'s microphone permission.';
-        }
-      }
+      await _syncMicrophone();
+      if (!current()) return;
       sounds.play('userJoinVoice');
     } catch (e) {
+      if (!current()) return;
       _report(e);
       await disconnect(playSound: false);
     } finally {
-      notifyListeners();
+      if (current()) notifyListeners();
     }
   }
 
   Future<void> disconnect({bool playSound = true}) async {
+    _connectGeneration++;
+    _pushToTalkTimer?.cancel();
+    pushToTalkActive = false;
+    pushToMuteActive = false;
+    keybinds.releaseAll();
     final r = room;
     final was = inCall;
     room = null;
@@ -363,7 +393,76 @@ class VoiceManager extends ChangeNotifier {
     notifyListeners();
   }
 
-  void _applySettings() => _applyVolumes();
+  void _applySettings() {
+    final inputMode = settings.inputMode;
+    if (_lastInputMode != inputMode) {
+      _lastInputMode = inputMode;
+      _pushToTalkTimer?.cancel();
+      pushToTalkActive = false;
+      pushToMuteActive = false;
+      _syncMicrophone();
+      notifyListeners();
+    }
+    _applyVolumes();
+  }
+
+  Future<void> _syncMicrophone() {
+    return _micSync = _micSync
+        .then((_) async {
+          final r = room;
+          if (r == null ||
+              state != VoiceState.connected ||
+              !speakingPermission) {
+            return;
+          }
+          final enabled =
+              settings.micOn && !settings.deafen && _keysAllowMic;
+          if ((r.localParticipant?.isMicrophoneEnabled() ?? false) ==
+              enabled) {
+            return;
+          }
+          try {
+            await r.localParticipant?.setMicrophoneEnabled(enabled);
+          } catch (e) {
+            if (enabled) {
+              settings.micOn = false;
+              lastError.value =
+                  'Microphone unavailable — check the app\'s microphone permission.';
+            }
+            rethrow;
+          }
+        })
+        .catchError((e) {
+          _report(e);
+        });
+  }
+
+  void setPushToTalk(bool held) {
+    _pushToTalkTimer?.cancel();
+    if (held) {
+      if (!pushToTalk || pushToTalkActive) return;
+      pushToTalkActive = true;
+      _syncMicrophone();
+      notifyListeners();
+    } else if (pushToTalkActive) {
+      _pushToTalkTimer = Timer(
+        Duration(milliseconds: settings.pushToTalkReleaseDelay),
+        () {
+          pushToTalkActive = false;
+          _syncMicrophone();
+          notifyListeners();
+        },
+      );
+    }
+  }
+
+  void setPushToMute(bool held) {
+    if (held && pushToTalk) return;
+    if (pushToMuteActive == held) return;
+    pushToMuteActive = held;
+    _syncMicrophone();
+    notifyListeners();
+  }
 
   void _applyVolumes() {
     final r = room;
@@ -403,6 +502,7 @@ class VoiceManager extends ChangeNotifier {
     try {
       final next = !settings.deafen;
       settings.deafen = next;
+      if (fromMute) settings.micOn = true;
       for (final p in r.remoteParticipants.values) {
         for (final pub in p.audioTrackPublications) {
           if (next) {
@@ -412,12 +512,7 @@ class VoiceManager extends ChangeNotifier {
           }
         }
       }
-      if (next) {
-        await r.localParticipant?.setMicrophoneEnabled(false);
-      } else if (settings.micOn || fromMute) {
-        await r.localParticipant?.setMicrophoneEnabled(true);
-        if (fromMute) settings.micOn = true;
-      }
+      await _syncMicrophone();
       sounds.play(next ? 'deafen' : 'undeafen');
     } catch (e) {
       _report(e);
@@ -430,14 +525,9 @@ class VoiceManager extends ChangeNotifier {
     if (settings.deafen) return toggleDeafen(fromMute: true);
     final r = room;
     if (r == null) return;
-    try {
-      final enable = !(r.localParticipant?.isMicrophoneEnabled() ?? false);
-      await r.localParticipant?.setMicrophoneEnabled(enable);
-      settings.micOn = r.localParticipant?.isMicrophoneEnabled() ?? false;
-      sounds.play(settings.micOn ? 'unmute' : 'mute');
-    } catch (e) {
-      _report(e);
-    }
+    settings.micOn = !settings.micOn;
+    sounds.play(settings.micOn ? 'unmute' : 'mute');
+    await _syncMicrophone();
     CallService.setMicMuted(!microphone);
     notifyListeners();
   }
@@ -556,6 +646,7 @@ class VoiceManager extends ChangeNotifier {
   @override
   void dispose() {
     settings.removeListener(_applySettings);
+    keybinds.dispose();
     disconnect(playSound: false);
     super.dispose();
   }

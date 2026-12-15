@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../net_image.dart';
 
@@ -13,6 +14,7 @@ import '../../router.dart';
 import '../../state/settings_store.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
+import '../../voice/voice_utils.dart';
 import '../menus/context_menu.dart';
 import '../menus/user_menu.dart';
 import '../widgets.dart';
@@ -708,6 +710,40 @@ List<InlineSpan> _inline(List<md.Node> nodes, _Ctx c, TextStyle base) {
   return out;
 }
 
+Widget _customEmojiInline(_Ctx c, String id) {
+  final settings = c.settings;
+  final name = c.store.emojis[id]?['name'] as String? ?? id;
+  void menu(Offset position) {
+    final favourite = settings.isFavouriteEmoji(id);
+    showContextMenu(c.context, position, [
+      MenuItem.button(
+        favourite ? 'Unfavourite emoji' : 'Favourite emoji',
+        icon: favourite ? Icons.star : Icons.star_outline,
+        onTap: () => settings.toggleFavouriteEmoji(id),
+      ),
+    ]);
+  }
+
+  return Tooltip(
+    message: ':$name:\n${tr('Alt+Click to favourite')}',
+    child: GestureDetector(
+      onTap: () {
+        if (HardwareKeyboard.instance.isAltPressed &&
+            !settings.isFavouriteEmoji(id)) {
+          settings.toggleFavouriteEmoji(id);
+        }
+      },
+      onSecondaryTapUp: (d) => menu(d.globalPosition),
+      onLongPressStart: (d) => menu(d.globalPosition),
+      child: NetImage(
+        '$customEmojiBaseUrl/$id',
+        height: c.emojiSize,
+        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+      ),
+    ),
+  );
+}
+
 List<InlineSpan> _inlineElement(md.Element e, _Ctx c, TextStyle base) {
   final children = e.children ?? const <md.Node>[];
   final cs = c.cs;
@@ -809,7 +845,7 @@ List<InlineSpan> _inlineElement(md.Element e, _Ctx c, TextStyle base) {
                     '$dawnchatChatUrl${ch['server'] != null ? '/server/${ch['server']}' : ''}/channel/${ch['_id']}',
                   ),
             child: _Pill(
-              icon: Icons.tag,
+              icon: channelIcon(ch, mention: true),
               label: ch?['name'] as String? ?? 'Unknown Channel',
               primary: true,
             ),
@@ -820,15 +856,7 @@ List<InlineSpan> _inlineElement(md.Element e, _Ctx c, TextStyle base) {
       return [
         WidgetSpan(
           alignment: PlaceholderAlignment.middle,
-          child: Tooltip(
-            message:
-                ':${c.store.emojis[e.textContent]?['name'] ?? e.textContent}:',
-            child: NetImage(
-              '$customEmojiBaseUrl/${e.textContent}',
-              height: c.emojiSize,
-              errorBuilder: (_, _, _) => const SizedBox.shrink(),
-            ),
-          ),
+          child: _customEmojiInline(c, e.textContent),
         ),
       ];
     case 'uemoji':
@@ -881,7 +909,7 @@ List<InlineSpan> _anchor(
             borderRadius: br(Radius_.lg),
             onTap: () => remote ? openUrl(href) : handleLink(c.context, href),
             child: _Pill(
-              icon: Icons.tag,
+              icon: remote ? Icons.tag : channelIcon(ch, mention: true),
               label: remote ? 'Remote Channel' : (ch?['name'] as String? ?? ''),
               primary: true,
               trailing: inApp.message != null
@@ -956,8 +984,11 @@ class _Pill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = context.cs;
-    final bg = primary ? cs.primary : cs.primaryContainer;
-    final fg = primary ? cs.onPrimary : cs.onPrimaryContainer;
+    // Fixed colour roles keep mention/link pills readable on high-contrast
+    // themes (upstream stoatchat/for-web#1577); both pill variants share the
+    // same colours there.
+    final bg = cs.primaryFixedDim;
+    final fg = cs.onPrimaryFixed;
     return Container(
       padding: const EdgeInsets.only(left: 4, right: 6),
       decoration: BoxDecoration(color: bg, borderRadius: br(Radius_.lg)),
@@ -993,13 +1024,13 @@ class UserMention extends StatelessWidget {
       return Container(
         padding: const EdgeInsets.symmetric(horizontal: 6),
         decoration: BoxDecoration(
-          color: cs.primaryContainer,
+          color: cs.primaryFixedDim,
           borderRadius: br(Radius_.lg),
         ),
         child: Text(
           'Unknown User',
           style: TextStyle(
-            color: cs.onPrimaryContainer,
+            color: cs.onPrimaryFixed,
             fontWeight: FontWeight.w600,
           ),
         ),
@@ -1022,7 +1053,7 @@ class UserMention extends StatelessWidget {
         child: Container(
           padding: const EdgeInsets.only(left: 2, right: 6),
           decoration: BoxDecoration(
-            color: cs.primaryContainer,
+            color: cs.primaryFixedDim,
             borderRadius: br(Radius_.lg),
           ),
           child: Row(
@@ -1036,8 +1067,7 @@ class UserMention extends StatelessWidget {
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color:
-                        store.roleColour(userId, serverId) ??
-                        cs.onPrimaryContainer,
+                        store.roleColour(userId, serverId) ?? cs.onPrimaryFixed,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -1066,7 +1096,7 @@ class _RoleMention extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.only(left: 2, right: 6),
       decoration: BoxDecoration(
-        color: cs.primaryContainer,
+        color: cs.primaryFixedDim,
         borderRadius: br(Radius_.lg),
       ),
       child: Row(

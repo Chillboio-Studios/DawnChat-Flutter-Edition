@@ -103,6 +103,11 @@ List<SettingsCategory> userSettingsList(BuildContext context) {
         title: tr('Appearance'),
       ),
       SettingsEntry(
+        id: 'accessibility',
+        icon: Icons.accessibility_new_outlined,
+        title: tr('Accessibility'),
+      ),
+      SettingsEntry(
         id: 'notifications',
         icon: Icons.notifications_none,
         title: tr('Notifications'),

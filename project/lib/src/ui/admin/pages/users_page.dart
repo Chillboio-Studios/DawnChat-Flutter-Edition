@@ -107,10 +107,13 @@ class UsersViewState extends State<UsersView> {
   }
 
   static bool isBanned(Map<String, dynamic> u) =>
-      ((u['flags'] as num?)?.toInt() ?? 0) & 4 != 0;
+      ((u['flags'] as Map?) ?? const {})['com.dawnchat.flags.Banned'] == true;
   static bool isDisabled(Map<String, dynamic> u) {
-    final f = (u['flags'] as num?)?.toInt() ?? 0;
-    return f & 1 != 0 || u['disabled'] == true || u['suspended_until'] != null;
+    final f = (u['flags'] as Map?) ?? const {};
+    return f['com.dawnchat.flags.SuspendedUntil'] == true ||
+        f['com.dawnchat.flags.Deleted'] == true ||
+        u['disabled'] == true ||
+        u['suspended_until'] != null;
   }
 
   Future<void> openUser(Map<String, dynamic> u) async {
@@ -120,9 +123,17 @@ class UsersViewState extends State<UsersView> {
     final isPrivilegedActor = store.me?['privileged'] == true;
 
     var displayName = u['display_name'] as String? ?? '';
-    var badges = (u['badges'] as num?)?.toInt() ?? 0;
+    var badges = Map<String, bool>.of(
+      ((u['badges'] as Map?) ?? const {}).map(
+        (k, v) => MapEntry('$k', v == true),
+      ),
+    );
     var privileged = u['privileged'] == true;
-    var perms = (u['admin_permissions'] as num?)?.toInt() ?? 0;
+    var perms = Map<String, bool>.of(
+      ((u['admin_permissions'] as Map?) ?? const {}).map(
+        (k, v) => MapEntry('$k', v == true),
+      ),
+    );
     final banned = isBanned(u);
 
     // Only full admins may grant privileged/admin access (matches backend).
@@ -193,7 +204,7 @@ class UsersViewState extends State<UsersView> {
               ] else ...[
                 Text('${u['display_name'] ?? ''}'),
                 Text(
-                  'Badges: ${u['badges'] ?? 0} · Admin perms: ${u['admin_permissions'] ?? 0}',
+                  'Badges: ${((u['badges'] as Map?) ?? const {}).length} · Admin perms: ${((u['admin_permissions'] as Map?) ?? const {}).length}',
                   style: const TextStyle(fontSize: 12),
                 ),
               ],
@@ -391,7 +402,7 @@ class UsersViewState extends State<UsersView> {
                           '${isBanned(u) ? ' • ${tr('BANNED')}' : ''}'
                           '${isDisabled(u) ? ' • ${tr('Suspended')}' : ''}'
                           '${u['privileged'] == true ? ' • ⭐' : ''}'
-                          '${(u['admin_permissions'] as num? ?? 0) > 0 ? ' • ${tr('Staff')}' : ''}',
+                          '${((u['admin_permissions'] as Map?) ?? const {}).values.any((v) => v == true) ? ' • ${tr('Staff')}' : ''}',
                         ),
                         action: canEdit || canBan
                             ? const Icon(Icons.chevron_right)

@@ -19,7 +19,9 @@ import '../../push/push_service.dart';
 import '../../state/settings_store.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
+import '../../voice/voice_keybinds.dart';
 import '../../voice/voice_manager.dart';
+import '../../voice/voice_utils.dart';
 import '../messaging/markdown_view.dart';
 import '../messaging/time_utils.dart';
 import '../modals/app_dialog.dart';
@@ -46,6 +48,7 @@ class SettingsBody extends StatelessWidget {
       'feedback' => const FeedbackPage(),
       'voice' => const VoicePage(),
       'appearance' => const AppearancePage(),
+      'accessibility' => const AccessibilityPage(),
       'notifications' => const NotificationsPage(),
       'language' => const LanguagePage(),
       'native' => const NativePage(),
@@ -166,7 +169,7 @@ class _AccountPageState extends State<AccountPage> {
     final store = context.watch<ClientStore>();
     final cs = context.cs;
     final me = store.me;
-    final badges = _badgeAssets((me?['badges'] as num?)?.toInt() ?? 0);
+    final badges = _badgeAssets((me?['badges'] as Map?) ?? const {});
     final stillOwn = store.servers.values.any(
       (s) => s['owner'] == store.userId,
     );
@@ -545,23 +548,23 @@ Future<String?> _password(BuildContext context, String title) async {
   );
 }
 
-List<String> _badgeAssets(int bits) {
+List<String> _badgeAssets(Map<dynamic, dynamic> badges) {
   const map = {
-    1: 'developer',
-    2: 'translator',
-    4: 'supporter',
-    8: 'verified',
-    16: 'founder',
-    32: 'moderation',
-    128: 'paw',
-    256: 'early_adopter',
-    512: 'amog',
-    1024: 'amorbus',
-    2048: 'raccoon',
+    'com.dawnchat.badges.Developer': 'developer',
+    'com.dawnchat.badges.Translator': 'translator',
+    'com.dawnchat.badges.Supporter': 'supporter',
+    'com.dawnchat.badges.ResponsibleDisclosure': 'verified',
+    'com.dawnchat.badges.Founder': 'founder',
+    'com.dawnchat.badges.PlatformModeration': 'moderation',
+    'com.dawnchat.badges.ActiveSupporter': 'active_supporter',
+    'com.dawnchat.badges.Paw': 'paw',
+    'com.dawnchat.badges.EarlyAdopter': 'early_adopter',
+    'com.dawnchat.badges.ReservedRelevantJokeBadge1': 'amog',
+    'com.dawnchat.badges.ReservedRelevantJokeBadge2': 'amorbus',
   };
   return [
     for (final e in map.entries)
-      if (bits & e.key != 0) e.value,
+      if (badges[e.key] == true) e.value,
   ];
 }
 
@@ -1048,6 +1051,7 @@ class _VoicePageState extends State<VoicePage> {
   @override
   Widget build(BuildContext context) {
     final s = context.watch<SettingsStore>();
+    final keybinds = context.read<VoiceManager>().keybinds;
     final video = context.read<ClientStore>().api.config?.video ?? true;
     String pct(double v) => '${(v * 100).round()}%';
     return Column(
@@ -1079,6 +1083,71 @@ class _VoicePageState extends State<VoicePage> {
               ),
           ],
         ),
+        if (voiceKeybindsSupported) ...[
+          SectionTitle(tr('Input Mode')),
+          CategoryGroup(
+            children: [
+              _Select<String>(
+                icon: Icons.settings_voice,
+                title: tr('Select input mode'),
+                value: s.inputMode,
+                options: const {
+                  'voice_activity': ('Voice Activity', null),
+                  'push_to_talk': (
+                    'Push to Talk',
+                    'Only send audio while you hold a key down',
+                  ),
+                },
+                onChanged: (v) => s.inputMode = v,
+              ),
+              VoiceKeybindSettingTile(
+                action: s.inputMode == 'push_to_talk'
+                    ? VoiceKeybindAction.pushToTalk
+                    : VoiceKeybindAction.pushToMute,
+                controller: keybinds,
+              ),
+              VoiceKeybindSettingTile(
+                action: VoiceKeybindAction.toggleMute,
+                controller: keybinds,
+              ),
+              VoiceKeybindSettingTile(
+                action: VoiceKeybindAction.toggleDeafen,
+                controller: keybinds,
+              ),
+            ],
+          ),
+          if (s.inputMode == 'push_to_talk') ...[
+            Text(
+              'Push to Talk Release Delay  ${s.pushToTalkReleaseDelay}ms',
+              style: context.tt.labelLarge,
+            ),
+            Slider(
+              value: s.pushToTalkReleaseDelay.toDouble(),
+              min: 0,
+              max: 1000,
+              divisions: 50,
+              onChanged: (v) => s.pushToTalkReleaseDelay = v.round(),
+            ),
+          ],
+        ],
+        if (doubleClickJoinAvailable) ...[
+          SectionTitle(tr('Voice Channels')),
+          CategoryGroup(
+            children: [
+              CategoryButton(
+                icon: const Icon(Icons.headset_mic_outlined),
+                title: Text(tr('Join voice channels with a double click')),
+                description: Text(
+                  tr(
+                    'Double-click a voice channel in the channel list to join it straight away.',
+                  ),
+                ),
+                action: _Check(s.joinOnDoubleClick),
+                onTap: () => s.joinOnDoubleClick = !s.joinOnDoubleClick,
+              ),
+            ],
+          ),
+        ],
         _gap(16),
         Text(
           'Input Volume  ${pct(s.inputVolume)}',
@@ -1396,6 +1465,32 @@ class AppearancePage extends StatelessWidget {
           onChanged: (v) => s.messageGroupSpacing = v,
         ),
         _gap(8),
+        Text(tr('Profile Picture shape'), style: context.tt.labelLarge),
+        SizedBox(
+          width: double.infinity,
+          child: SegmentedButton<int>(
+            showSelectedIcon: false,
+            emptySelectionAllowed: true,
+            segments: [
+              ButtonSegment(value: 0, label: Text(tr('Sharp'))),
+              ButtonSegment(value: 15, label: Text(tr('Rounded'))),
+              ButtonSegment(value: 50, label: Text(tr('Circular'))),
+            ],
+            selected: const {0, 15, 50}.contains(s.avatarRadius.round())
+                ? {s.avatarRadius.round()}
+                : {},
+            onSelectionChanged: (v) => s.avatarRadius = v.first.toDouble(),
+          ),
+        ),
+        Slider(
+          value: s.avatarRadius,
+          min: 0,
+          max: 50,
+          divisions: 50,
+          label: '${s.avatarRadius.round()}',
+          onChanged: (v) => s.avatarRadius = v,
+        ),
+        _gap(8),
         DropdownMenu<String>(
           width: 320,
           label: Text(tr('Interface Font')),
@@ -1418,13 +1513,6 @@ class AppearancePage extends StatelessWidget {
           onSelected: (v) => v == null ? null : s.monospaceFont = v,
         ),
         SectionTitle(tr('Chat Input'), small: true),
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          controlAffinity: ListTileControlAffinity.leading,
-          value: s.showSendButton,
-          onChanged: (v) => s.showSendButton = v ?? true,
-          title: Text(tr('Show send message button')),
-        ),
         _gap(8),
         DropdownMenu<String>(
           width: 320,
@@ -1447,6 +1535,73 @@ class AppearancePage extends StatelessWidget {
               ),
           ],
           onSelected: (v) => v == null ? null : s.unicodeEmoji = v,
+        ),
+      ],
+    );
+  }
+}
+
+// ---------------- Accessibility ----------------
+
+class AccessibilityPage extends StatelessWidget {
+  const AccessibilityPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.watch<SettingsStore>();
+
+    Widget toggle(
+      String title,
+      String? desc,
+      IconData icon,
+      bool v,
+      ValueChanged<bool> set,
+    ) => CategoryButton(
+      icon: Icon(icon),
+      title: Text(tr(title)),
+      description: desc == null ? null : Text(tr(desc)),
+      action: _Check(v),
+      onTap: () => set(!v),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SectionTitle(tr('Chat Input'), small: true),
+        CategoryGroup(
+          children: [
+            toggle(
+              'Always show Send Message button',
+              'If disabled, the Send Message button will only appear on mobile',
+              Icons.send_outlined,
+              s.showSendButton,
+              (v) => s.showSendButton = v,
+            ),
+          ],
+        ),
+        SectionTitle(tr('Motion'), small: true),
+        CategoryGroup(
+          children: [
+            toggle(
+              'Reduce motion',
+              'Disable animations and motion effects throughout the app',
+              Icons.motion_photos_off_outlined,
+              s.reducedMotion,
+              (v) => s.reducedMotion = v,
+            ),
+          ],
+        ),
+        SectionTitle(tr('Notifications'), small: true),
+        CategoryGroup(
+          children: [
+            toggle(
+              'Show unread conversations in server list',
+              null,
+              Icons.chat_bubble_outline,
+              s.showUnreadConversations,
+              (v) => s.showUnreadConversations = v,
+            ),
+          ],
         ),
       ],
     );

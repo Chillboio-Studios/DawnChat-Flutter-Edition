@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:io' show exit;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
@@ -16,6 +18,7 @@ import 'server_rail.dart';
 import 'sidebars.dart';
 import '../../core/i18n.dart';
 import '../modals/app_dialog.dart';
+import '../quick_switcher.dart';
 import '../settings/settings_pages.dart';
 import '../../updater/desktop_updater.dart';
 
@@ -60,10 +63,12 @@ class InterfaceShell extends StatefulWidget {
 
 class _InterfaceShellState extends State<InterfaceShell> {
   final _scaffold = GlobalKey<ScaffoldState>();
+  final _quickSwitcher = QuickSwitcherController();
   late final VoiceManager _voice;
   late final ClientStore _store;
   late final SoundService _sounds;
   StreamSubscription<Json>? _eventsSub;
+  bool _quickSwitcherOpen = false;
 
   /// Channel currently ringing (incoming or outgoing), if any.
   String? _ringingChannel;
@@ -78,7 +83,12 @@ class _InterfaceShellState extends State<InterfaceShell> {
     _sounds = context.read<SoundService>();
     _store.dmCall.addListener(_onCallUpdate);
     _eventsSub = _store.events.listen(_onStoreEvent);
+    HardwareKeyboard.instance.addHandler(_quickSwitchKeyHandler);
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      recordQuickSwitchChannel(
+        _store.settings,
+        _channelIdFromLocation(widget.location),
+      );
       _checkChangelog();
       _checkUpdate();
     });
@@ -198,10 +208,47 @@ class _InterfaceShellState extends State<InterfaceShell> {
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_quickSwitchKeyHandler);
     _voice.lastError.removeListener(_onVoiceError);
     _store.dmCall.removeListener(_onCallUpdate);
     _eventsSub?.cancel();
     super.dispose();
+  }
+
+  String? _channelIdFromLocation(String location) =>
+      RegExp(r'(?:^|/)channel/([^/]+)').firstMatch(relPath(location))?.group(1);
+
+  bool _quickSwitchKeyHandler(KeyEvent event) {
+    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.keyK) {
+      return false;
+    }
+    final keyboard = HardwareKeyboard.instance;
+    final usesMeta =
+        defaultTargetPlatform == TargetPlatform.macOS ||
+        defaultTargetPlatform == TargetPlatform.iOS;
+    final modifier = usesMeta
+        ? keyboard.isMetaPressed
+        : keyboard.isControlPressed;
+    if (!modifier) return false;
+    if (_store.authState != AuthState.loggedIn || !_store.ready) return false;
+    _toggleQuickSwitcher();
+    return true;
+  }
+
+  void _toggleQuickSwitcher() {
+    if (_quickSwitcherOpen) {
+      _quickSwitcher.close();
+    } else {
+      _openQuickSwitcher();
+    }
+  }
+
+  void _openQuickSwitcher() {
+    if (_quickSwitcherOpen || !mounted) return;
+    _quickSwitcherOpen = true;
+    showQuickSwitcher(context, controller: _quickSwitcher).whenComplete(() {
+      _quickSwitcherOpen = false;
+    });
   }
 
   void _stopRing() {
@@ -370,6 +417,7 @@ class _InterfaceShellState extends State<InterfaceShell> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       s.lastActivePath = rel;
+      recordQuickSwitchChannel(s, _channelIdFromLocation(rel));
       final m = RegExp(r'^/server/([^/]+)').firstMatch(rel);
       if (m != null) s.setRaw('layout.server.${m.group(1)}', rel);
       if (rel.startsWith('/discover')) s.setRaw('layout.discover', rel);
@@ -422,12 +470,70 @@ class _InterfaceShellState extends State<InterfaceShell> {
             child: Row(
               children: [
                 rail,
-                Expanded(child: sidebar),
+                Expanded(
+                  child: Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          Gap.md,
+                          Gap.md,
+                          Gap.md,
+                          0,
+                        ),
+                        child: Material(
+                          color: cs.surfaceContainerHighest,
+                          borderRadius: br(Radius_.xxl),
+                          child: InkWell(
+                            borderRadius: br(Radius_.xxl),
+                            onTap: () {
+                              _scaffold.currentState?.closeDrawer();
+                              _openQuickSwitcher();
+                            },
+                            child: SizedBox(
+                              height: 44,
+                              child: Row(
+                                children: [
+                                  const SizedBox(width: Gap.l),
+                                  Icon(
+                                    Icons.search,
+                                    size: 20,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                  const SizedBox(width: Gap.l),
+                                  Expanded(
+                                    child: Text(
+                                      tr('Where would you like to go?'),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: cs.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: Gap.l),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      Expanded(child: sidebar),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
         ),
         drawerEnableOpenDragGesture: true,
+        floatingActionButton: target.channelId == null
+            ? FloatingActionButton.small(
+                heroTag: 'quick-switcher',
+                tooltip: tr('Quick switch'),
+                onPressed: _openQuickSwitcher,
+                child: const Icon(Icons.search),
+              )
+            : null,
         body: SafeArea(
           child: _PhoneContent(scaffold: _scaffold, child: content),
         ),

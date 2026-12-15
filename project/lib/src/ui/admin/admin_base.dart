@@ -209,21 +209,21 @@ class AdminToggleList extends StatelessWidget {
   Widget build(BuildContext context) => CategoryGroup(children: children);
 }
 
-/// Admin permission bit definitions matching `perms` in the Rust backend.
-const adminPermissionEntries = <(String, int, String)>[
-  ('View Users', 1 << 0, 'View the user directory and profiles'),
-  ('Edit Users', 1 << 1, 'Edit profiles, badges, avatars and identity'),
-  ('Ban Users', 1 << 2, 'Ban, unban, suspend and restrict accounts'),
-  ('View Reports', 1 << 3, 'View safety reports and tickets'),
-  ('Manage Reports', 1 << 4, 'Resolve reports and work tickets'),
-  ('View Audit', 1 << 5, 'View the platform audit log and history'),
-  ('View Servers', 1 << 6, 'View the server directory'),
-  ('Edit Servers', 1 << 7, 'Edit or remove server listings'),
-  ('Broadcast', 1 << 8, 'Post announcements and manage changelogs'),
+/// Admin permission wire keys matching the backend models.
+const adminPermissionEntries = <(String, String, String)>[
+  ('View Users', 'com.dawnchat.admin.ViewUsers', 'View the user directory and profiles'),
+  ('Edit Users', 'com.dawnchat.admin.EditUsers', 'Edit profiles, badges, avatars and identity'),
+  ('Ban Users', 'com.dawnchat.admin.BanUsers', 'Ban, unban, suspend and restrict accounts'),
+  ('View Reports', 'com.dawnchat.admin.ViewReports', 'View safety reports and tickets'),
+  ('Manage Reports', 'com.dawnchat.admin.ManageReports', 'Resolve reports and work tickets'),
+  ('View Audit', 'com.dawnchat.admin.ViewAudit', 'View the platform audit log and history'),
+  ('View Servers', 'com.dawnchat.admin.ViewServers', 'View the server directory'),
+  ('Edit Servers', 'com.dawnchat.admin.EditServers', 'Edit or remove server listings'),
+  ('Broadcast', 'com.dawnchat.admin.Broadcast', 'Post announcements and manage changelogs'),
 ];
 
-/// Editor for a user's admin permission bitfield using yes/no toggles.
-/// Returns the new bitfield via [onChanged].
+/// Editor for a user's admin permission map using yes/no toggles.
+/// Returns the updated sparse wire map via [onChanged].
 class AdminPermEditor extends StatelessWidget {
   const AdminPermEditor({
     super.key,
@@ -231,41 +231,48 @@ class AdminPermEditor extends StatelessWidget {
     required this.onChanged,
     this.enabled = true,
   });
-  final int value;
-  final ValueChanged<int> onChanged;
+  final Map<String, bool> value;
+  final ValueChanged<Map<String, bool>> onChanged;
   final bool enabled;
 
   @override
   Widget build(BuildContext context) => AdminToggleList(
     children: [
-      for (final (label, bit, desc) in adminPermissionEntries)
+      for (final (label, key, desc) in adminPermissionEntries)
         AdminToggleRow(
           label: label,
           description: desc,
           enabled: enabled,
-          value: value & bit == bit,
-          onChanged: (v) =>
-              onChanged(v ? value | bit : value & ~bit),
+          value: value[key] == true,
+          onChanged: (v) {
+            final next = Map<String, bool>.of(value);
+            if (v) {
+              next[key] = true;
+            } else {
+              next.remove(key);
+            }
+            onChanged(next);
+          },
         ),
     ],
   );
 }
 
-/// Known user badge bits (mirrors profile badge rendering).
-const adminBadgeEntries = <(String, int)>[
-  ('Developer', 1),
-  ('Translator', 2),
-  ('Supporter', 4),
-  ('Responsible Disclosure', 8),
-  ('Founder', 16),
-  ('Moderation', 32),
-  ('Active Supporter', 64),
-  ('Paw', 128),
-  ('Early Adopter', 256),
-  ('Joke', 512),
+/// Known user badge keys (mirrors profile badge rendering).
+const adminBadgeEntries = <(String, String)>[
+  ('Developer', 'com.dawnchat.badges.Developer'),
+  ('Translator', 'com.dawnchat.badges.Translator'),
+  ('Supporter', 'com.dawnchat.badges.Supporter'),
+  ('Responsible Disclosure', 'com.dawnchat.badges.ResponsibleDisclosure'),
+  ('Founder', 'com.dawnchat.badges.Founder'),
+  ('Moderation', 'com.dawnchat.badges.PlatformModeration'),
+  ('Active Supporter', 'com.dawnchat.badges.ActiveSupporter'),
+  ('Paw', 'com.dawnchat.badges.Paw'),
+  ('Early Adopter', 'com.dawnchat.badges.EarlyAdopter'),
+  ('Joke', 'com.dawnchat.badges.ReservedRelevantJokeBadge1'),
 ];
 
-/// Editor for a user's badge bitfield using yes/no toggles.
+/// Editor for a user's badge map using yes/no toggles.
 class AdminBadgeEditor extends StatelessWidget {
   const AdminBadgeEditor({
     super.key,
@@ -273,31 +280,43 @@ class AdminBadgeEditor extends StatelessWidget {
     required this.onChanged,
     this.enabled = true,
   });
-  final int value;
-  final ValueChanged<int> onChanged;
+  final Map<String, bool> value;
+  final ValueChanged<Map<String, bool>> onChanged;
   final bool enabled;
 
   @override
-  Widget build(BuildContext context) => AdminToggleList(
-    children: [
-      for (final (label, bit) in adminBadgeEntries)
-        AdminToggleRow(
-          label: label,
-          enabled: enabled,
-          value: value & bit == bit,
-          onChanged: (v) =>
-              onChanged(v ? value | bit : value & ~bit),
-        ),
-      // Preserve unknown bits so saving never silently drops them.
-      if (value & ~adminBadgeEntries.fold(0, (a, e) => a | e.$2) != 0)
-        AdminToggleRow(
-          label: 'Other badges (${value & ~adminBadgeEntries.fold(0, (a, e) => a | e.$2)})',
-          enabled: false,
-          value: true,
-          onChanged: (_) {},
-        ),
-    ],
-  );
+  Widget build(BuildContext context) {
+    final knownKeys = adminBadgeEntries.map((e) => e.$2).toSet();
+    final unknownCount =
+        value.keys.where((k) => value[k] == true && !knownKeys.contains(k)).length;
+    return AdminToggleList(
+      children: [
+        for (final (label, key) in adminBadgeEntries)
+          AdminToggleRow(
+            label: label,
+            enabled: enabled,
+            value: value[key] == true,
+            onChanged: (v) {
+              final next = Map<String, bool>.of(value);
+              if (v) {
+                next[key] = true;
+              } else {
+                next.remove(key);
+              }
+              onChanged(next);
+            },
+          ),
+        // Preserve unknown keys so saving never silently drops them.
+        if (unknownCount > 0)
+          AdminToggleRow(
+            label: 'Other badges ($unknownCount)',
+            enabled: false,
+            value: true,
+            onChanged: (_) {},
+          ),
+      ],
+    );
+  }
 }
 
 /// Small helper: show a yes/no confirm dialog.

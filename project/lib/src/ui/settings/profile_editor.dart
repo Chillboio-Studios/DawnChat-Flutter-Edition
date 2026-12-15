@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
 import '../../core/i18n.dart';
+import '../../state/settings_store.dart';
 import '../../theme/tokens.dart';
 import '../image_cropper.dart';
 import '../modals/member_modals.dart';
@@ -216,24 +217,23 @@ class _ProfilePageState extends State<ProfilePage> {
             _ImageField(
               title: tr('Avatar'),
               hint: tr('Square'),
-              preview: ClipOval(
-                child: SizedBox.square(
-                  dimension: 48,
-                  child: _newAvatar != null
-                      ? Image.memory(_newAvatar!.bytes, fit: BoxFit.cover)
-                      : (hasAvatar
-                            ? NetImage(
-                                _store.avatarUrl(_userId, size: 96) ?? '',
-                                fit: BoxFit.cover,
-                              )
-                            : ColoredBox(
-                                color: cs.surfaceContainerHighest,
-                                child: Icon(
-                                  Icons.person,
-                                  color: cs.onSurfaceVariant,
-                                ),
-                              )),
-                ),
+              preview: avatarRadiusClip(
+                context,
+                48,
+                _newAvatar != null
+                    ? Image.memory(_newAvatar!.bytes, fit: BoxFit.cover)
+                    : (hasAvatar
+                          ? NetImage(
+                              _store.avatarUrl(_userId, size: 96) ?? '',
+                              fit: BoxFit.cover,
+                            )
+                          : ColoredBox(
+                              color: cs.surfaceContainerHighest,
+                              child: Icon(
+                                Icons.person,
+                                color: cs.onSurfaceVariant,
+                              ),
+                            )),
               ),
               hasImage: hasAvatar,
               onUpload: () async {
@@ -411,9 +411,7 @@ class _Preview extends StatelessWidget {
                 child: Row(
                   spacing: Gap.lg,
                   children: [
-                    ClipOval(
-                      child: SizedBox.square(dimension: 64, child: avatar),
-                    ),
+                    avatarRadiusClip(context, 64, avatar),
                     Expanded(
                       child: DefaultTextStyle.merge(
                         style: const TextStyle(
@@ -542,7 +540,9 @@ class _IdentityListState extends State<_IdentityList> {
           onTap: () => setState(() => _open = !_open),
         ),
         AnimatedSize(
-          duration: const Duration(milliseconds: 200),
+          duration: context.read<SettingsStore>().reduceMotion(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 200),
           curve: Curves.easeOutCubic,
           alignment: Alignment.topCenter,
           child: !_open

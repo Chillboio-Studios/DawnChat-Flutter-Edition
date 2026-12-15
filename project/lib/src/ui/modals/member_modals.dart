@@ -216,7 +216,7 @@ Future<void> showBanMember(
               ),
               items: [
                 for (final e in deletes.entries)
-                  DropdownMenuItem(value: e.key, child: Text(e.value)),
+                  DropdownMenuItem(value: e.key, child: Text(tr(e.value))),
               ],
               onChanged: (v) => set(() => deleteSeconds = v ?? 0),
             ),

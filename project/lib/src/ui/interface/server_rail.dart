@@ -14,6 +14,7 @@ import '../../state/settings_store.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../../voice/voice_manager.dart';
+import '../../voice/voice_utils.dart';
 import '../menus/context_menu.dart';
 import '../menus/server_menus.dart';
 import '../menus/user_menu.dart';
@@ -255,7 +256,9 @@ class _ServerRailState extends State<ServerRail> {
                 Positioned(
                   left: 0,
                   child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
+                    duration: settings.reduceMotion(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 150),
                     width: 4,
                     height: selected ? 32 : (hover ? 16 : (alert ? 8 : 0)),
                     decoration: BoxDecoration(
@@ -319,17 +322,24 @@ class _ServerRailState extends State<ServerRail> {
         0,
         (a, c) => a + store.mentionCount(c['_id'] as String),
       );
-      final voiceConnected = chs.any(
-        (c) => context.watch<VoiceManager>().channelId == c['_id'],
-      );
-      final voiceActive = chs.any(
-        (c) => (store.voiceStates[c['_id']]?.isNotEmpty ?? false),
-      );
+      final voice = context.watch<VoiceManager>();
+      final voiceConnected = chs.any((c) => voice.channelId == c['_id']);
+      var voiceStatus = serverVoiceStatus(chs, store.voiceStates);
+      if (voiceConnected) {
+        voiceStatus = strongestVoiceStatus(
+          voiceStatus,
+          participantVoiceStatus(
+            camera: voice.video,
+            screenshare: voice.screenshare,
+          ),
+        );
+      }
       final avatar = IconAvatar(
         url: store.api.fileUrl('icons', s['icon'] as Map?, width: 256),
         name: s['name'] as String? ?? '?',
         size: 42,
         square: false,
+        forceCircle: true,
       );
       final built = KeyedSubtree(
         key: _key(serverId),
@@ -376,7 +386,7 @@ class _ServerRailState extends State<ServerRail> {
           child: badge(
             avatar,
             count: mentions,
-            bottomRight: (voiceConnected || voiceActive)
+            bottomRight: voiceStatus != VoiceStatus.none
                 ? Positioned(
                     right: -3,
                     bottom: -3,
@@ -387,7 +397,7 @@ class _ServerRailState extends State<ServerRail> {
                         shape: BoxShape.circle,
                       ),
                       child: Icon(
-                        Icons.headset_mic,
+                        voiceStatusIcon(voiceStatus),
                         size: 12,
                         color: voiceConnected
                             ? cs.primary
@@ -435,6 +445,7 @@ class _ServerRailState extends State<ServerRail> {
                 name: store.servers[id]?['name'] as String? ?? '?',
                 size: size,
                 square: false,
+                forceCircle: true,
               ),
           ],
         ),
@@ -618,64 +629,66 @@ class _ServerRailState extends State<ServerRail> {
                     ),
                   ),
                 ),
-                for (final c in dms.take(9))
-                  entry(
-                    tooltip: store.channelName(c),
-                    onTap: () => context.goPath('/channel/${c['_id']}'),
-                    onSecondary: (d) {
-                      final other = ((c['recipients'] as List?) ?? const [])
-                          .cast<String>()
-                          .firstWhere(
-                            (r) => r != store.userId,
-                            orElse: () => '',
-                          );
-                      showContextMenu(
-                        context,
-                        d.globalPosition,
-                        c['channel_type'] == 'DirectMessage'
-                            ? userMenu(context, other, channel: c)
-                            : channelMenu(context, c),
-                      );
-                    },
-                    child: badge(
-                      c['channel_type'] == 'Group'
-                          ? IconAvatar(
-                              url: store.api.fileUrl(
-                                'icons',
-                                c['icon'] as Map?,
-                                width: 256,
+                if (settings.showUnreadConversations) ...[
+                  for (final c in dms.take(9))
+                    entry(
+                      tooltip: store.channelName(c),
+                      onTap: () => context.goPath('/channel/${c['_id']}'),
+                      onSecondary: (d) {
+                        final other = ((c['recipients'] as List?) ?? const [])
+                            .cast<String>()
+                            .firstWhere(
+                              (r) => r != store.userId,
+                              orElse: () => '',
+                            );
+                        showContextMenu(
+                          context,
+                          d.globalPosition,
+                          c['channel_type'] == 'DirectMessage'
+                              ? userMenu(context, other, channel: c)
+                              : channelMenu(context, c),
+                        );
+                      },
+                      child: badge(
+                        c['channel_type'] == 'Group'
+                            ? IconAvatar(
+                                url: store.api.fileUrl(
+                                  'icons',
+                                  c['icon'] as Map?,
+                                  width: 256,
+                                ),
+                                name: store.channelName(c),
+                                size: 42,
+                                square: false,
+                              )
+                            : UserAvatar(
+                                userId: ((c['recipients'] as List)
+                                    .cast<String>()
+                                    .firstWhere(
+                                      (r) => r != store.userId,
+                                      orElse: () => '',
+                                    )),
+                                size: 42,
                               ),
-                              name: store.channelName(c),
-                              size: 42,
-                              square: false,
-                            )
-                          : UserAvatar(
-                              userId: ((c['recipients'] as List)
-                                  .cast<String>()
-                                  .firstWhere(
-                                    (r) => r != store.userId,
-                                    orElse: () => '',
-                                  )),
-                              size: 42,
-                            ),
-                      count: store.mentionCount(c['_id'] as String),
-                      unread: true,
-                    ),
-                  ),
-                if (dms.length > 9)
-                  entry(
-                    onTap: () => context.goPath('/'),
-                    child: Container(
-                      width: 42,
-                      height: 42,
-                      decoration: BoxDecoration(
-                        color: cs.surfaceContainerHighest,
-                        shape: BoxShape.circle,
+                        count: store.mentionCount(c['_id'] as String),
+                        unread: true,
                       ),
-                      alignment: Alignment.center,
-                      child: Text('+${dms.length - 9}'),
                     ),
-                  ),
+                  if (dms.length > 9)
+                    entry(
+                      onTap: () => context.goPath('/'),
+                      child: Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: cs.surfaceContainerHighest,
+                          shape: BoxShape.circle,
+                        ),
+                        alignment: Alignment.center,
+                        child: Text('+${dms.length - 9}'),
+                      ),
+                    ),
+                ],
                 Container(
                   height: 1,
                   margin: const EdgeInsets.symmetric(

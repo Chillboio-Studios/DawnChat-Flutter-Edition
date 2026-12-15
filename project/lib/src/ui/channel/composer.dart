@@ -19,6 +19,7 @@ import '../../api/permissions.dart';
 import '../../core/css_colour.dart';
 import '../../core/emoji_data.dart';
 import '../../core/links.dart';
+import '../../core/timeout_tracker.dart';
 import '../../media/voice_recorder.dart';
 import '../../state/draft_store.dart';
 import '../../state/settings_store.dart';
@@ -215,9 +216,10 @@ class _Suggestion {
     this.colour,
     this.unicode,
     this.icon,
+    this.emojiKey,
   });
   final String label, apply;
-  final String? detail, url, unicode;
+  final String? detail, url, unicode, emojiKey;
   final Color? colour;
   final IconData? icon;
 }
@@ -250,6 +252,9 @@ class _MessageComposerState extends State<MessageComposer> {
   int selected = 0;
   int tokenStart = -1;
   Timer? _tick;
+  late final _timeoutTracker = TimeoutTracker(() {
+    if (mounted) setState(() {});
+  });
   final _voice = VoiceRecorder();
   bool _recording = false;
   int _recElapsedMs = 0;
@@ -302,6 +307,7 @@ class _MessageComposerState extends State<MessageComposer> {
     _stopTyping();
     _typingStop?.cancel();
     _tick?.cancel();
+    _timeoutTracker.dispose();
     _ctl.dispose();
     _focus.dispose();
     _recTimer?.cancel();
@@ -437,10 +443,13 @@ class _MessageComposerState extends State<MessageComposer> {
 
   bool _timedOut(ClientStore store) {
     final sid = serverId;
-    if (sid == null) return false;
-    final t = store.members[sid]?[store.userId]?['timeout'] as String?;
-    final d = t == null ? null : DateTime.tryParse(t);
-    return d != null && d.isAfter(DateTime.now());
+    if (sid == null) {
+      _timeoutTracker.isActive(null);
+      return false;
+    }
+    return _timeoutTracker.isActive(
+      store.members[sid]?[store.userId]?['timeout'],
+    );
   }
 
   Duration? _slowmodeRemaining(ClientStore store) {
@@ -509,6 +518,7 @@ class _MessageComposerState extends State<MessageComposer> {
                 label: ':$name:',
                 apply: ':${e['_id']}: ',
                 url: '$customEmojiBaseUrl/${e['_id']}',
+                emojiKey: e['_id'] as String?,
               ),
             );
           }
@@ -519,7 +529,12 @@ class _MessageComposerState extends State<MessageComposer> {
             for (final s in e.shorthands) {
               if (s.toLowerCase().contains(q)) {
                 out.add(
-                  _Suggestion(label: ':$s:', apply: e.emoji, unicode: e.emoji),
+                  _Suggestion(
+                    label: ':$s:',
+                    apply: e.emoji,
+                    unicode: e.emoji,
+                    emojiKey: e.shorthands.first,
+                  ),
                 );
                 break;
               }
@@ -614,6 +629,10 @@ class _MessageComposerState extends State<MessageComposer> {
       text: newText,
       selection: TextSelection.collapsed(offset: tokenStart + s.apply.length),
     );
+    final emojiKey = s.emojiKey;
+    if (emojiKey != null) {
+      context.read<SettingsStore>().recordEmojiUse(emojiKey);
+    }
     suggestions = const [];
     _focus.requestFocus();
   }
@@ -705,6 +724,7 @@ class _MessageComposerState extends State<MessageComposer> {
   Future<void> _send([String? override]) async {
     final store = context.read<ClientStore>();
     final drafts = context.read<DraftStore>();
+    if (_timedOut(store)) return;
     if (override == null && !_canSend(store, drafts)) return;
     if (_slowmodeRemaining(store) != null) return;
     _stopTyping();
@@ -815,6 +835,10 @@ class _MessageComposerState extends State<MessageComposer> {
     final maxHeight =
         MediaQuery.sizeOf(context).height * Layout.messageBoxHeightFactor;
 
+    // Phones always get the send button (the keyboard has no enter-to-send),
+    // matching the web client's forced mobile behaviour.
+    final sendButtonEnabled = _phone || settings.showSendButton;
+
     Widget box = Container(
       key: _anchorKey,
       constraints: BoxConstraints(maxHeight: maxHeight),
@@ -824,7 +848,7 @@ class _MessageComposerState extends State<MessageComposer> {
         borderRadius: BorderRadius.horizontal(
           left: Radius.circular(Radius_.xl),
           right: Radius.circular(
-            settings.showSendButton ? Radius_.md : Radius_.xl,
+            sendButtonEnabled ? Radius_.md : Radius_.xl,
           ),
         ),
       ),
@@ -961,7 +985,7 @@ class _MessageComposerState extends State<MessageComposer> {
       ),
     );
 
-    final sendButton = settings.showSendButton && sendingAllowed
+    final sendButton = sendButtonEnabled && sendingAllowed
         ? Padding(
             padding: const EdgeInsets.only(left: Gap.md),
             child: SizedBox(

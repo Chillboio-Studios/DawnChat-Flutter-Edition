@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 import '../../api/client_store.dart';
+import '../../api/permissions.dart';
 import '../../router.dart';
 import '../../state/settings_store.dart';
 import '../../theme/tokens.dart';
@@ -68,6 +69,7 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
   bool _focused = true;
   bool _ackScheduled = false;
   String? _jumpedTo;
+  late bool _canReadHistory;
   List<_Entry> _entries = const [];
 
   String get id => widget.channel['_id'] as String;
@@ -79,6 +81,10 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     widget.controller?._jumpToBottom = _jumpToBottom;
     _positions.itemPositions.addListener(_onPositions);
+    _canReadHistory = context.read<ClientStore>().can(
+      id,
+      Perm.readMessageHistory,
+    );
     _captureUnread();
     _initialLoad(widget.highlightId);
   }
@@ -91,6 +97,10 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
       _lastReadId = null;
       atStart = false;
       _jumpedTo = null;
+      _canReadHistory = context.read<ClientStore>().can(
+        id,
+        Perm.readMessageHistory,
+      );
       _captureUnread();
       _initialLoad(widget.highlightId);
     } else if (widget.highlightId != null &&
@@ -120,7 +130,7 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
 
   bool get _atEnd => !context.read<ClientStore>().detached.contains(id);
 
-  Future<void> _initialLoad(String? nearby) async {
+  Future<void> _initialLoad(String? nearby, {bool refresh = false}) async {
     final store = context.read<ClientStore>();
     setState(() {
       loading = true;
@@ -128,8 +138,15 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
     });
     try {
       final existing = store.messages[id];
-      if (nearby == null && existing != null && existing.isNotEmpty) {
-        atStart = existing.length < _initialLimit;
+      final canRead = store.can(id, Perm.readMessageHistory);
+      if (nearby == null &&
+          !refresh &&
+          existing != null &&
+          existing.isNotEmpty) {
+        atStart = !canRead || existing.length < _initialLimit;
+      } else if (!canRead) {
+        atStart = true;
+        store.detached.remove(id);
       } else if (nearby != null) {
         await store.loadMessages(
           id,
@@ -186,6 +203,7 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
   Future<void> _fetchUp() async {
     if (atStart || fetchingUp || loading) return;
     final store = context.read<ClientStore>();
+    if (!store.can(id, Perm.readMessageHistory)) return;
     final list = store.messages[id];
     if (list == null || list.isEmpty) return;
     final oldest = list.firstWhere(
@@ -219,6 +237,7 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
   Future<void> _fetchDown() async {
     if (fetchingDown || _atEnd) return;
     final store = context.read<ClientStore>();
+    if (!store.can(id, Perm.readMessageHistory)) return;
     final list = store.messages[id];
     if (list == null || list.isEmpty) return;
     fetchingDown = true;
@@ -245,6 +264,7 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
 
   Future<void> _jumpToBottom() async {
     final store = context.read<ClientStore>();
+    if (!store.can(id, Perm.readMessageHistory)) return;
     if (_atEnd) {
       if (_scroll.isAttached)
         _scroll.scrollTo(index: 0, duration: const Duration(milliseconds: 250));
@@ -271,6 +291,7 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
 
   Future<void> _jumpToMessage(String messageId) async {
     final store = context.read<ClientStore>();
+    if (!store.can(id, Perm.readMessageHistory)) return;
     if (store.messages[id]?.any((m) => m['_id'] == messageId) ?? false) {
       _scrollToMessage(messageId);
       return;
@@ -294,11 +315,33 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
   }
 
   void _scrollToMessage(String messageId) {
-    final idx = _entries.indexWhere(
+    var idx = _entries.indexWhere(
       (e) => e is _Msg && e.message['_id'] == messageId,
     );
+    final exact = idx >= 0;
+    if (!exact) {
+      // _entries is newest-first; scan oldest-first so the first ULID at or
+      // after the target is the closest newer message.
+      for (var i = _entries.length - 1; i >= 0; i--) {
+        final e = _entries[i];
+        if (e is _Msg &&
+            (e.message['_id'] as String).compareTo(messageId) >= 0) {
+          idx = i;
+          break;
+        }
+      }
+      // Everything loaded is older than the target, so use the newest message.
+      if (idx < 0) {
+        for (var i = 0; i < _entries.length; i++) {
+          if (_entries[i] is _Msg) {
+            idx = i;
+            break;
+          }
+        }
+      }
+    }
     if (idx < 0 || !_scroll.isAttached) return;
-    setState(() => _jumpedTo = messageId);
+    setState(() => _jumpedTo = exact ? messageId : null);
     _scroll.scrollTo(
       index: idx,
       alignment: .4,
@@ -400,6 +443,24 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
     final store = context.watch<ClientStore>();
     context.watch<SettingsStore>();
     final cs = Theme.of(context).colorScheme;
+    final canReadHistory = store.can(id, Perm.readMessageHistory);
+    if (canReadHistory != _canReadHistory) {
+      _canReadHistory = canReadHistory;
+      final channelId = id;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || channelId != id) return;
+        if (canReadHistory) {
+          _initialLoad(widget.highlightId, refresh: true);
+        } else {
+          setState(() {
+            loading = false;
+            failed = false;
+            fetchingUp = false;
+            fetchingDown = false;
+          });
+        }
+      });
+    }
     final list = store.messages[id] ?? const <Json>[];
     _entries = _build(store, list);
 

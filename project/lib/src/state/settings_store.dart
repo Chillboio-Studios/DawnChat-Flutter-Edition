@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -81,6 +82,15 @@ class SettingsStore extends ChangeNotifier {
         _data.addAll(Map<String, dynamic>.from(jsonDecode(raw) as Map));
       } catch (_) {}
     }
+    // Migrate show_send_button to the accessibility key category (web #579).
+    const legacy = 'settings.appearance:show_send_button';
+    const migrated = 'settings.accessibility:show_send_button';
+    if (_data.containsKey(legacy)) {
+      if (!_data.containsKey(migrated) && _data[legacy] is bool) {
+        _data[migrated] = _data[legacy];
+      }
+      _data.remove(legacy);
+    }
   }
 
   static const _key = 'dawnchat.state';
@@ -126,6 +136,12 @@ class SettingsStore extends ChangeNotifier {
       _get<num>('theme.messageGroupSpacing', 12).toDouble();
   set messageGroupSpacing(double v) => _set('theme.messageGroupSpacing', v);
 
+  /// Avatar corner radius as a percentage (0 = square, 50 = circular).
+  double get avatarRadius =>
+      _get<num>('theme.avatarRadius', 50).toDouble().clamp(0.0, 50.0).toDouble();
+  set avatarRadius(double v) =>
+      _set('theme.avatarRadius', v.clamp(0.0, 50.0).toDouble());
+
   // --- settings ---
   String get desktopNotifications =>
       _get('settings.notifications:desktop', 'default');
@@ -137,12 +153,29 @@ class SettingsStore extends ChangeNotifier {
   String get unicodeEmoji =>
       _get('settings.appearance:unicode_emoji', 'fluent-3d');
   set unicodeEmoji(String v) => _set('settings.appearance:unicode_emoji', v);
-  bool get showSendButton => _get('settings.appearance:show_send_button', true);
-  set showSendButton(bool v) => _set('settings.appearance:show_send_button', v);
+  bool get showSendButton =>
+      _get('settings.accessibility:show_send_button', true);
+  set showSendButton(bool v) =>
+      _set('settings.accessibility:show_send_button', v);
+  bool get showUnreadConversations =>
+      _get('settings.accessibility:show_unread_conversations', true);
+  set showUnreadConversations(bool v) =>
+      _set('settings.accessibility:show_unread_conversations', v);
+  bool get reducedMotion => _get('settings.accessibility:reduced_motion', false);
+  set reducedMotion(bool v) => _set('settings.accessibility:reduced_motion', v);
+
+  /// True when the in-app reduced-motion setting or the platform's own
+  /// accessibility setting asks for motion to be minimised.
+  bool reduceMotion(BuildContext context) =>
+      reducedMotion || (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
   bool get compactMode => _get('settings.appearance:compact_mode', false);
   set compactMode(bool v) => _set('settings.appearance:compact_mode', v);
   bool get copyId => _get('settings.advanced:copy_id', false);
   set copyId(bool v) => _set('settings.advanced:copy_id', v);
+  bool get autoplayGifOnHover =>
+      _get('settings.accessibility:autoplay_gif_on_hover', false);
+  set autoplayGifOnHover(bool v) =>
+      _set('settings.accessibility:autoplay_gif_on_hover', v);
 
   // --- locale ---
   String get lang => _get('locale.lang', preferredLanguageCode());
@@ -185,6 +218,43 @@ class SettingsStore extends ChangeNotifier {
   set deafen(bool v) => _set('voice.deafen', v);
   bool get micOn => _get('voice.micOn', true);
   set micOn(bool v) => _set('voice.micOn', v);
+  String get inputMode {
+    final mode = _get('voice.inputMode', 'voice_activity');
+    return mode == 'push_to_talk' ? mode : 'voice_activity';
+  }
+
+  set inputMode(String v) => _set(
+    'voice.inputMode',
+    v == 'push_to_talk' ? 'push_to_talk' : 'voice_activity',
+  );
+  int get pushToTalkReleaseDelay => _get<num>('voice.pushToTalkReleaseDelay', 200)
+      .toInt()
+      .clamp(0, 2000)
+      .toInt();
+  set pushToTalkReleaseDelay(int v) =>
+      _set('voice.pushToTalkReleaseDelay', v.clamp(0, 2000));
+  bool get joinOnDoubleClick => _get('voice.joinOnDoubleClick', true);
+  set joinOnDoubleClick(bool v) => _set('voice.joinOnDoubleClick', v);
+
+  // --- keybinds ---
+  List<String>? _keybindStringList(String key) {
+    final value = _data[key];
+    if (value is! List) return null;
+    return [for (final part in value) if (part is String) part];
+  }
+
+  List<String>? keybindOverride(String action) =>
+      _keybindStringList('keybinds.overrides.$action');
+  List<String>? keybindCodes(String action) =>
+      _keybindStringList('keybinds.codes.$action');
+  void setKeybindOverride(
+    String action,
+    List<String>? sequence,
+    List<String>? codes,
+  ) {
+    _set('keybinds.overrides.$action', sequence);
+    _set('keybinds.codes.$action', sequence == null ? null : codes);
+  }
 
   // --- desktop (native) ---
   bool get minimiseToTray => _get('native.minimiseToTray', false);
@@ -305,6 +375,192 @@ class SettingsStore extends ChangeNotifier {
   bool isMuted(String kind, String id) {
     final u = mutedUntil(kind, id);
     return u != null && (u == -1 || u > DateTime.now().millisecondsSinceEpoch);
+  }
+
+  // --- favourite GIFs/emojis and emoji usage ---
+  static const _favouritesKey = 'favourites.store';
+  static const _recencyHalflifeMs = 7 * 24 * 60 * 60 * 1000;
+
+  Map<String, dynamic> _favouritesData() =>
+      Map<String, dynamic>.from(_get<Map>(_favouritesKey, const {}));
+
+  static bool _validDate(Object? value) =>
+      value is String && DateTime.tryParse(value) != null;
+
+  static List<Map<String, dynamic>> _gifList(Object? value) => [
+    if (value is List)
+      for (final entry in value)
+        if (entry is Map &&
+            entry['url'] is String &&
+            entry['preview'] is String &&
+            _validDate(entry['favouritedAt']))
+          Map<String, dynamic>.from(entry),
+  ];
+
+  static List<Map<String, dynamic>> _emojiFavouriteList(Object? value) => [
+    if (value is List)
+      for (final entry in value)
+        if (entry is Map &&
+            entry['id'] is String &&
+            _validDate(entry['favouritedAt']))
+          Map<String, dynamic>.from(entry),
+  ];
+
+  static Map<String, dynamic> _emojiUsageMap(Object? value) {
+    final out = <String, dynamic>{};
+    if (value is! Map) return out;
+    for (final entry in value.entries) {
+      final key = entry.key;
+      final usage = entry.value;
+      if (key is! String || usage is! Map) continue;
+      final lastUsed = usage['lastUsed'];
+      final score = usage['score'];
+      if (!_validDate(lastUsed) || score is! num) continue;
+      out[key] = {'lastUsed': lastUsed, 'score': score.toDouble()};
+    }
+    return out;
+  }
+
+  static Map<String, dynamic> _emojiData(Object? value) {
+    final map = value is Map ? value : const {};
+    return {
+      'favourites': _emojiFavouriteList(map['favourites']),
+      'usageMap': _emojiUsageMap(map['usageMap']),
+    };
+  }
+
+  void _saveFavourites({
+    List<Map<String, dynamic>>? gifs,
+    Map<String, dynamic>? emojis,
+  }) {
+    final data = _favouritesData();
+    _set(_favouritesKey, {
+      'gifs': gifs ?? _gifList(data['gifs']),
+      'emojis': emojis ?? _emojiData(data['emojis']),
+    });
+  }
+
+  /// Favourite GIFs in insertion order. Dates are ISO-8601 strings.
+  List<Map<String, dynamic>> get favouriteGifs =>
+      _gifList(_favouritesData()['gifs']);
+
+  bool isFavouriteGif(String url) =>
+      favouriteGifs.any((gif) => gif['url'] == url);
+
+  Map<String, dynamic>? get mostRecentFavouriteGif {
+    final gifs = favouriteGifs;
+    if (gifs.isEmpty) return null;
+    return gifs.reduce((a, b) {
+      final at = DateTime.parse(a['favouritedAt'] as String);
+      final bt = DateTime.parse(b['favouritedAt'] as String);
+      return at.isAfter(bt) ? a : b;
+    });
+  }
+
+  void toggleFavouriteGif({
+    required String url,
+    required String preview,
+    String? name,
+    bool image = false,
+    double? width,
+    double? height,
+    String? gifboxId,
+  }) {
+    final gifs = favouriteGifs;
+    final index = gifs.indexWhere((gif) => gif['url'] == url);
+    if (index >= 0) {
+      gifs.removeAt(index);
+    } else {
+      gifs.add({
+        'url': url,
+        'name': name ?? url,
+        'preview': preview,
+        'favouritedAt': DateTime.now().toUtc().toIso8601String(),
+        if (image) 'image': true,
+        if (width != null && width > 0) 'width': width,
+        if (height != null && height > 0) 'height': height,
+        if (gifboxId != null) 'id': gifboxId,
+      });
+    }
+    _saveFavourites(gifs: gifs);
+  }
+
+  /// Favourite emoji IDs in insertion order. Unicode emoji are stored as
+  /// their canonical first shorthand; custom emoji are stored by ULID.
+  List<String> get favouriteEmojiIds => [
+    for (final entry in _emojiData(
+      _favouritesData()['emojis'],
+    )['favourites'] as List)
+      (entry as Map)['id'] as String,
+  ];
+
+  bool isFavouriteEmoji(String id) => favouriteEmojiIds.contains(id);
+
+  void toggleFavouriteEmoji(String id) {
+    final emojis = _emojiData(_favouritesData()['emojis']);
+    final favourites = _emojiFavouriteList(emojis['favourites']);
+    final index = favourites.indexWhere((entry) => entry['id'] == id);
+    if (index >= 0) {
+      favourites.removeAt(index);
+    } else {
+      favourites.add({
+        'id': id,
+        'favouritedAt': DateTime.now().toUtc().toIso8601String(),
+      });
+    }
+    emojis['favourites'] = favourites;
+    _saveFavourites(emojis: emojis);
+  }
+
+  static double _emojiScore(num score, int elapsedMs) =>
+      score.toDouble() * math.pow(0.5, elapsedMs / _recencyHalflifeMs);
+
+  /// Records an emoji use with the same exponentially-decaying frequency
+  /// algorithm as the web client. Frequent recent use outranks old use.
+  void recordEmojiUse(String id) {
+    final now = DateTime.now().toUtc();
+    final emojis = _emojiData(_favouritesData()['emojis']);
+    final usageMap = _emojiUsageMap(emojis['usageMap']);
+    final previous = usageMap[id] as Map?;
+    final previousLastUsed = previous?['lastUsed'] is String
+        ? DateTime.tryParse(previous!['lastUsed'] as String)
+        : null;
+    final elapsed = previousLastUsed == null
+        ? 0
+        : now.difference(previousLastUsed).inMilliseconds.clamp(0, 1 << 31);
+    final score = _emojiScore((previous?['score'] as num?) ?? 0, elapsed) + 1;
+    usageMap[id] = {
+      'lastUsed': now.toIso8601String(),
+      'score': score,
+    };
+    usageMap.removeWhere((key, value) {
+      final used = DateTime.tryParse((value as Map)['lastUsed'] as String);
+      if (used == null) return true;
+      final age = now.difference(used).inMilliseconds.clamp(0, 1 << 31);
+      return _emojiScore((value['score'] as num?) ?? 0, age) < 0.001;
+    });
+    emojis['usageMap'] = usageMap;
+    _saveFavourites(emojis: emojis);
+  }
+
+  /// Most-used emoji IDs, highest decayed score first.
+  List<String> topEmojiIds([int count = 27]) {
+    final now = DateTime.now().toUtc();
+    final usage = _emojiUsageMap(
+      _emojiData(_favouritesData()['emojis'])['usageMap'],
+    ).entries.toList();
+    num decayed(MapEntry<String, dynamic> entry) {
+      final map = entry.value as Map;
+      final used = DateTime.parse(map['lastUsed'] as String);
+      final elapsed = now.difference(used).inMilliseconds.clamp(0, 1 << 31);
+      return _emojiScore((map['score'] as num?) ?? 0, elapsed);
+    }
+
+    usage.sort((a, b) => decayed(b).compareTo(decayed(a)));
+    return [
+      for (final entry in usage.take(count))
+        if (decayed(entry) >= 0.001) entry.key,
+    ];
   }
 
   // --- raw access for stores kept in sync across devices ---

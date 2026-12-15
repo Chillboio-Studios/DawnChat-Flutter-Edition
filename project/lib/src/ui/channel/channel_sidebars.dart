@@ -6,6 +6,7 @@ import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
 import '../../api/permissions.dart';
+import '../../core/timeout_tracker.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../menus/context_menu.dart';
@@ -134,7 +135,7 @@ class _MemberSidebarState extends State<MemberSidebar> {
             member: m,
             userId: userId,
           );
-          if ((p & Perm.viewChannel) != Perm.viewChannel) continue;
+          if (!p.contains(Perm.viewChannel)) continue;
         }
         final name = (m['nickname'] as String?) ?? store.displayName(userId);
         if (store.user(userId)?['online'] != true) {
@@ -255,7 +256,7 @@ class _Dot extends StatelessWidget {
   );
 }
 
-class MemberRow extends StatelessWidget {
+class MemberRow extends StatefulWidget {
   const MemberRow({
     super.key,
     required this.userId,
@@ -268,19 +269,32 @@ class MemberRow extends StatelessWidget {
   final Json? group;
 
   @override
+  State<MemberRow> createState() => _MemberRowState();
+}
+
+class _MemberRowState extends State<MemberRow> {
+  late final _timeoutTracker = TimeoutTracker(() {
+    if (mounted) setState(() {});
+  });
+
+  @override
+  void dispose() {
+    _timeoutTracker.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final store = context.watch<ClientStore>();
     final cs = context.cs;
+    final userId = widget.userId;
+    final serverId = widget.serverId;
     final online = store.user(userId)?['online'] == true;
     final member = serverId == null ? null : store.members[serverId]?[userId];
     final timeout = member?['timeout'] as String?;
-    final timedOut =
-        timeout != null &&
-        (DateTime.tryParse(timeout)?.isAfter(DateTime.now()) ?? false);
+    final timedOut = _timeoutTracker.isActive(timeout);
     final canModerate =
-        serverId != null &&
-        channelId != null &&
-        store.can(channelId!, Perm.timeoutMembers);
+        serverId != null && store.canInServer(serverId, Perm.timeoutMembers);
     final status = userStatusText(store, userId);
     final colour = store.roleColour(userId, serverId);
     final name = store.displayName(userId, server: serverId);
@@ -318,7 +332,8 @@ class MemberRow extends StatelessWidget {
             ),
             if (timedOut && canModerate)
               Tooltip(
-                message: 'Timed out until ${DateTime.parse(timeout).toLocal()}',
+                message:
+                    'Timed out until ${DateTime.parse(timeout!).toLocal()}',
                 child: Icon(Icons.timer_off, size: 14, color: cs.outline),
               ),
           ],

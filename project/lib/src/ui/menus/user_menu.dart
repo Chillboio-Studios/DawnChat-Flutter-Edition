@@ -154,7 +154,7 @@ List<MenuItem> userMenu(
             store.inferiorToMe(sid, userId));
   }
 
-  bool moderate(BigInt perm) =>
+  bool moderate(String perm) =>
       !self &&
       member != null &&
       sid != null &&
@@ -175,7 +175,7 @@ List<MenuItem> userMenu(
       ? const <Json>[]
       : store.channels.values
             .where(
-              (c) => c['server'] == sid && c['channel_type'] == 'VoiceChannel',
+              (c) => c['server'] == sid && c['voice'] != null,
             )
             .toList();
   final canBanNonMember =

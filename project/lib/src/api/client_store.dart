@@ -402,8 +402,20 @@ class ClientStore extends ChangeNotifier {
           );
           list.add(e);
         }
-        channels[ch]?['last_message_id'] = e['_id'];
-        if (e['author'] != userId) _markUnread(ch, e);
+        final mid = e['_id'] as String;
+        final previousLast = channels[ch]?['last_message_id'] as String?;
+        final previousAck = unreads[ch]?['last_id'] as String?;
+        channels[ch]?['last_message_id'] = mid;
+        final own = e['author'] != null && e['author'] == userId;
+        if (own) {
+          // Own messages are read, but only advance a cursor that was at the
+          // channel tip; otherwise older messages from others are marked read.
+          if (previousAck != null && previousAck == previousLast) {
+            _applyAck(ch, mid);
+          }
+        } else {
+          _markUnread(ch, e);
+        }
         typing[ch]?.remove(e['author']);
       case 'MessageUpdate':
         final list = messages[e['channel']];
@@ -715,12 +727,12 @@ class ClientStore extends ChangeNotifier {
       memberRank(serverId, userId) > memberRank(serverId, this.userId);
 
   /// Server-level permission check for the current user (ignores channel overrides).
-  bool canInServer(String serverId, BigInt perm) {
+  bool canInServer(String serverId, String perm) {
     final s = servers[serverId];
     if (s == null || userId == null) return false;
     if (s['owner'] == userId) return true;
     final p = serverPermissions(server: s, member: members[serverId]?[userId]);
-    return (p & perm) == perm;
+    return p.contains(perm);
   }
 
   /// Colour of the member's highest-ranked coloured role.
@@ -762,7 +774,7 @@ class ClientStore extends ChangeNotifier {
   }
 
   /// Whether the current user holds a permission in a channel.
-  bool can(String channelId, BigInt perm) {
+  bool can(String channelId, String perm) {
     final c = channels[channelId];
     if (c == null || userId == null) return false;
     final sid = c['server'] as String?;
@@ -772,32 +784,35 @@ class ClientStore extends ChangeNotifier {
       member: sid == null ? null : members[sid]?[userId],
       userId: userId!,
     );
-    return (p & perm) == perm;
+    return p.contains(perm);
   }
 
-  /// Admin panel permission bitfield of the current user (0 if none).
-  /// Mirrors the backend `perms` constants in `routes/admin`.
-  int get adminPerms => (me?['admin_permissions'] as num?)?.toInt() ?? 0;
+  /// Admin panel permissions of the current user as a wire key map.
+  Map<String, dynamic> get adminPerms =>
+      ((me?['admin_permissions'] as Map?) ?? const {})
+          .cast<String, dynamic>();
 
   /// Whether the current user can see the admin panel at all.
-  bool get isAdmin => me?['privileged'] == true || adminPerms != 0;
+  bool get isAdmin =>
+      me?['privileged'] == true ||
+      adminPerms.values.any((v) => v == true);
 
-  /// Admin permission bits (must match backend `routes/admin/mod.rs`).
-  static const adminViewUsers = 1 << 0;
-  static const adminEditUsers = 1 << 1;
-  static const adminBanUsers = 1 << 2;
-  static const adminViewReports = 1 << 3;
-  static const adminManageReports = 1 << 4;
-  static const adminViewAudit = 1 << 5;
-  static const adminViewServers = 1 << 6;
-  static const adminEditServers = 1 << 7;
-  static const adminBroadcast = 1 << 8;
+  /// Admin permission keys (must match backend `models/permissions.go`).
+  static const adminViewUsers = 'com.dawnchat.admin.ViewUsers';
+  static const adminEditUsers = 'com.dawnchat.admin.EditUsers';
+  static const adminBanUsers = 'com.dawnchat.admin.BanUsers';
+  static const adminViewReports = 'com.dawnchat.admin.ViewReports';
+  static const adminManageReports = 'com.dawnchat.admin.ManageReports';
+  static const adminViewAudit = 'com.dawnchat.admin.ViewAudit';
+  static const adminViewServers = 'com.dawnchat.admin.ViewServers';
+  static const adminEditServers = 'com.dawnchat.admin.EditServers';
+  static const adminBroadcast = 'com.dawnchat.admin.Broadcast';
 
   /// Whether the current user holds an admin panel permission.
-  bool canAdmin(int perm) =>
-      me?['privileged'] == true || adminPerms & perm == perm;
+  bool canAdmin(String perm) =>
+      me?['privileged'] == true || adminPerms[perm] == true;
 
-  bool canAny(String channelId, List<BigInt> perms) =>
+  bool canAny(String channelId, List<String> perms) =>
       perms.any((p) => can(channelId, p));
 
   /// Channels that support calls: voice-enabled text channels, legacy voice channels, DMs and groups.
@@ -809,11 +824,12 @@ class ClientStore extends ChangeNotifier {
 
   Json? user(String? id) => id == null ? null : users[id];
 
-  /// Whether this user account has been deleted (flag bit 2, or the
+  /// Whether this user account has been deleted (the Deleted flag key, or the
   /// backend's "Deleted User {id}" placeholder username).
   bool isDeletedUser(Json? u) =>
       u != null &&
-      (((u['flags'] as num?)?.toInt() ?? 0) & 2 != 0 ||
+      (((u['flags'] as Map?) ?? const {})['com.dawnchat.flags.Deleted'] ==
+              true ||
           '${u['username'] ?? ''}'.startsWith('Deleted User'));
 
   /// `username#discriminator` tag, or `Deleted User` for deleted accounts.

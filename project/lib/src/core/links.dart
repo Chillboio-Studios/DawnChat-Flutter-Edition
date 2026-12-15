@@ -52,7 +52,7 @@ const inviteShortenerUrl = 'https://csinvite.net/dc/';
 const discoverUrl = 'https://csinvite.net';
 
 const unicodeEmojiBaseUrl = 'https://static.stoat.chat/emoji';
-const customEmojiBaseUrl = 'https://autumn.dawn-chat.com/emojis';
+const customEmojiBaseUrl = 'https://files.dawn-chat.com/emojis';
 
 
 /// CI-injected label for non-release builds (`BE-<sha>` on bleeding edge,

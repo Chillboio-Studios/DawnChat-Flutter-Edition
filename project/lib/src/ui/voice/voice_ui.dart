@@ -13,6 +13,7 @@ import '../../state/settings_store.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../../voice/voice_manager.dart';
+import '../../voice/voice_utils.dart';
 import '../menus/context_menu.dart';
 import '../menus/user_menu.dart';
 import '../profile/profile.dart';
@@ -20,6 +21,41 @@ import '../widgets.dart';
 import '../../core/i18n.dart';
 
 enum BtnVariant { filled, tonal, standard, error }
+
+class DoubleClickJoinListener extends StatefulWidget {
+  const DoubleClickJoinListener({
+    super.key,
+    required this.tapKey,
+    required this.onDoubleTap,
+    required this.child,
+  });
+  final Object tapKey;
+  final VoidCallback onDoubleTap;
+  final Widget child;
+
+  @override
+  State<DoubleClickJoinListener> createState() =>
+      _DoubleClickJoinListenerState();
+}
+
+class _DoubleClickJoinListenerState extends State<DoubleClickJoinListener> {
+  static final Map<Object, DateTime> _lastTaps = {};
+
+  void _pointerDown(PointerDownEvent _) {
+    final now = DateTime.now();
+    final last = _lastTaps[widget.tapKey];
+    if (last != null && now.difference(last) < kDoubleTapTimeout) {
+      _lastTaps.remove(widget.tapKey);
+      widget.onDoubleTap();
+    } else {
+      _lastTaps[widget.tapKey] = now;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      Listener(onPointerDown: _pointerDown, child: widget.child);
+}
 
 /// Material 3 icon button used across the call UI (`IconButton` variants of the web client).
 class VBtn extends StatelessWidget {
@@ -84,6 +120,10 @@ class VoiceStatefulIcons extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = context.cs;
     final byUser = context.watch<SettingsStore>().userMuted(userId);
+    final status = participantVoiceStatus(
+      camera: camera,
+      screenshare: screenshare,
+    );
     return Row(
       mainAxisSize: MainAxisSize.min,
       spacing: 4,
@@ -96,8 +136,8 @@ class VoiceStatefulIcons extends StatelessWidget {
         else if (muted)
           const Icon(Icons.mic_off, size: 16),
         if (deafened) const Icon(Icons.headset_off, size: 16),
-        if (camera) const Icon(Icons.videocam, size: 16),
-        if (screenshare) const Icon(Icons.screen_share, size: 16),
+        if (status != VoiceStatus.voice)
+          Icon(voiceStatusIcon(status), size: 16),
       ],
     );
   }
@@ -228,7 +268,9 @@ class VoiceCallCardStatus extends StatelessWidget {
     return TweenAnimationBuilder<double>(
       key: ValueKey(v.state),
       tween: Tween(begin: 1, end: connected ? 0 : 1),
-      duration: const Duration(milliseconds: 300),
+      duration: context.watch<SettingsStore>().reduceMotion(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 300),
       curve: const Interval(0, 1),
       builder: (c, t, _) => Row(
         mainAxisSize: MainAxisSize.min,
@@ -742,7 +784,9 @@ class _ParticipantTileWidgetState extends State<ParticipantTileWidget> {
         screenshare: isScreen,
       ),
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 300),
+        duration: settings.reduceMotion(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 300),
         decoration: BoxDecoration(
           color: const Color(0x22000000),
           borderRadius: br(Radius_.lg),
@@ -804,6 +848,7 @@ class _ParticipantTileWidgetState extends State<ParticipantTileWidget> {
                           userId: p.identity,
                           muted: p.isMuted,
                           camera: p.isCameraEnabled(),
+                          screenshare: p.isScreenShareEnabled(),
                         ),
                     ],
                   ),

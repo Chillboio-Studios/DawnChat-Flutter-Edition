@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
@@ -19,54 +18,218 @@ String inviteLink(BuildContext context, String id) {
       : context.fullHref('/invite/$id');
 }
 
+const _inviteHourSeconds = 3600;
+const _inviteDaySeconds = 86400;
+const _inviteWeekSeconds = 604800;
+const _inviteDefaultMaxDays = 30;
+const _inviteThirtyDaysSeconds = _inviteDefaultMaxDays * _inviteDaySeconds;
+const _inviteClockSkewBuffer = 120;
+const _inviteMaxUses = [0, 1, 5, 10, 25, 50, 100];
+
 Future<void> showCreateInvite(BuildContext context, String channelId) {
   final store = context.read<ClientStore>();
-  final future = store.api
-      .post('/channels/$channelId/invites')
-      .then((r) => (r as Map)['_id'] as String);
-  String? link;
-  return showAppDialog<void>(
-    context,
-    title: tr('Create Invite'),
-    content: FutureBuilder<String>(
-      future: future,
-      builder: (c, snap) {
-        if (snap.hasError)
-          return Text(
-            errorText(snap.error!),
-            style: TextStyle(color: c.cs.error),
-          );
-        if (!snap.hasData) return Text(tr('Generating invite…'));
-        link = inviteLink(context, snap.data!);
-        return Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text('Here is your new invite code:'),
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Center(
-                child: SelectableText(
-                  link!,
-                  style: const TextStyle(fontFamily: 'monospace', fontSize: 22),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    ),
-    actions: [
-      DlgAction(tr('OK')),
-      DlgAction(
-        tr('Copy Link'),
-        onPressed: () async {
-          if (link != null) await Clipboard.setData(ClipboardData(text: link!));
-          return false;
-        },
-      ),
-    ],
+  return showDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    builder: (_) => _CreateInviteDialog(store: store, channelId: channelId),
   );
+}
+
+class _CreateInviteDialog extends StatefulWidget {
+  const _CreateInviteDialog({required this.store, required this.channelId});
+
+  final ClientStore store;
+  final String channelId;
+
+  @override
+  State<_CreateInviteDialog> createState() => _CreateInviteDialogState();
+}
+
+class _CreateInviteDialogState extends State<_CreateInviteDialog> {
+  int _expirySeconds = 0;
+  int _maxUses = 0;
+  bool _busy = false;
+  String? _link;
+
+  int get _maxInviteDays {
+    final limits = widget.store.api.config?.limits;
+    if (limits == null) return _inviteDefaultMaxDays;
+    final global = (limits['global'] as Map?)?.cast<String, dynamic>();
+    return (global?['max_invite_duration_days'] as num?)?.toInt() ??
+        _inviteDefaultMaxDays;
+  }
+
+  int get _maxInviteSeconds => _maxInviteDays * _inviteDaySeconds;
+
+  List<int> get _expiryOptions {
+    final maxSeconds = _maxInviteSeconds;
+    final options = <int>[
+      0,
+      for (final seconds in const [
+        _inviteHourSeconds,
+        _inviteDaySeconds,
+        _inviteWeekSeconds,
+        _inviteThirtyDaysSeconds,
+      ])
+        if (seconds <= maxSeconds) seconds,
+    ];
+    if (maxSeconds > 0 && !options.contains(maxSeconds)) {
+      options.add(maxSeconds);
+    }
+    return options;
+  }
+
+  String _expiryLabel(int seconds) {
+    if (seconds == 0) return tr('Never');
+    if (seconds == _inviteHourSeconds) return tr('1 hour');
+    if (seconds == _inviteDaySeconds) return tr('1 day');
+    if (seconds == _inviteWeekSeconds) return tr('1 week');
+    if (seconds == _inviteThirtyDaysSeconds) return tr('30 days');
+    return tr('{days} days', {'days': seconds ~/ _inviteDaySeconds});
+  }
+
+  Future<void> _create() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final expirySeconds =
+          _expirySeconds != 0 && _expirySeconds == _maxInviteSeconds
+          ? _expirySeconds - _inviteClockSkewBuffer
+          : _expirySeconds;
+      final res = await widget.store.api.post(
+        '/channels/${widget.channelId}/invites',
+        {
+          if (expirySeconds > 0)
+            'expires': DateTime.now()
+                .add(Duration(seconds: expirySeconds))
+                .toUtc()
+                .toIso8601String(),
+          if (_maxUses > 0) 'max_uses': _maxUses,
+        },
+      );
+      final id = (res as Map)['_id'] as String;
+      if (!mounted) return;
+      final link = inviteLink(context, id);
+      setState(() {
+        _busy = false;
+        _link = link;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _busy = false);
+      showSnack(context, errorText(e));
+    }
+  }
+
+  Widget _optionsForm() {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        DropdownButtonFormField<int>(
+          initialValue: _expirySeconds,
+          isExpanded: true,
+          decoration: InputDecoration(labelText: tr('Expire After')),
+          items: [
+            for (final seconds in _expiryOptions)
+              DropdownMenuItem(
+                value: seconds,
+                child: Text(_expiryLabel(seconds)),
+              ),
+          ],
+          onChanged: (v) => setState(() => _expirySeconds = v ?? 0),
+        ),
+        const SizedBox(height: Gap.lg),
+        DropdownButtonFormField<int>(
+          initialValue: _maxUses,
+          isExpanded: true,
+          decoration: InputDecoration(labelText: tr('Max Uses')),
+          items: [
+            for (final uses in _inviteMaxUses)
+              DropdownMenuItem(
+                value: uses,
+                child: Text(uses == 0 ? tr('No limit') : '$uses'),
+              ),
+          ],
+          onChanged: (v) => setState(() => _maxUses = v ?? 0),
+        ),
+      ],
+    );
+  }
+
+  Widget _createdInvite(String link) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(tr('Here is your new invite code:')),
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Center(
+            child: SelectableText(
+              link,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 22),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _content(String? link) {
+    if (_busy) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const CircularProgressIndicator(),
+          const SizedBox(height: Gap.lg),
+          Text(tr('Generating invite…')),
+        ],
+      );
+    }
+    return link == null ? _optionsForm() : _createdInvite(link);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final link = _link;
+    return PopScope(
+      canPop: !_busy,
+      child: AlertDialog(
+        backgroundColor: cs.surfaceContainerHigh,
+        shape: RoundedRectangleBorder(borderRadius: br(Radius_.xl)),
+        title: Text(tr('Create Invite')),
+        titleTextStyle: Theme.of(context).textTheme.headlineSmall
+            ?.copyWith(color: cs.onSurface),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: SingleChildScrollView(child: _content(link)),
+        ),
+        actions: link == null
+            ? [
+                TextButton(
+                  onPressed: _busy ? null : () => Navigator.pop(context),
+                  child: Text(tr('Cancel')),
+                ),
+                TextButton(
+                  onPressed: _busy ? null : _create,
+                  child: Text(tr('Create')),
+                ),
+              ]
+            : [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: Text(tr('OK')),
+                ),
+                TextButton(
+                  onPressed: () => copyText(context, link),
+                  child: Text(tr('Copy Link')),
+                ),
+              ],
+      ),
+    );
+  }
 }
 
 Future<void> showCreateChannel(

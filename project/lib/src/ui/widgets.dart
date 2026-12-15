@@ -9,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../api/api_client.dart';
 import '../api/client_store.dart';
+import '../state/settings_store.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../core/i18n.dart';
@@ -75,6 +76,25 @@ class _WordmarkState extends State<Wordmark> {
   }
 }
 
+/// Clips [child] into the user's preferred avatar shape (web `avatarRadius`
+/// theme setting), morphing when the preference changes unless reduced
+/// motion is requested.
+Widget avatarRadiusClip(BuildContext context, double size, Widget child) {
+  final s = context.watch<SettingsStore>();
+  final radius = size * s.avatarRadius / 100;
+  return TweenAnimationBuilder<double>(
+    tween: Tween(begin: radius, end: radius),
+    duration: s.reduceMotion(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 150),
+    builder: (c, r, child) => ClipRRect(
+      borderRadius: BorderRadius.circular(r),
+      child: SizedBox.square(dimension: size, child: child),
+    ),
+    child: child,
+  );
+}
+
 class UserAvatar extends StatelessWidget {
   const UserAvatar({
     super.key,
@@ -95,18 +115,17 @@ class UserAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = context.watch<ClientStore>();
     final src = url ?? store.avatarUrl(userId, size: size * 2);
-    final avatar = ClipOval(
-      child: SizedBox.square(
-        dimension: size,
-        child: src == null
-            ? _Fallback(name: fallbackName ?? store.displayName(userId))
-            : NetImage(
-                src,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) =>
-                    _Fallback(name: fallbackName ?? store.displayName(userId)),
-              ),
-      ),
+    final avatar = avatarRadiusClip(
+      context,
+      size,
+      src == null
+          ? _Fallback(name: fallbackName ?? store.displayName(userId))
+          : NetImage(
+              src,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) =>
+                  _Fallback(name: fallbackName ?? store.displayName(userId)),
+            ),
     );
     if (!showStatus) return avatar;
     final u = store.user(userId);
@@ -172,11 +191,18 @@ class IconAvatar extends StatelessWidget {
     required this.name,
     this.size = 32,
     this.square = true,
+    this.forceCircle = false,
   });
   final String? url;
   final String name;
   final double size;
+
+  /// Explicit rounded-square shape override; shape overrides take
+  /// preference over the user's avatar radius setting (web #1585).
   final bool square;
+
+  /// Explicit circular shape override (server rail entries stay circular).
+  final bool forceCircle;
 
   @override
   Widget build(BuildContext context) {
@@ -190,9 +216,11 @@ class IconAvatar extends StatelessWidget {
               errorBuilder: (_, _, _) => _Fallback(name: name),
             ),
     );
-    return square
-        ? ClipRRect(borderRadius: br(size * 0.3), child: child)
-        : ClipOval(child: child);
+    if (forceCircle) return ClipOval(child: child);
+    if (square) {
+      return ClipRRect(borderRadius: br(size * 0.3), child: child);
+    }
+    return avatarRadiusClip(context, size, child);
   }
 }
 

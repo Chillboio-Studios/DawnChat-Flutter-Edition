@@ -39,8 +39,8 @@ class _DiagnosticsViewState extends State<DiagnosticsView> {
     final targets = <String, String>{
       'API': '${api.baseUrl}/',
       if (ws.isNotEmpty) 'WebSocket': ws,
-      if (api.config?.autumnUrl.isNotEmpty ?? false)
-        'Autumn': '${api.config!.autumnUrl}/',
+      if (api.config?.filesUrl.isNotEmpty ?? false)
+        'Files': '${api.config!.filesUrl}/',
     };
     await Future.wait([for (final e in targets.entries) _check(e.key, e.value)]);
     if (mounted) setState(() => _running = false);

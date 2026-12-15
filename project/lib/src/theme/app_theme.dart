@@ -33,6 +33,32 @@ TextStyle _fontStyle(String family, [TextStyle? base]) {
 TextStyle monoStyle(SettingsStore s, [TextStyle? base]) =>
     _fontStyle(s.monospaceFont, base);
 
+/// Page transition builder used when reduced motion is requested: routes
+/// appear instantly instead of sliding/fading in.
+class _NoTransitionsBuilder extends PageTransitionsBuilder {
+  const _NoTransitionsBuilder();
+
+  @override
+  Widget buildTransitions<T>(
+    PageRoute<T> route,
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => child;
+}
+
+const _noTransitions = PageTransitionsTheme(
+  builders: {
+    TargetPlatform.android: _NoTransitionsBuilder(),
+    TargetPlatform.iOS: _NoTransitionsBuilder(),
+    TargetPlatform.linux: _NoTransitionsBuilder(),
+    TargetPlatform.macOS: _NoTransitionsBuilder(),
+    TargetPlatform.windows: _NoTransitionsBuilder(),
+    TargetPlatform.fuchsia: _NoTransitionsBuilder(),
+  },
+);
+
 /// Builds the Material You theme equivalent to the web client's generated CSS variables.
 ThemeData buildTheme(SettingsStore s, Brightness platformBrightness) {
   final dark =
@@ -87,6 +113,7 @@ ThemeData buildTheme(SettingsStore s, Brightness platformBrightness) {
       backgroundColor: scheme.surfaceContainerHigh,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
     ),
+    pageTransitionsTheme: s.reducedMotion ? _noTransitions : null,
   );
 }
 

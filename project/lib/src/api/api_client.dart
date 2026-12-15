@@ -32,18 +32,23 @@ class InstanceConfig {
 
   Map<String, dynamic> get features =>
       (raw['features'] as Map?)?.cast<String, dynamic>() ?? {};
-  String get ws => raw['ws'] as String;
-  String get app => (raw['app'] as String?) ?? '';
-  String get vapid => (raw['vapid'] as String?) ?? '';
-  String get autumnUrl =>
-      ((features['autumn'] as Map?)?['url'] as String?) ?? '';
-  String get januaryUrl =>
-      ((features['january'] as Map?)?['url'] as String?) ?? '';
+  Map<String, dynamic> get instance =>
+      (raw['instance'] as Map?)?.cast<String, dynamic>() ?? {};
+  Map<String, dynamic> get services =>
+      (raw['services'] as Map?)?.cast<String, dynamic>() ?? {};
+  String get ws => instance['ws'] as String;
+  String get app => (instance['app'] as String?) ?? '';
+  String get vapid =>
+      ((raw['push'] as Map?)?['vapid_public_key'] as String?) ?? '';
+  String get filesUrl =>
+      ((services['files'] as Map?)?['url'] as String?) ?? '';
+  String get proxyUrl =>
+      ((services['proxy'] as Map?)?['url'] as String?) ?? '';
   bool get captchaEnabled =>
       ((features['captcha'] as Map?)?['enabled'] as bool?) ?? false;
   String get captchaKey =>
-      ((features['captcha'] as Map?)?['key'] as String?) ?? '';
-  bool get emailVerification => (features['email'] as bool?) ?? false;
+      ((features['captcha'] as Map?)?['site_key'] as String?) ?? '';
+  bool get emailVerification => (features['email_verification'] as bool?) ?? false;
   bool get invite_only => (features['invite_only'] as bool?) ?? false;
   Map<String, dynamic> get legalLinks =>
       (features['legal_links'] as Map?)?.cast<String, dynamic>() ?? {};
@@ -86,7 +91,7 @@ class InstanceConfig {
   int get messageAttachments =>
       (_userLimits['message_attachments'] as num?)?.toInt() ?? 5;
 
-  /// Upload size limit in bytes for a given autumn tag (attachments, avatars, icons, banners, backgrounds, emojis).
+  /// Upload size limit in bytes for a given file tag (attachments, avatars, icons, banners, backgrounds, emojis).
   int fileLimit(String tag) =>
       (((_userLimits['file_upload_size_limits'] as Map?)?[tag]) as num?)
           ?.toInt() ??
@@ -161,14 +166,14 @@ class ApiClient {
   Future<dynamic> delete(String path, {Object? body}) =>
       request('DELETE', path, body: body);
 
-  /// Uploads to Autumn and returns the file id.
+  /// Uploads to the files service and returns the file id.
   Future<String> uploadFile(
     String tag,
     String name,
     String mime,
     Uint8List bytes,
   ) async {
-    final url = '${config!.autumnUrl}/$tag';
+    final url = '${config!.filesUrl}/$tag';
     final res = await sendUpload(
       url,
       headers: {'x-session-token': ?token},
@@ -182,7 +187,7 @@ class ApiClient {
 
   String? fileUrl(String tag, Map? file, {int? width}) {
     final id = file?['_id'] as String?;
-    final base = config?.autumnUrl;
+    final base = config?.filesUrl;
     if (id == null || base == null || base.isEmpty) return null;
     final minSide =
         (tag == 'icons' || tag == 'avatars') && width != null && width < 256

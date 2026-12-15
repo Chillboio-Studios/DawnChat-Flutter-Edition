@@ -9,11 +9,14 @@ import '../../api/client_store.dart';
 import '../../api/permissions.dart';
 import '../../router.dart';
 import '../../state/channel_ordering.dart';
+import '../../state/settings_store.dart';
 import '../../theme/tokens.dart';
 import '../settings/server_settings.dart';
 import '../modals/server_modals.dart';
 import '../voice/voice_ui.dart';
 import '../widgets.dart';
+import '../../voice/voice_manager.dart';
+import '../../voice/voice_utils.dart';
 import '../menus/context_menu.dart';
 import '../menus/server_menus.dart' as menus;
 import 'interface_shell.dart';
@@ -328,6 +331,8 @@ class ServerSidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = context.watch<ClientStore>();
+    final settings = context.watch<SettingsStore>();
+    final voice = context.watch<VoiceManager>();
     final cs = context.cs;
     final server = store.servers[serverId];
     if (server == null) return const SizedBox.shrink();
@@ -345,8 +350,32 @@ class ServerSidebar extends StatelessWidget {
 
     Widget channelTile(Map<String, dynamic> c) {
       final id = c['_id'] as String;
-      final isVoice = c['channel_type'] == 'VoiceChannel' || c['voice'] != null;
+      final isVoice = voiceCapableChannel(c);
       final unread = store.isUnread(id);
+      var voiceStatus = channelVoiceStatus(store.voiceStates[id]);
+      if (voice.channelId == id) {
+        voiceStatus = strongestVoiceStatus(
+          voiceStatus,
+          participantVoiceStatus(
+            camera: voice.video,
+            screenshare: voice.screenshare,
+          ),
+        );
+      }
+      final showUnread = unread && id != channelId;
+
+      void joinOnDoubleClick() {
+        if (shouldJoinOnDoubleClick(
+          available: doubleClickJoinAvailable,
+          enabled: settings.joinOnDoubleClick,
+          isVoice: isVoice,
+          inCall: voice.channelId == id,
+          canConnect: store.can(id, Perm.connect),
+        )) {
+          voice.connect(id);
+        }
+      }
+
       return Column(
         children: [
           Padding(
@@ -362,19 +391,38 @@ class ServerSidebar extends StatelessWidget {
                 details.globalPosition,
                 menus.channelMenu(context, c),
               ),
-              child: MenuButton(
-                height: 36,
-                selected: id == channelId,
-                active: unread,
-                leading: Icon(
-                  isVoice ? Icons.headset_mic_outlined : Icons.tag,
-                  size: 20,
+              child: DoubleClickJoinListener(
+                tapKey: id,
+                onDoubleTap: joinOnDoubleClick,
+                child: MenuButton(
+                  height: 36,
+                  selected: id == channelId,
+                  active: unread,
+                  leading: Icon(
+                    isVoice ? Icons.headset_mic_outlined : Icons.tag,
+                    size: 20,
+                  ),
+                  title: Text(c['name'] as String? ?? 'Unnamed'),
+                  trailing: showUnread || voiceStatus != VoiceStatus.none
+                      ? Row(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 6,
+                          children: [
+                            if (voiceStatus != VoiceStatus.none)
+                              Icon(
+                                voiceStatusIcon(voiceStatus),
+                                size: 14,
+                                color: voice.channelId == id
+                                    ? cs.primary
+                                    : cs.onSurfaceVariant,
+                              ),
+                            if (showUnread)
+                              UnreadDot(count: store.mentionCount(id)),
+                          ],
+                        )
+                      : null,
+                  onTap: () => context.goPath('/server/$serverId/channel/$id'),
                 ),
-                title: Text(c['name'] as String? ?? 'Unnamed'),
-                trailing: unread && id != channelId
-                    ? UnreadDot(count: store.mentionCount(id))
-                    : null,
-                onTap: () => context.goPath('/server/$serverId/channel/$id'),
               ),
             ),
           ),

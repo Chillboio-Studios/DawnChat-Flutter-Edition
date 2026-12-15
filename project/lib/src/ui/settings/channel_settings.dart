@@ -466,13 +466,6 @@ class _PermissionsState extends State<_Permissions> {
   // ChannelPermissionsOverview + permissions/<target> sub-pages.
   String target = 'overview';
 
-  static int _bitCount(int v) {
-    var bits = 0;
-    for (var i = 0; i < 64; i++) {
-      if ((v >> i) & 1 == 1) bits++;
-    }
-    return bits;
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -518,9 +511,8 @@ class _PermissionsState extends State<_Permissions> {
     final withOverrides = <String>[], without = <String>[];
     for (final id in ordered) {
       final o = overrideOf(id);
-      final allow = (o?['a'] as num?)?.toInt() ?? 0;
-      final deny = (o?['d'] as num?)?.toInt() ?? 0;
-      (allow != 0 || deny != 0 ? withOverrides : without).add(id);
+      final entries = (o ?? const {}).values.where((v) => v is bool).length;
+      (entries > 0 ? withOverrides : without).add(id);
     }
 
     Widget roleButton(String id, String? description) => CategoryButton(
@@ -562,7 +554,7 @@ class _PermissionsState extends State<_Permissions> {
             roleButton(
               id,
               tr(
-                'Grants ${_bitCount((overrideOf(id)?['a'] as num?)?.toInt() ?? 0)} permissions and denies ${_bitCount((overrideOf(id)?['d'] as num?)?.toInt() ?? 0)} permissions',
+                'Grants ${(overrideOf(id) ?? const {}).values.where((v) => v == true).length} permissions and denies ${(overrideOf(id) ?? const {}).values.where((v) => v == false).length} permissions',
               ),
             ),
         Text(
@@ -593,7 +585,8 @@ class _PermissionsState extends State<_Permissions> {
   }) {
     final store = context.read<ClientStore>();
     final initial = group
-        ? channel['permissions'] ?? Perm.dmDefault.toInt()
+        ? channel['permissions'] ??
+              {for (final key in Perm.dmDefault) key: true}
         : target == 'default'
         ? channel['default_permissions']
         : (channel['role_permissions'] as Map?)?[target];
@@ -619,10 +612,13 @@ class _PermissionsState extends State<_Permissions> {
           onSave: (value) async {
             await store.api.put(
               '/channels/${widget.channelId}/permissions/$target',
-              {'permissions': group ? value.allow.toInt() : value.payload},
+              {'permissions': value.payload},
             );
             if (group) {
-              channel['permissions'] = value.allow.toInt();
+              channel['permissions'] = {
+                for (final e in value.cached.entries)
+                  if (e.value) e.key: true,
+              };
             } else if (target == 'default') {
               channel['default_permissions'] = value.cached;
             } else {

@@ -23,17 +23,17 @@ import '../settings/settings_page.dart';
 import '../widgets.dart';
 import '../../core/i18n.dart';
 
-// stoat.js UserBadges bit flags
-const _badgeDeveloper = 1,
-    _badgeTranslator = 2,
-    _badgeSupporter = 4,
-    _badgeResponsibleDisclosure = 8,
-    _badgeFounder = 16,
-    _badgeModeration = 32,
-    _badgeActiveSupporter = 64,
-    _badgePaw = 128,
-    _badgeEarlyAdopter = 256,
-    _badgeJoke1 = 512;
+// User badge wire keys
+const _badgeDeveloper = 'com.dawnchat.badges.Developer',
+    _badgeTranslator = 'com.dawnchat.badges.Translator',
+    _badgeSupporter = 'com.dawnchat.badges.Supporter',
+    _badgeResponsibleDisclosure = 'com.dawnchat.badges.ResponsibleDisclosure',
+    _badgeFounder = 'com.dawnchat.badges.Founder',
+    _badgeModeration = 'com.dawnchat.badges.PlatformModeration',
+    _badgeActiveSupporter = 'com.dawnchat.badges.ActiveSupporter',
+    _badgePaw = 'com.dawnchat.badges.Paw',
+    _badgeEarlyAdopter = 'com.dawnchat.badges.EarlyAdopter',
+    _badgeJoke1 = 'com.dawnchat.badges.ReservedRelevantJokeBadge1';
 
 /// Loads profile, mutuals and bot info for a user.
 class ProfileData extends ChangeNotifier {
@@ -503,9 +503,10 @@ ProfileCell? _status(BuildContext context, ProfileData d) {
 }
 
 ProfileCell? _badges(BuildContext context, ProfileData d) {
-  final bits = (d.user['badges'] as num?)?.toInt() ?? 0;
+  final badges = (d.user['badges'] as Map?) ?? const {};
+  bool bits(String key) => badges[key] == true;
   final raccoon = d.userId == '01EX2NCWQ0CHS3QJF0FEQS1GR4';
-  if (bits == 0 && !raccoon) return null;
+  if (badges.values.every((v) => v != true) && !raccoon) return null;
   final cs = context.cs;
   Widget b(String asset, String tip) => Tooltip(
     message: tip,
@@ -525,29 +526,29 @@ ProfileCell? _badges(BuildContext context, ProfileData d) {
           spacing: Gap.md,
           runSpacing: Gap.md,
           children: [
-            if (bits & _badgeFounder != 0) b('founder', 'DawnChat Founder'),
-            if (bits & _badgeDeveloper != 0)
+            if (bits(_badgeFounder)) b('founder', 'DawnChat Founder'),
+            if (bits(_badgeDeveloper))
               b('developer', 'DawnChat Developer'),
-            if (bits & _badgeSupporter != 0)
+            if (bits(_badgeSupporter))
               b('supporter', 'Donated to DawnChat'),
-            if (bits & _badgeActiveSupporter != 0)
+            if (bits(_badgeActiveSupporter))
               b('active_supporter', 'Active DawnChat Supporter'),
-            if (bits & _badgeTranslator != 0)
+            if (bits(_badgeTranslator))
               b('translator', 'Helped translate DawnChat'),
-            if (bits & _badgeEarlyAdopter != 0)
+            if (bits(_badgeEarlyAdopter))
               b('early_adopter', 'One of the first 1000 users!'),
-            if (bits & _badgeModeration != 0)
+            if (bits(_badgeModeration))
               b('moderation', 'Platform Moderator'),
-            if (bits & _badgeResponsibleDisclosure != 0)
+            if (bits(_badgeResponsibleDisclosure))
               Tooltip(
                 message: tr('Responsibly disclosed security issues'),
                 child: Icon(Icons.shield, size: 24, color: cs.onSurface),
               ),
-            if (bits & _badgeJoke1 != 0) ...[
+            if (bits(_badgeJoke1)) ...[
               b('amog', 'irrelevant joke badge 1'),
               b('amorbus', 'irrelevant joke badge 2'),
             ],
-            if (bits & _badgePaw != 0) b('paw', '🦊'),
+            if (bits(_badgePaw)) b('paw', '🦊'),
             if (raccoon) b('raccoon', '🦝'),
           ],
         ),

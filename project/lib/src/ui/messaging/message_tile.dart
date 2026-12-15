@@ -11,6 +11,7 @@ import 'package:provider/provider.dart';
 import '../../api/client_store.dart';
 import '../../api/permissions.dart';
 import '../../core/css_colour.dart';
+import '../../core/timeout_tracker.dart';
 import '../../media/voice_recorder.dart';
 import '../../router.dart';
 import '../../state/draft_store.dart';
@@ -63,6 +64,15 @@ class MessageTile extends StatefulWidget {
 
 class _MessageTileState extends State<MessageTile> {
   bool hover = false;
+  late final _timeoutTracker = TimeoutTracker(() {
+    if (mounted) setState(() {});
+  });
+
+  @override
+  void dispose() {
+    _timeoutTracker.dispose();
+    super.dispose();
+  }
 
   Json get m => widget.message;
   String get channelId => m['channel'] as String;
@@ -120,12 +130,17 @@ class _MessageTileState extends State<MessageTile> {
         store.roleColour(author, sid);
 
     final avatarUrl = masq?['avatar'] != null
-        ? '${store.api.config?.januaryUrl}/proxy?url=${Uri.encodeQueryComponent(masq!['avatar'] as String)}'
+        ? '${store.api.config?.proxyUrl}/proxy?url=${Uri.encodeQueryComponent(masq!['avatar'] as String)}'
         : webhook?['avatar'] != null
-        ? '${store.api.config?.autumnUrl}/avatars/${webhook!['avatar']}'
+        ? '${store.api.config?.filesUrl}/avatars/${webhook!['avatar']}'
         : member?['avatar'] != null
         ? store.api.fileUrl('avatars', member!['avatar'] as Map, width: 72)
         : store.avatarUrl(author, size: 72);
+
+    // Mentioned messages render on a primary-container background; text
+    // inside must switch to its matching on-colour or high-contrast themes
+    // can become unreadable (upstream stoatchat/for-web#1577).
+    final mentioned = _mentioned(store) && author != store.userId;
 
     final base = TextStyle(
       fontSize: settings.messageSize,
@@ -134,6 +149,8 @@ class _MessageTileState extends State<MessageTile> {
           ? cs.error
           : pending
           ? cs.outline
+          : mentioned
+          ? cs.onPrimaryContainer
           : cs.onSurface,
     );
 
@@ -154,7 +171,7 @@ class _MessageTileState extends State<MessageTile> {
           overflow: TextOverflow.ellipsis,
           style: TextStyle(
             fontWeight: FontWeight.w600,
-            color: colour ?? cs.onSurface,
+            color: colour ?? (mentioned ? cs.onPrimaryContainer : cs.onSurface),
             fontSize: settings.messageSize,
           ),
         ),
@@ -181,7 +198,11 @@ class _MessageTileState extends State<MessageTile> {
     final editedAt = m['edited'] != null
         ? DateTime.tryParse(m['edited'] as String)?.toLocal()
         : null;
-    final infoStyle = TextStyle(color: cs.outline, fontSize: 12, height: 1.4);
+    final infoStyle = TextStyle(
+      color: mentioned ? cs.onPrimaryContainer : cs.outline,
+      fontSize: 12,
+      height: 1.4,
+    );
 
     // Info icons next to the username.
     final iconRole = store.iconRole(author, sid);
@@ -216,11 +237,11 @@ class _MessageTileState extends State<MessageTile> {
       info = _infoIcon(Icons.smart_toy, 'Bot', cs.outline);
     } else if (webhook != null) {
       info = _infoIcon(Icons.cloud, 'Webhook', cs.outline);
-    } else if (((m['flags'] as num?)?.toInt() ?? 0) & 1 != 0) {
+    } else if (((m['flags'] as Map?) ?? const {})['com.dawnchat.flags.SuppressNotifications'] == true) {
       info = _infoIcon(Icons.notifications_off, 'Silent', cs.outline);
     } else if (_timedOut(member) &&
         sid != null &&
-        store.can(channelId, Perm.timeoutMembers)) {
+        store.canInServer(sid, Perm.timeoutMembers)) {
       info = _infoIcon(
         Icons.timer_off,
         'Timed Out until ${DateTime.parse(member!['timeout'] as String).toLocal()}',
@@ -322,6 +343,7 @@ class _MessageTileState extends State<MessageTile> {
                         store.messageById(channelId, r)?['author'],
                       ) ??
                       false,
+                  inMentioned: mentioned,
                 ),
             ],
           );
@@ -454,8 +476,6 @@ class _MessageTileState extends State<MessageTile> {
         ),
       ],
     );
-
-    final mentioned = _mentioned(store) && author != store.userId;
 
     Widget row = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -590,12 +610,7 @@ class _MessageTileState extends State<MessageTile> {
   static double _ageDays(DateTime t) =>
       DateTime.now().difference(t).inHours / 24;
 
-  static bool _timedOut(Map? member) {
-    final t = member?['timeout'] as String?;
-    if (t == null) return false;
-    final d = DateTime.tryParse(t);
-    return d != null && d.isAfter(DateTime.now());
-  }
+  bool _timedOut(Map? member) => _timeoutTracker.isActive(member?['timeout']);
 
   static String? _pronouns(Map? member, Map? user) {
     final p = member?['pronouns'] ?? user?['pronouns'];
@@ -826,10 +841,15 @@ class MessageReply extends StatefulWidget {
     this.serverId,
     this.mention = false,
     this.noDecorations = false,
+    this.inMentioned = false,
   });
   final String channelId, messageId;
   final String? serverId;
   final bool mention, noDecorations;
+
+  /// Rendered inside a mention-highlighted tile — text switches to the
+  /// container's on-colour so high-contrast themes stay readable.
+  final bool inMentioned;
   @override
   State<MessageReply> createState() => _MessageReplyState();
 }
@@ -852,9 +872,10 @@ class _MessageReplyState extends State<MessageReply> {
     final msg = store.messageById(widget.channelId, widget.messageId);
     final author = msg?['author'] as String?;
     final blocked = store.user(author)?['relationship'] == 'Blocked';
+    final fg = widget.inMentioned ? cs.onPrimaryContainer : cs.onSurface;
     final textStyle = TextStyle(
       fontSize: settings.messageSize,
-      color: cs.onSurface,
+      color: fg,
       height: 1.2,
     );
 
@@ -885,7 +906,7 @@ class _MessageReplyState extends State<MessageReply> {
             maxLines: 1,
             style: textStyle.copyWith(
               fontWeight: FontWeight.w600,
-              color: colour ?? cs.onSurface,
+              color: colour ?? fg,
             ),
           ),
           const SizedBox(width: 4),
@@ -916,7 +937,12 @@ class _MessageReplyState extends State<MessageReply> {
       );
     }
 
-    final border = BorderSide(color: cs.outlineVariant, width: 2);
+    final border = BorderSide(
+      color: widget.inMentioned
+          ? cs.onPrimaryContainer.withValues(alpha: .25)
+          : cs.outlineVariant,
+      width: 2,
+    );
     return InkWell(
       onTap: () {
         final sid = widget.serverId;
@@ -1346,6 +1372,10 @@ class ConversationStart extends StatelessWidget {
     final store = context.watch<ClientStore>();
     final cs = context.cs;
     final saved = channel['channel_type'] == 'SavedMessages';
+    final canRead = store.can(
+      channel['_id'] as String,
+      Perm.readMessageHistory,
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 18, 16, 10),
       child: Column(
@@ -1357,7 +1387,9 @@ class ConversationStart extends StatelessWidget {
               style: TextStyle(fontSize: 32, color: cs.onSurface),
             ),
           Text(
-            saved
+            !canRead
+                ? "You don't have permission to see past messages."
+                : saved
                 ? 'This is the start of your notes.'
                 : 'This is the start of your conversation.',
             style: TextStyle(

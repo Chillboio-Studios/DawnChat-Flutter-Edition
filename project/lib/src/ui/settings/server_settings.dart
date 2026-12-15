@@ -51,7 +51,7 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
   ) {
     final store = context.read<ClientStore>();
     final sid = widget.serverId;
-    bool has(BigInt p) => store.canInServer(sid, p);
+    bool has(String p) => store.canInServer(sid, p);
     return [
       (
         server['name'] as String? ?? '',
@@ -176,9 +176,9 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
                     onSave: (value) async {
                       await store.api.put(
                         '/servers/${widget.serverId}/permissions/default',
-                        {'permissions': value.allow.toInt()},
+                        {'permissions': value.payload},
                       );
-                      server['default_permissions'] = value.allow.toInt();
+                      server['default_permissions'] = value.cached;
                       store.refresh();
                     },
                   )
@@ -638,7 +638,7 @@ class _EmojisState extends State<_Emojis> {
                   });
                 },
                 icon: NetImage(
-                  '${store.api.config?.autumnUrl}/emojis/${e['_id']}',
+                  '${store.api.config?.filesUrl}/emojis/${e['_id']}',
                   width: 28,
                   height: 28,
                 ),
@@ -659,7 +659,7 @@ class _EmojisState extends State<_Emojis> {
                         context,
                         name: '${e['name']}',
                         url:
-                            '${store.api.config?.autumnUrl}/emojis/${e['_id']}',
+                            '${store.api.config?.filesUrl}/emojis/${e['_id']}',
                       ),
                     ),
                     IconButton(
@@ -929,6 +929,25 @@ class _Invites extends StatefulWidget {
   State<_Invites> createState() => _InvitesState();
 }
 
+String _inviteUsageSuffix(Map<String, dynamic> invite) {
+  final parts = <String>[];
+  final uses = invite['uses'];
+  final maxUses = invite['max_uses'];
+  if (maxUses is int && maxUses > 0) {
+    parts.add('uses: ${uses is int ? uses : 0}/$maxUses');
+  } else if (uses is int && uses > 0) {
+    parts.add('uses: $uses');
+  }
+  final expires = invite['expires'];
+  if (expires is String && expires.isNotEmpty) {
+    final parsed = DateTime.tryParse(expires);
+    if (parsed != null) {
+      parts.add('expires ${parsed.toLocal().toString().substring(0, 16)}');
+    }
+  }
+  return parts.isEmpty ? '' : ' — ${parts.join(', ')}';
+}
+
 class _InvitesState extends State<_Invites> {
   List<Map<String, dynamic>>? _list;
 
@@ -965,10 +984,10 @@ class _InvitesState extends State<_Invites> {
           FilledButton.icon(
             icon: const Icon(Icons.add_link),
             label: Text(tr('Create invite')),
-            onPressed: () => _guard(context, () async {
-              await store.api.post('/channels/${firstText['_id']}/invites');
+            onPressed: () async {
+              await showCreateInvite(context, firstText['_id'] as String);
               _load();
-            }),
+            },
           ),
         const SizedBox(height: 16),
         CategoryGroup(
@@ -978,7 +997,8 @@ class _InvitesState extends State<_Invites> {
                 icon: const Icon(Icons.link),
                 title: Text(i['_id'] as String),
                 description: Text(
-                  'Created by ${store.displayName(i['creator'] as String?)}',
+                  'Created by ${store.displayName(i['creator'] as String?)}'
+                  '${_inviteUsageSuffix(i)}',
                 ),
                 action: Row(
                   mainAxisSize: MainAxisSize.min,
