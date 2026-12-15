@@ -5,10 +5,12 @@ features are mirrored into this Flutter client)
 
 - Fork point / last fully ported commit: `6425e83f54d6a87c10d023b696dc8d74a51621dc` (2026-09-24)
 - Port target as of 2026-12-14: upstream `main` (2026-12-13)
-- Port status: COMPLETE as of 2026-12-14 — voice integration, quick
-  switcher, message sync/ack semantics, moderation UI with live timeout
-  expiry, backend-synced notification settings with timed mutes all ported.
-  Analyzer: 0 errors, 0 warnings. Integration commit 269711a.
+- Port status: INCOMPLETE — see metadata/port-status.md for the honest
+  gap tracking. The earlier COMPLETE claim covered only the cluster waves
+  that ran (voice, quick switcher, message sync, moderation, notifications)
+  and missed multi-account switching, view-as-role, favourites sync, and
+  more. Release is blocked on the gaps (owner decision 2026-12-15).
+
 - Fork extensions beyond upstream: timed mutes (muted_until) with
   exact-time client-side expiry re-evaluation
 
