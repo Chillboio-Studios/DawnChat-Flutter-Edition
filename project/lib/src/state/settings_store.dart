@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -5,6 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/i18n.dart';
+import 'account_storage.dart';
+
+export 'account_storage.dart';
 
 const interfaceFonts = <String>[
   'Atkinson Hyperlegible',
@@ -74,45 +78,561 @@ const soundKeys = <String>[
 ];
 
 /// Persistent client settings; keys and defaults mirror the web client's state stores.
+///
+/// Device-global values live in one JSON document. Account-local values are
+/// loaded for [accountScope] only and are persisted below the physical prefix
+/// documented in [AccountStorageKeys]. Switching scope replaces the in-memory
+/// account map wholesale, so missing keys fall back to defaults instead of
+/// leaking values from the previous account.
 class SettingsStore extends ChangeNotifier {
   SettingsStore(this._prefs) {
-    final raw = _prefs.getString(_key);
+    final raw = _prefs.getString(AccountStorageKeys.globalStateKey);
     if (raw != null) {
       try {
-        _data.addAll(Map<String, dynamic>.from(jsonDecode(raw) as Map));
+        _globalData.addAll(
+          Map<String, dynamic>.from(jsonDecode(raw) as Map),
+        );
       } catch (_) {}
     }
     // Migrate show_send_button to the accessibility key category (web #579).
     const legacy = 'settings.appearance:show_send_button';
     const migrated = 'settings.accessibility:show_send_button';
-    if (_data.containsKey(legacy)) {
-      if (!_data.containsKey(migrated) && _data[legacy] is bool) {
-        _data[migrated] = _data[legacy];
+    if (_globalData.containsKey(legacy)) {
+      if (!_globalData.containsKey(migrated) && _globalData[legacy] is bool) {
+        _globalData[migrated] = _globalData[legacy];
       }
-      _data.remove(legacy);
+      _globalData.remove(legacy);
     }
   }
 
-  static const _key = 'dawnchat.state';
   final SharedPreferences _prefs;
-  final Map<String, dynamic> _data = {};
+  final Map<String, dynamic> _globalData = {};
+  Map<String, dynamic> _accountData = {};
+  AccountScope? _accountScope;
+  final Map<String, Future<void>> _writeChains = {};
 
-  static Future<SettingsStore> load() async =>
-      SettingsStore(await SharedPreferences.getInstance());
+  /// Account whose local keys are currently exposed through `raw`/`_get`.
+  AccountScope? get accountScope => _accountScope;
+
+  static Future<SettingsStore> load() async {
+    final store = SettingsStore(await SharedPreferences.getInstance());
+    await store._migrateAccountStorage();
+    return store;
+  }
 
   T _get<T>(String key, T fallback) {
-    final v = _data[key];
+    final v = AccountStorageKeys.isAccountScopedKey(key)
+        ? _accountData[key]
+        : _globalData[key];
     return v is T ? v : fallback;
   }
 
   void _set(String key, Object? value) {
-    if (value == null) {
-      _data.remove(key);
+    if (AccountStorageKeys.isAccountScopedKey(key)) {
+      if (value == null) {
+        _accountData.remove(key);
+      } else {
+        _accountData[key] = value;
+      }
+      final scope = _accountScope;
+      if (scope != null) _writeAccountValue(scope, key, value);
     } else {
-      _data[key] = value;
+      if (value == null) {
+        _globalData.remove(key);
+      } else {
+        _globalData[key] = value;
+      }
+      _persistGlobal();
     }
-    _prefs.setString(_key, jsonEncode(_data));
     notifyListeners();
+  }
+
+  /// Serialises writes per physical key. The value is JSON-encoded before it
+  /// is queued, so mutating account state or switching scope cannot make a
+  /// late write spill into the wrong account (the upstream localforage race).
+  Future<void> _enqueueWrite(String key, Future<bool> Function() action) {
+    final previous = _writeChains[key] ?? Future<void>.value();
+    final operation = previous.then((_) => action()).then((_) {});
+    _writeChains[key] = operation;
+    unawaited(
+      operation.then((_) {}, onError: (_) {}).whenComplete(() {
+        if (identical(_writeChains[key], operation)) _writeChains.remove(key);
+      }),
+    );
+    return operation;
+  }
+
+  void _persistGlobal() {
+    final encoded = jsonEncode(_globalData);
+    _enqueueWrite(
+      AccountStorageKeys.globalStateKey,
+      () => _prefs.setString(AccountStorageKeys.globalStateKey, encoded),
+    );
+  }
+
+  Future<void> _writeAccountValue(
+    AccountScope scope,
+    String logicalKey,
+    Object? value,
+  ) {
+    final physical = AccountStorageKeys.keyFor(scope, logicalKey);
+    final encoded = value == null ? null : jsonEncode(value);
+    return _enqueueWrite(
+      physical,
+      () => encoded == null
+          ? _prefs.remove(physical)
+          : _prefs.setString(physical, encoded),
+    );
+  }
+
+  /// Waits until every currently queued write has been durably handed to
+  /// SharedPreferences. ClientStore calls this before changing account scope.
+  Future<void> flushStorage() async {
+    while (_writeChains.isNotEmpty) {
+      await Future.wait(
+        _writeChains.values.toList(growable: false),
+        eagerError: false,
+      );
+    }
+  }
+
+  Map<String, dynamic> _readAccountData(AccountScope scope) {
+    final prefix = AccountStorageKeys.prefixFor(scope);
+    final out = <String, dynamic>{};
+    for (final physical in _prefs.getKeys()) {
+      if (!physical.startsWith(prefix)) continue;
+      final parsed = AccountStorageKeys.parse(physical);
+      if (parsed == null || parsed.$1 != scope) continue;
+      final raw = _prefs.getString(physical);
+      if (raw == null) continue;
+      try {
+        out[parsed.$2] = jsonDecode(raw);
+      } catch (_) {}
+    }
+    return out;
+  }
+
+  void _openAccountScope(
+    AccountScope? scope, {
+    bool notify = true,
+    bool force = false,
+  }) {
+    if (scope == _accountScope && !force) return;
+    _accountScope = scope;
+    _accountData = scope == null ? {} : _readAccountData(scope);
+    if (notify) notifyListeners();
+  }
+
+  /// Loads another account's local values. This is synchronous because the
+  /// SharedPreferences instance is already initialised; writes remain queued
+  /// and scoped by physical key.
+  void openAccountScope(AccountScope? scope) => _openAccountScope(scope);
+
+  /// Reads a value for an inactive account without changing the active scope.
+  T? accountValueFor<T>(AccountScope scope, String logicalKey) {
+    if (scope == _accountScope) return raw<T>(logicalKey);
+    final encoded = _prefs.getString(
+      AccountStorageKeys.keyFor(scope, logicalKey),
+    );
+    if (encoded == null) return null;
+    try {
+      final value = jsonDecode(encoded);
+      return value is T ? value : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Writes a value for an inactive account without changing active scope.
+  Future<void> setAccountValueFor(
+    AccountScope scope,
+    String logicalKey,
+    Object? value,
+  ) async {
+    if (!AccountStorageKeys.isAccountScopedKey(logicalKey)) {
+      throw ArgumentError('$logicalKey is not an account-scoped key');
+    }
+    if (scope == _accountScope) {
+      _set(logicalKey, value);
+    } else {
+      await _writeAccountValue(scope, logicalKey, value);
+    }
+  }
+
+  // ----- multi-session auth index -----
+
+  List<AccountSession> _sessions() {
+    final raw = _globalData['auth.sessions'];
+    if (raw is! List) return [];
+    return [
+      for (final item in raw)
+        if (item is Map)
+          AccountSession.fromJson(item.cast<String, dynamic>()),
+    ].where((s) => s.userId.isNotEmpty && s.token.isNotEmpty).toList();
+  }
+
+  Map<String, String> _activeSessions() {
+    final raw = _globalData['auth.active'];
+    if (raw is! Map) return {};
+    return {
+      for (final entry in raw.entries)
+        if (entry.key is String && entry.value is String)
+          entry.key as String: entry.value as String,
+    };
+  }
+
+  void _writeAuthIndex(List<AccountSession> sessions, Map<String, String> active) {
+    _globalData['auth.sessions'] = [for (final s in sessions) s.toJson()];
+    _globalData['auth.active'] = active;
+    _persistGlobal();
+  }
+
+  /// All remembered sessions, active or inactive, across every instance.
+  List<AccountSession> get accountSessions => List.unmodifiable(_sessions());
+
+  List<AccountSession> sessionsFor(String? host) {
+    final key = AccountStorageKeys.hostKey(host);
+    return List.unmodifiable(_sessions().where((s) => s.hostKey == key));
+  }
+
+  AccountSession? sessionFor(String? host, String userId) {
+    final key = AccountStorageKeys.hostKey(host);
+    for (final session in _sessions()) {
+      if (session.hostKey == key && session.userId == userId) return session;
+    }
+    return null;
+  }
+
+  AccountSession? activeSessionFor(String? host) {
+    final key = AccountStorageKeys.hostKey(host);
+    final userId = _activeSessions()[key];
+    return userId == null ? null : sessionFor(host, userId);
+  }
+
+  List<AccountSession> inactiveSessionsFor(String? host) {
+    final active = activeSessionFor(host);
+    return List.unmodifiable(
+      sessionsFor(host).where((s) => s != active),
+    );
+  }
+
+  bool hasInactiveSessions(String? host) => inactiveSessionsFor(host).isNotEmpty;
+
+  Future<AccountSession> _upsertSession(
+    String? host,
+    String token,
+    String? sessionId,
+    String userId, {
+    required bool replaceExisting,
+    required bool allowActiveSession,
+  }) async {
+    if (token.isEmpty || userId.isEmpty) {
+      throw const AccountAuthException(
+        AccountAuthException.missingSession,
+        'The login response did not include a usable session.',
+      );
+    }
+    final scope = AccountScope.forHost(host, userId);
+    final sessions = _sessions();
+    final active = activeSessionFor(host);
+    if (!allowActiveSession && active != null) {
+      throw const AccountAuthException(
+        AccountAuthException.activeSessionExists,
+        'Save the current account before adding another one.',
+      );
+    }
+    final index = sessions.indexWhere((s) => s.scope == scope);
+    final previous = index < 0 ? null : sessions[index];
+    if (previous != null && !replaceExisting) {
+      throw const AccountAuthException(
+        AccountAuthException.duplicateLogin,
+        'That account is already saved on this device.',
+      );
+    }
+    final session = AccountSession(
+      scope: scope,
+      token: token,
+      sessionId: sessionId ?? '',
+      cachedName: previous?.cachedName,
+      cachedAvatar: previous?.cachedAvatar,
+    );
+    if (index < 0) {
+      sessions.add(session);
+    } else {
+      sessions[index] = session;
+    }
+    final activeMap = _activeSessions()..[scope.hostKey] = scope.userId;
+    _writeAuthIndex(sessions, activeMap);
+    await _adoptLegacyAccountData(scope);
+    await flushStorage();
+    _openAccountScope(scope, notify: false, force: true);
+    notifyListeners();
+    return session;
+  }
+
+  /// Adds a newly authenticated session. The current account must already be
+  /// stowed; attempting to save the same user twice throws `dup_login`, as in
+  /// the upstream auth store.
+  Future<AccountSession> addSession(
+    String? host,
+    String token,
+    String? sessionId,
+    String userId,
+  ) => _upsertSession(
+    host,
+    token,
+    sessionId,
+    userId,
+    replaceExisting: false,
+    allowActiveSession: false,
+  );
+
+  /// Replaces an existing remembered token (used by explicit token login) or
+  /// inserts a session when no account is active.
+  Future<AccountSession> upsertSession(
+    String? host,
+    String token,
+    String? sessionId,
+    String userId,
+  ) => _upsertSession(
+    host,
+    token,
+    sessionId,
+    userId,
+    replaceExisting: true,
+    allowActiveSession: true,
+  );
+
+  /// Marks a session durable after the first successful gateway Ready.
+  void markSessionValid(String? host, String userId) {
+    final sessions = _sessions();
+    final index = sessions.indexWhere(
+      (s) => s.scope == AccountScope.forHost(host, userId),
+    );
+    if (index < 0 || sessions[index].valid) return;
+    sessions[index] = sessions[index].copyWith(valid: true);
+    _writeAuthIndex(sessions, _activeSessions());
+    notifyListeners();
+  }
+
+  /// Stores the label/avatar shown for inactive accounts in the switcher.
+  void cacheSessionProfile(
+    String? host,
+    String userId, {
+    String? displayName,
+    String? avatarUrl,
+  }) {
+    final sessions = _sessions();
+    final index = sessions.indexWhere(
+      (s) => s.scope == AccountScope.forHost(host, userId),
+    );
+    if (index < 0) return;
+    final next = sessions[index].copyWith(
+      cachedName: displayName,
+      cachedAvatar: avatarUrl,
+    );
+    if (next.cachedName == sessions[index].cachedName &&
+        next.cachedAvatar == sessions[index].cachedAvatar) {
+      return;
+    }
+    sessions[index] = next;
+    _writeAuthIndex(sessions, _activeSessions());
+    notifyListeners();
+  }
+
+  /// Makes a remembered session active for its host and opens its storage.
+  /// Pending writes are drained first so the target scope can never observe a
+  /// partially-written previous account or lose writes still in the queue.
+  Future<void> activateSession(String? host, String userId) async {
+    final session = sessionFor(host, userId);
+    if (session == null) {
+      throw const AccountAuthException(
+        AccountAuthException.missingSession,
+        'That account is no longer saved on this device.',
+      );
+    }
+    await flushStorage();
+    final active = _activeSessions()..[session.hostKey] = session.userId;
+    _writeAuthIndex(_sessions(), active);
+    _openAccountScope(session.scope, notify: false, force: true);
+    notifyListeners();
+  }
+
+  /// Stows the active session without deleting it server-side, leaving no
+  /// active account so the login flow can add another one.
+  AccountSession? holdActiveSession(String? host) {
+    final active = activeSessionFor(host);
+    if (active == null) return null;
+    final activeMap = _activeSessions()..remove(active.hostKey);
+    _writeAuthIndex(_sessions(), activeMap);
+    _openAccountScope(null, notify: false);
+    notifyListeners();
+    return active;
+  }
+
+  /// Removes a session locally and deletes its orphaned account-local storage.
+  /// Server-side revocation is the caller's responsibility.
+  Future<void> removeSession(String? host, String userId) async {
+    final scope = AccountScope.forHost(host, userId);
+    final sessions = _sessions()..removeWhere((s) => s.scope == scope);
+    final activeMap = _activeSessions();
+    final wasActive = activeMap[scope.hostKey] == userId;
+    if (wasActive) activeMap.remove(scope.hostKey);
+    _writeAuthIndex(sessions, activeMap);
+    if (wasActive) _openAccountScope(null, notify: false);
+    notifyListeners();
+    await removeAccountStorage(scope);
+    await pruneOrphanedAccountData();
+  }
+
+  /// Deletes every physical key belonging to [scope].
+  Future<void> removeAccountStorage(AccountScope scope) async {
+    final prefix = AccountStorageKeys.prefixFor(scope);
+    final removals = <Future<void>>[
+      for (final key in _prefs.getKeys())
+        if (key.startsWith(prefix))
+          _enqueueWrite(key, () => _prefs.remove(key)),
+    ];
+    if (_accountScope == scope) _accountData = {};
+    await Future.wait(removals, eagerError: false);
+  }
+
+  /// Removes physical account keys whose `(host, userId)` identity is absent
+  /// from both the active and saved session indexes.
+  Future<void> pruneOrphanedAccountData() async {
+    final known = _sessions().map((s) => s.scope).toSet();
+    final removals = <Future<void>>[
+      for (final key in _prefs.getKeys())
+        if (key.startsWith(AccountStorageKeys.accountPrefix) &&
+            (AccountStorageKeys.parse(key)?.$1 == null ||
+                !known.contains(AccountStorageKeys.parse(key)!.$1)))
+          _enqueueWrite(key, () => _prefs.remove(key)),
+    ];
+    await Future.wait(removals, eagerError: false);
+  }
+
+  Future<void> _adoptLegacyAccountData(AccountScope scope) async {
+    final raw = _globalData['auth.legacyAccountData'];
+    if (raw is! Map || raw.isEmpty) return;
+    final pending = Map<String, dynamic>.from(raw);
+    for (final entry in pending.entries) {
+      if (AccountStorageKeys.isAccountScopedKey(entry.key)) {
+        await _writeAccountValue(scope, entry.key, entry.value);
+      }
+    }
+    _globalData.remove('auth.legacyAccountData');
+    _persistGlobal();
+  }
+
+  /// One-time migration from the pre-multi-account flat key layout. Existing
+  /// unscoped account keys belonged to the single legacy active account; if
+  /// no session exists they are preserved in `auth.legacyAccountData` and
+  /// adopted by the first account that later logs in.
+  Future<void> _migrateAccountStorage() async {
+    final sessions = _sessions();
+    final active = _activeSessions();
+    var authChanged = false;
+
+    // auth.<host>.{token,sessionId,userId} was the single-session format.
+    final legacyAuth = RegExp(r'^auth\.(.+)\.(token|sessionId|userId)$');
+    final grouped = <String, Map<String, String?>>{};
+    for (final key in _globalData.keys.toList()) {
+      final match = legacyAuth.firstMatch(key);
+      if (match == null) continue;
+      final host = match.group(1)!;
+      final field = match.group(2)!;
+      final value = _globalData.remove(key);
+      (grouped[host] ??= {})[field] = value as String?;
+      authChanged = true;
+    }
+    for (final entry in grouped.entries) {
+      final fields = entry.value;
+      final token = fields['token'];
+      final userId = fields['userId'];
+      if (token == null || token.isEmpty || userId == null || userId.isEmpty) {
+        continue;
+      }
+      final scope = AccountScope.forHost(
+        entry.key == AccountStorageKeys.defaultHostKey ? null : entry.key,
+        userId,
+      );
+      final index = sessions.indexWhere((s) => s.scope == scope);
+      final previous = index < 0 ? null : sessions[index];
+      final migrated = AccountSession(
+        scope: scope,
+        token: token,
+        sessionId: fields['sessionId'] ?? '',
+        cachedName: previous?.cachedName,
+        cachedAvatar: previous?.cachedAvatar,
+        valid: true,
+      );
+      if (index < 0) {
+        sessions.add(migrated);
+      } else {
+        sessions[index] = migrated;
+      }
+      active[scope.hostKey] = scope.userId;
+    }
+
+    // Invalid sessions are only useful while their first connect is in
+    // progress. If the process stopped before Ready, discard them exactly like
+    // upstream `cleanSes` rather than resurrecting a half-created login.
+    final beforePrune = sessions.length;
+    sessions.removeWhere((s) => !s.valid);
+    authChanged = authChanged || beforePrune != sessions.length;
+    final beforeActive = active.length;
+    active.removeWhere(
+      (hostKey, userId) => !sessions.any(
+        (s) => s.hostKey == hostKey && s.userId == userId,
+      ),
+    );
+    authChanged = authChanged || beforeActive != active.length;
+
+    // Pull pre-multi-account account keys out of the device-global document.
+    final legacyAccountData = <String, dynamic>{};
+    for (final key in _globalData.keys.toList()) {
+      if (!AccountStorageKeys.isAccountScopedKey(key)) continue;
+      legacyAccountData[key] = _globalData.remove(key);
+    }
+
+    AccountScope? migrationTarget;
+    final defaultUser = active[AccountStorageKeys.defaultHostKey];
+    if (defaultUser != null) {
+      migrationTarget = AccountScope(
+        hostKey: AccountStorageKeys.defaultHostKey,
+        userId: defaultUser,
+      );
+    } else if (active.isNotEmpty) {
+      final first = active.entries.first;
+      migrationTarget = AccountScope(hostKey: first.key, userId: first.value);
+    } else if (sessions.isNotEmpty) {
+      migrationTarget = sessions.first.scope;
+    }
+
+    if (legacyAccountData.isNotEmpty) {
+      if (migrationTarget == null) {
+        final pending = Map<String, dynamic>.from(
+          (_globalData['auth.legacyAccountData'] as Map?) ?? const {},
+        )..addAll(legacyAccountData);
+        _globalData['auth.legacyAccountData'] = pending;
+      } else {
+        for (final entry in legacyAccountData.entries) {
+          await _writeAccountValue(migrationTarget, entry.key, entry.value);
+        }
+      }
+    }
+
+    if (migrationTarget != null) {
+      await _adoptLegacyAccountData(migrationTarget);
+    }
+    if (authChanged) _writeAuthIndex(sessions, active);
+    await flushStorage();
+    _persistGlobal();
+    await flushStorage();
+    await pruneOrphanedAccountData();
+    await flushStorage();
+
+    _openAccountScope(activeSessionFor(null)?.scope, notify: false);
   }
 
   // --- theme ---
@@ -238,7 +758,7 @@ class SettingsStore extends ChangeNotifier {
 
   // --- keybinds ---
   List<String>? _keybindStringList(String key) {
-    final value = _data[key];
+    final value = _globalData[key];
     if (value is! List) return null;
     return [for (final part in value) if (part is String) part];
   }
@@ -270,28 +790,36 @@ class SettingsStore extends ChangeNotifier {
   bool get hardwareAcceleration => _get('native.hardwareAcceleration', true);
   set hardwareAcceleration(bool v) => _set('native.hardwareAcceleration', v);
 
-  // --- auth / layout ---
-  String _ak(String? host, String f) => 'auth.${host ?? 'default'}.$f';
-  String? tokenFor(String? host) => _get<String?>(_ak(host, 'token'), null);
-  String? sessionIdFor(String? host) =>
-      _get<String?>(_ak(host, 'sessionId'), null);
-  String? userIdFor(String? host) => _get<String?>(_ak(host, 'userId'), null);
+  // --- auth compatibility accessors / layout ---
+  // New multi-account code should use the AccountSession methods above. These
+  // accessors keep older call sites working while the auth data itself lives
+  // in the multi-session index.
+  String? tokenFor(String? host) {
+    final token = activeSessionFor(host)?.token;
+    return token == null || token.isEmpty ? null : token;
+  }
+
+  String? sessionIdFor(String? host) {
+    final id = activeSessionFor(host)?.sessionId;
+    return id == null || id.isEmpty ? null : id;
+  }
+
+  String? userIdFor(String? host) => activeSessionFor(host)?.userId;
+
+  /// Legacy single-session mutation. Prefer [addSession], [upsertSession],
+  /// [holdActiveSession], and [removeSession] in new code.
   void setSession(
     String? host,
     String? token,
     String? sessionId,
     String? userId,
   ) {
-    for (final f in ['token', 'sessionId', 'userId']) {
-      _data.remove(_ak(host, f));
+    if (token == null || userId == null) {
+      final active = activeSessionFor(host);
+      if (active != null) unawaited(removeSession(host, active.userId));
+      return;
     }
-    if (token != null) {
-      _data[_ak(host, 'token')] = token;
-      _data[_ak(host, 'sessionId')] = sessionId;
-      _data[_ak(host, 'userId')] = userId;
-    }
-    _prefs.setString(_key, jsonEncode(_data));
-    notifyListeners();
+    unawaited(upsertSession(host, token, sessionId, userId));
   }
 
   /// Boolean UI section state (member sidebar, mature confirmation, collapsed categories ...).
@@ -565,7 +1093,9 @@ class SettingsStore extends ChangeNotifier {
 
   // --- raw access for stores kept in sync across devices ---
   T? raw<T>(String key) {
-    final v = _data[key];
+    final v = AccountStorageKeys.isAccountScopedKey(key)
+        ? _accountData[key]
+        : _globalData[key];
     return v is T ? v : null;
   }
 

@@ -25,6 +25,7 @@ import '../../voice/voice_utils.dart';
 import '../messaging/markdown_view.dart';
 import '../messaging/time_utils.dart';
 import '../modals/app_dialog.dart';
+import '../menus/account_switcher.dart';
 import '../widgets.dart';
 import '../font_scale.dart';
 import 'settings_page.dart' show isDesktopPlatform;
@@ -238,6 +239,27 @@ class _AccountPageState extends State<AccountPage> {
         _gap(),
         CategoryGroup(
           children: [
+            CategoryButton(
+              icon: const Icon(Icons.switch_account_outlined),
+              title: Text(tr('Switch account')),
+              description: Text(
+                tr('Choose between accounts saved on this device'),
+              ),
+              action: const Icon(Icons.chevron_right),
+              onTap: () => showAccountSwitcher(context),
+            ),
+            CategoryButton(
+              icon: const Icon(Icons.group_add_outlined),
+              title: Text(tr('Add an account')),
+              description: Text(
+                tr('Add an additional account login for fast-switching'),
+              ),
+              action: const Icon(Icons.chevron_right),
+              onTap: () => guard(() async {
+                await store.stowActiveAccount();
+                if (context.mounted) Navigator.of(context).pop();
+              }),
+            ),
             CategoryButton(
               icon: const Icon(Icons.alternate_email),
               title: Text(tr('Username')),

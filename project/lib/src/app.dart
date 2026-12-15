@@ -15,7 +15,7 @@ import 'desktop/desktop.dart';
 import 'push/push_service.dart';
 import 'router.dart';
 import 'state/settings_store.dart';
-import 'state/draft_store.dart';
+import 'state/account_draft_store.dart';
 import 'theme/app_theme.dart';
 import 'theme/tokens.dart';
 import 'ui/incoming_call_overlay.dart';
@@ -36,8 +36,10 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
   late final _sounds = SoundService(widget.settings);
   late final _voice = VoiceManager(widget.store, widget.settings, _sounds);
   late final _push = PushService(widget.store, widget.settings);
-  final _drafts = DraftStore();
+  late final _drafts = AccountDraftStore(widget.settings);
   StreamSubscription<Uri>? _linkSub;
+  int? _lastClientGeneration;
+  bool _launchAccountIdentityHandled = false;
 
   /// True when running inside the legacy Electron desktop wrapper — those
   /// users get the "outdated" screen instead of the app.
@@ -48,6 +50,8 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.settings.addListener(_syncLanguage);
+    _lastClientGeneration = widget.store.clientGeneration;
+    widget.store.addListener(_handleClientLifecycleChange);
     widget.store.init();
     _push.sounds = _sounds;
     _push.init();
@@ -84,9 +88,67 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
     PaintingBinding.instance.imageCache.clear();
   }
 
+  void _handleClientLifecycleChange() {
+    _switchToNotificationAccountIfNeeded();
+    final generation = widget.store.clientGeneration;
+    if (generation == _lastClientGeneration) return;
+    _lastClientGeneration = generation;
+    // LiveKit participants and DM call state are bound to the account/session
+    // that created them. The client store cannot know about these runtime
+    // services, so the app root drops them whenever the client is torn down.
+    if (_voice.inCall) unawaited(_voice.disconnect(playSound: false));
+    _push.clearIncomingCall(playStop: false);
+  }
+
+  /// Web push payloads do not identify their recipient account. The account-
+  /// scoped service worker therefore opens the target URL with
+  /// `#uid=<user>&host=<hostKey>`. Consume that marker once the initial auth
+  /// restore has completed; doing it earlier would race the normal init path.
+  void _switchToNotificationAccountIfNeeded() {
+    if (_launchAccountIdentityHandled ||
+        widget.store.authState == AuthState.unknown) {
+      return;
+    }
+    _launchAccountIdentityHandled = true;
+
+    final fragment = Uri.base.fragment;
+    if (fragment.isEmpty) return;
+    String? userId;
+    String? hostKey;
+    for (final part in fragment.split('&')) {
+      if (part.startsWith('uid=')) {
+        userId = Uri.decodeComponent(part.substring(4));
+      } else if (part.startsWith('host=')) {
+        hostKey = Uri.decodeComponent(part.substring(5));
+      }
+    }
+    if (userId == null || userId.isEmpty) return;
+
+    final targetHost =
+        hostKey == null ||
+            hostKey == AccountStorageKeys.defaultHostKey ||
+            hostKey == dawnchatHost
+        ? null
+        : hostKey;
+    final target = widget.settings.sessionFor(targetHost, userId);
+    if (target == null) return;
+    final activeOnTarget = widget.settings.activeSessionFor(targetHost);
+    if (widget.store.host == targetHost &&
+        activeOnTarget?.userId == userId) {
+      return;
+    }
+
+    unawaited(
+      widget.store.switchToAccount(targetHost, userId).catchError((Object e) {
+        debugPrint('Could not switch to notification account: $e');
+      }),
+    );
+  }
+
   @override
   void dispose() {
     _linkSub?.cancel();
+    widget.store.removeListener(_handleClientLifecycleChange);
     widget.settings.removeListener(_syncLanguage);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();

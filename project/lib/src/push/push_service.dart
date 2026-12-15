@@ -7,9 +7,11 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
+import '../api/api_client.dart';
 import '../api/client_store.dart';
 import '../api/notification_settings.dart';
 import '../core/i18n.dart';
+import '../core/links.dart';
 import '../state/settings_store.dart';
 import '../ui/widgets.dart';
 import '../voice/voice_manager.dart';
@@ -122,29 +124,91 @@ class PushService extends ChangeNotifier {
   final ValueNotifier<Json?> incomingCall = ValueNotifier(null);
   Timer? _incomingCallTimeout;
 
+  // Push bindings are platform-global resources even though their credentials
+  // are account-specific. Every bind/unbind critical section is serialized;
+  // otherwise a slow registration for the old account could finish after the
+  // new account had already been bound.
+  Future<void> _pushMutex = Future.value();
+  int _bindingGeneration = 0;
+  AccountSession? _boundSession;
+  AccountSession? _bindingSession;
+  final Map<String, Future<bool>> _activationFutures = {};
+  final Set<String> _autoLoginScopes = {};
+
+  Future<T> _enqueuePushOperation<T>(Future<T> Function() operation) {
+    final result = _pushMutex.then((_) => operation());
+    _pushMutex = result.then<void>((_) {}, onError: (_) {});
+    return result;
+  }
+
+  ApiClient _apiForSession(AccountSession session) {
+    final host = session.host;
+    final client = ApiClient(
+      host == null || host == dawnchatHost
+          ? dawnchatApiUrl
+          : 'https://$host',
+    );
+    client.token = session.token;
+    return client;
+  }
+
+  bool _isCurrentBindingContext(
+    AccountSession session,
+    int generation,
+  ) {
+    final active = settings.activeSessionFor(session.host);
+    return generation == _bindingGeneration &&
+        active?.scope == session.scope &&
+        active?.token == session.token;
+  }
+
   bool get desktopSupported => true;
 
   Future<void> init() async {
     if (_started) return;
     _started = true;
+    store.beforeActiveAccountChange = _beforeActiveAccountChange;
     await _initLocal();
     _events = store.events.listen(_onGatewayEvent);
     store.addListener(_onStoreChanged);
+    unawaited(_pruneWebWorkers());
+    // The client may already have completed its first Ready event while local
+    // notification initialization was in progress.
+    _onStoreChanged();
   }
 
   void _onStoreChanged() {
-    if (store.ready && store.authState == AuthState.loggedIn) {
-      _afterLogin();
+    if (!store.ready || store.authState != AuthState.loggedIn) return;
+    final session = settings.activeSessionFor(store.host);
+    if (session == null || session.userId != store.userId) return;
+    _afterLogin(session);
+  }
+
+  void _afterLogin(AccountSession session) {
+    // Prompt/repair once per account per app run. Notification preference is
+    // account-scoped, so one account opting out must not disable another.
+    if (!_autoLoginScopes.add(session.scope.stableKey)) return;
+    final s = settings.pushNotifications;
+    if (s == 'default' || s == 'allowed') {
+      unawaited(enablePush(requestPermission: s == 'default'));
     }
   }
 
-  bool _didLogin = false;
-  void _afterLogin() {
-    if (_didLogin) return;
-    _didLogin = true;
-    final s = settings.pushNotifications;
-    if (s == 'default' || s == 'allowed') {
-      enablePush(requestPermission: s == 'default');
+  Future<void> _pruneWebWorkers() async {
+    if (!kIsWeb) return;
+    try {
+      await web_push.unsubscribeLegacyRootWorker();
+      final validScopes = settings.accountSessions
+          .map(
+            (session) => web_push.registrationScope(
+              session.hostKey,
+              session.userId,
+            ),
+          )
+          .toSet();
+      await web_push.pruneRegistrations(validScopes);
+    } catch (e) {
+      debugPrint('Push worker cleanup failed: $e');
     }
   }
 
@@ -246,52 +310,154 @@ class PushService extends ChangeNotifier {
 
   // ---- push subscription ----
 
-  Future<bool> enablePush({bool requestPermission = false}) async {
+  Future<bool> enablePush({bool requestPermission = false}) {
+    final session = settings.activeSessionFor(store.host);
+    if (session == null || session.userId != store.userId) {
+      return Future.value(false);
+    }
+    final key = session.scope.stableKey;
+    final existing = _activationFutures[key];
+    if (existing != null) return existing;
+
+    final generation = _bindingGeneration;
+    late final Future<bool> activation;
+    activation = _enqueuePushOperation(
+      () => _enablePushForSession(
+        session,
+        generation,
+        requestPermission: requestPermission,
+      ),
+    ).whenComplete(() {
+      if (identical(_activationFutures[key], activation)) {
+        _activationFutures.remove(key);
+      }
+    });
+    _activationFutures[key] = activation;
+    return activation;
+  }
+
+  Future<bool> _enablePushForSession(
+    AccountSession session,
+    int generation, {
+    required bool requestPermission,
+  }) async {
+    bool current() => _isCurrentBindingContext(session, generation);
+    if (!current()) return false;
+    _bindingSession = session;
     try {
       if (requestPermission && !await _requestLocalPermission()) {
-        settings.pushNotifications = 'denied';
+        if (current()) settings.pushNotifications = 'denied';
         return false;
       }
+      if (!current()) return false;
       if (settings.desktopNotifications == 'default') {
         settings.desktopNotifications = 'allowed';
       }
 
+      final api = _apiForSession(session);
       if (kIsWeb) {
         final vapid = store.api.config?.vapid ?? '';
-        final sub = await web_push.subscribe(vapid);
+        final sub = await web_push.subscribe(
+          vapid,
+          session.hostKey,
+          session.userId,
+        );
+        if (!current()) return false;
         if (sub == null) throw 'Web push is not supported in this browser';
-        await store.api.post('/push/subscribe', sub);
+        await api.post('/push/subscribe', sub);
       } else if (_isAndroid || _isApple) {
-        await _enableFirebase();
+        await _enableFirebase(session, api, current);
       } else if (_isDesktopPush) {
-        await _enableDesktopPush();
+        await _enableDesktopPush(session, api, current);
       }
+      if (!current()) return false;
       settings.pushNotifications = 'allowed';
+      _boundSession = session;
       notifyListeners();
       return true;
     } catch (e) {
       debugPrint('Push registration failed: $e');
-      settings.pushNotifications = 'default';
-      notifyListeners();
+      if (current()) {
+        settings.pushNotifications = 'default';
+        notifyListeners();
+      }
       return false;
+    } finally {
+      if (identical(_bindingSession, session)) _bindingSession = null;
     }
   }
 
+  /// User-initiated disable. Unlike account switching this deliberately
+  /// changes the account-scoped preference to `denied`.
   Future<void> disablePush() async {
+    final session = settings.activeSessionFor(store.host);
     settings.pushNotifications = 'denied';
-    try {
-      await _tokenSub?.cancel();
-      _tokenSub = null;
-      await _pushSub?.cancel();
-      _pushSub = null;
-      if (_isDesktopPush) await pushStop();
-      if (kIsWeb) await web_push.unsubscribe();
-      await store.api.post('/push/unsubscribe');
-    } catch (_) {}
+    await _deactivateAccountBinding(session ?? _bindingSession ?? _boundSession);
     notifyListeners();
   }
 
-  Future<void> _enableFirebase() async {
+  /// ClientStore hook used for switching, stowing and logout. It removes the
+  /// platform/backend binding without touching `settings.pushNotifications`;
+  /// the target account's own preference decides whether a new binding is
+  /// created after its first Ready.
+  Future<void> _beforeActiveAccountChange(
+    AccountSession? previous,
+    AccountSession? next,
+  ) async {
+    await _deactivateAccountBinding(
+      previous ?? _bindingSession ?? _boundSession,
+    );
+  }
+
+  Future<void> _deactivateAccountBinding(AccountSession? session) {
+    // Increment before entering the queue so registrations already in flight
+    // become stale even while they hold the push mutex.
+    _bindingGeneration++;
+    return _enqueuePushOperation(() => _deactivateAccountBindingLocked(session));
+  }
+
+  Future<void> _deactivateAccountBindingLocked(AccountSession? session) async {
+    await _tokenSub?.cancel();
+    _tokenSub = null;
+    await _pushSub?.cancel();
+    _pushSub = null;
+
+    if (_isDesktopPush) {
+      try {
+        await pushStop();
+      } catch (_) {}
+    }
+    if (kIsWeb && session != null) {
+      try {
+        await web_push.unsubscribe(session.hostKey, session.userId);
+      } catch (_) {}
+    }
+
+    // Mobile push has no browser/worker object to unregister locally, so the
+    // server-side session unbind is the only effective deactivation. Use a
+    // token snapshot rather than `store.api`: by the time switching finishes
+    // that client already belongs to the next account.
+    if (session != null) {
+      try {
+        await _apiForSession(session).post('/push/unsubscribe');
+      } catch (e) {
+        debugPrint('Push unsubscribe failed for ${session.scope}: $e');
+      }
+    }
+
+    if (session == null || _boundSession?.scope == session.scope) {
+      _boundSession = null;
+    }
+    if (session == null || _bindingSession?.scope == session.scope) {
+      _bindingSession = null;
+    }
+  }
+
+  Future<void> _enableFirebase(
+    AccountSession session,
+    ApiClient api,
+    bool Function() current,
+  ) async {
     if (!FirebaseConfig.configured) {
       throw 'Firebase is not configured (FIREBASE_* dart-defines)';
     }
@@ -313,27 +479,44 @@ class PushService extends ChangeNotifier {
     final fm = FirebaseMessaging.instance;
     await fm.requestPermission();
 
-    Future<void> register(String token, String endpoint) => store.api.post(
-      '/push/subscribe',
-      {'endpoint': endpoint, 'p256dh': '', 'auth': token},
-    );
+    Future<void> registerLocked(String token, String endpoint) {
+      if (!current()) return Future.value();
+      return api.post(
+        '/push/subscribe',
+        {'endpoint': endpoint, 'p256dh': '', 'auth': token},
+      );
+    }
 
     if (_isAndroid) {
       final token = await fm.getToken();
+      if (!current()) return;
       if (token == null) throw 'No FCM token available';
-      await register(token, 'fcm');
+      await registerLocked(token, 'fcm');
       await _tokenSub?.cancel();
       _tokenSub = fm.onTokenRefresh.listen((t) {
-        if (settings.pushNotifications == 'allowed') register(t, 'fcm');
+        if (!current() || settings.pushNotifications != 'allowed') return;
+        // Refresh callbacks are outside the activation critical section, so
+        // serialize them explicitly. The generation check is repeated after
+        // any old account operation ahead of us in the queue has finished.
+        unawaited(
+          _enqueuePushOperation(() async {
+            if (current()) await registerLocked(t, 'fcm');
+          }),
+        );
       });
     } else {
       final apns = await fm.getAPNSToken();
+      if (!current()) return;
       if (apns == null) throw 'No APNs token available';
-      await register(apns, 'apn');
+      await registerLocked(apns, 'apn');
     }
   }
 
-  Future<void> _enableDesktopPush() async {
+  Future<void> _enableDesktopPush(
+    AccountSession session,
+    ApiClient api,
+    bool Function() current,
+  ) async {
     final vapid = store.api.config?.vapid ?? '';
     PushSubscription? saved;
     final raw = settings.savedPush;
@@ -350,36 +533,68 @@ class PushService extends ChangeNotifier {
         );
       } catch (_) {}
     }
+
     final done = Completer<void>();
+    var initialRegistration = true;
+
+    Future<void> registerLocked(PushSubscription subscription) async {
+      if (!current()) return;
+      // `savedPush` is account-scoped. The current() check includes both the
+      // binding generation and token snapshot, so these secrets cannot be
+      // written into the next account even when this callback completes late.
+      settings.savedPush = jsonEncode({
+        'endpoint': subscription.endpoint,
+        'p256dh': subscription.p256Dh,
+        'auth': subscription.auth,
+        'private_key': subscription.privateKey,
+        'uaid': subscription.uaid,
+        'channel_id': subscription.channelId,
+      });
+      await api.post('/push/subscribe', {
+        'endpoint': subscription.endpoint,
+        'p256dh': subscription.p256Dh,
+        'auth': subscription.auth,
+      });
+    }
+
     await _pushSub?.cancel();
-    _pushSub = pushStart(vapidKey: vapid, saved: saved).listen((e) async {
+    _pushSub = pushStart(vapidKey: vapid, saved: saved).listen((e) {
       switch (e) {
         case PushEventRegistered(:final subscription):
-          settings.savedPush = jsonEncode({
-            'endpoint': subscription.endpoint,
-            'p256dh': subscription.p256Dh,
-            'auth': subscription.auth,
-            'private_key': subscription.privateKey,
-            'uaid': subscription.uaid,
-            'channel_id': subscription.channelId,
-          });
-          try {
-            await store.api.post('/push/subscribe', {
-              'endpoint': subscription.endpoint,
-              'p256dh': subscription.p256Dh,
-              'auth': subscription.auth,
-            });
-            if (!done.isCompleted) done.complete();
-          } catch (err) {
-            if (!done.isCompleted) done.completeError(err);
+          if (initialRegistration) {
+            // The first registration happens while `_enablePushForSession`
+            // already owns the push mutex, so it must not re-enter that queue.
+            initialRegistration = false;
+            unawaited(
+              registerLocked(subscription)
+                  .then((_) {
+                    if (!done.isCompleted) done.complete();
+                  })
+                  .catchError((Object err) {
+                    if (!done.isCompleted) done.completeError(err);
+                  }),
+            );
+          } else {
+            unawaited(
+              _enqueuePushOperation(() async {
+                if (current()) await registerLocked(subscription);
+              }),
+            );
           }
         case PushEventNotification(:final payload):
-          _showFromPayload(payload);
+          if (current()) _showFromPayload(payload);
         case PushEventClosed():
           break;
       }
     });
-    await done.future.timeout(const Duration(seconds: 20));
+
+    try {
+      await done.future.timeout(const Duration(seconds: 20));
+    } catch (_) {
+      await _pushSub?.cancel();
+      _pushSub = null;
+      rethrow;
+    }
   }
 
   // ---- showing notifications ----
@@ -525,10 +740,14 @@ class PushService extends ChangeNotifier {
 
   @override
   void dispose() {
+    _bindingGeneration++;
     _incomingCallTimeout?.cancel();
     _events?.cancel();
     _pushSub?.cancel();
     _tokenSub?.cancel();
+    if (identical(store.beforeActiveAccountChange, _beforeActiveAccountChange)) {
+      store.beforeActiveAccountChange = null;
+    }
     store.removeListener(_onStoreChanged);
     super.dispose();
   }

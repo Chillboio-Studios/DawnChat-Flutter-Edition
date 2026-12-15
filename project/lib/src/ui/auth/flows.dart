@@ -8,6 +8,7 @@ import '../../core/links.dart';
 import '../../router.dart';
 import '../../state/settings_store.dart';
 import '../../theme/tokens.dart';
+import '../menus/account_switcher.dart';
 import '../widgets.dart';
 import 'auth_page.dart';
 import '../../core/i18n.dart';
@@ -226,7 +227,7 @@ class _FlowLoginState extends State<FlowLogin> {
   @override
   Widget build(BuildContext context) {
     final store = context.watch<ClientStore>();
-    final settings = context.read<SettingsStore>();
+    final settings = context.watch<SettingsStore>();
 
     if (_onboarding) {
       return Column(
@@ -270,9 +271,22 @@ class _FlowLoginState extends State<FlowLogin> {
       );
     }
 
+    final savedSessions = settings.inactiveSessionsFor(store.host);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (savedSessions.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => showAccountSwitcher(context),
+                icon: const Icon(Icons.arrow_back),
+                label: Text(tr('Choose a saved account')),
+              ),
+            ),
+          ),
         FlowTitle(
           tr('Welcome back'),
           subtitle: tr('Log in to pick up right where you left off.'),

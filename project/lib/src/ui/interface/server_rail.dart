@@ -15,6 +15,7 @@ import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../../voice/voice_manager.dart';
 import '../../voice/voice_utils.dart';
+import '../menus/account_switcher.dart';
 import '../menus/context_menu.dart';
 import '../menus/server_menus.dart';
 import '../menus/user_menu.dart';
@@ -811,6 +812,12 @@ class _ServerRailState extends State<ServerRail> {
             ),
           ),
         ),
+      ),
+      const MenuItem.divider(),
+      MenuItem.button(
+        tr('Switch account'),
+        icon: Icons.switch_account_outlined,
+        onTap: () => showAccountSwitcher(context),
       ),
       const MenuItem.divider(),
       MenuItem.custom(

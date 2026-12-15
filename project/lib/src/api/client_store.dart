@@ -77,11 +77,16 @@ class ClientStore extends ChangeNotifier {
   }
 
   Future<void> _initialSync() async {
+    final generation = _clientGeneration;
+    final migrationToken = api.token;
     var fetched = false;
     try {
       final res = await api.post('/sync/settings/fetch', {
         'keys': SettingsStore.syncKeys,
       }) as Map;
+      if (generation != _clientGeneration || api.token != migrationToken) {
+        return;
+      }
       for (final e in res.entries) {
         final v = e.value as List;
         settings.importSync(
@@ -96,7 +101,7 @@ class ClientStore extends ChangeNotifier {
         _scheduleSyncSave();
       }
     } catch (_) {}
-    if (!fetched) {
+    if (!fetched || generation != _clientGeneration) {
       return;
     }
     try {
@@ -106,6 +111,8 @@ class ClientStore extends ChangeNotifier {
 
   Future<void> _saveSync() async {
     if (api.token == null || settings.syncQueue.isEmpty) return;
+    final generation = _clientGeneration;
+    final migrationToken = api.token;
     final p = settings.takeSyncPayload();
     try {
       await api.request(
@@ -115,7 +122,9 @@ class ClientStore extends ChangeNotifier {
         body: p.payload,
       );
     } catch (_) {
-      settings.syncQueue.addAll(p.payload.keys);
+      if (generation == _clientGeneration && api.token == migrationToken) {
+        settings.syncQueue.addAll(p.payload.keys);
+      }
     }
   }
 
@@ -130,6 +139,7 @@ class ClientStore extends ChangeNotifier {
     }
 
     final migrationToken = api.token;
+    final generation = _clientGeneration;
     _legacyNotificationMigrationRunning = true;
     var complete = true;
     try {
@@ -145,7 +155,9 @@ class ClientStore extends ChangeNotifier {
         for (final id in ids) {
           // The migration is fire-and-forget; abort rather than writing old
           // account data if the user logs out or switches account mid-run.
-          if (userId != uid || api.token != migrationToken) {
+          if (generation != _clientGeneration ||
+              userId != uid ||
+              api.token != migrationToken) {
             return;
           }
           final known = kind == 'server'
@@ -207,7 +219,10 @@ class ClientStore extends ChangeNotifier {
     } finally {
       _legacyNotificationMigrationRunning = false;
     }
-    if (complete) {
+    if (complete &&
+        generation == _clientGeneration &&
+        userId == uid &&
+        api.token == migrationToken) {
       settings.setRaw(key, true);
     }
   }
@@ -218,6 +233,23 @@ class ClientStore extends ChangeNotifier {
   final GatewayConnection _gateway = GatewayConnection();
   StreamSubscription<GatewayMessage>? _gwSub;
   Future<void> _eventDecodeQueue = Future.value();
+
+  /// Incremented every time the websocket/client state is torn down. Async
+  /// decodes and HTTP completions compare against this value before touching
+  /// collections, which prevents the previous account's late work from
+  /// mutating the newly active account.
+  int _clientGeneration = 0;
+  int get clientGeneration => _clientGeneration;
+
+  Future<void> _accountMutex = Future.value();
+
+  /// Hooked by PushService. It runs after local writes are drained but before
+  /// the active session/token changes, allowing the old account's push binding
+  /// to be unregistered and the new account to be bound cleanly.
+  Future<void> Function(AccountSession? previous, AccountSession? next)?
+  beforeActiveAccountChange;
+
+  bool switchingAccount = false;
 
   AuthState authState = AuthState.unknown;
   LinkState connection = LinkState.disconnected;
@@ -253,13 +285,20 @@ class ClientStore extends ChangeNotifier {
 
   Future<void> switchHost(String? h) async {
     if (h == host) return;
+    final previous = settings.activeSessionFor(host);
+    final next = settings.activeSessionFor(h);
+    if (previous?.scope != next?.scope) {
+      await settings.flushStorage();
+      await beforeActiveAccountChange?.call(previous, next);
+    }
     _teardown();
     _setHost(h);
+    settings.openAccountScope(next?.scope);
     authState = AuthState.unknown;
     await init();
   }
 
-  /// Loads instance config and resumes the stored session if any.
+  /// Loads instance config and resumes the active stored session for this host.
   Future<void> init() async {
     try {
       await api.fetchConfig();
@@ -269,20 +308,37 @@ class ClientStore extends ChangeNotifier {
       notifyListeners();
       return;
     }
-    final token = settings.tokenFor(host);
-    if (token != null) {
-      api.token = token;
-      userId = settings.userIdFor(host);
-      authState = AuthState.loggedIn;
-      notifyListeners();
-      _connect();
+    final session = settings.activeSessionFor(host);
+    settings.openAccountScope(session?.scope);
+    if (session != null && session.token.isNotEmpty) {
+      _bootstrapSession(session);
     } else {
       authState = AuthState.loggedOut;
       notifyListeners();
     }
   }
 
-  // ----- auth -----
+  // ----- auth / account lifecycle -----
+
+  Future<T> _serializeAccountOperation<T>(
+    Future<T> Function() action,
+  ) {
+    final result = _accountMutex.then((_) => action());
+    _accountMutex = result.then<void>((_) {}, onError: (_) {});
+    return result;
+  }
+
+  static String _baseUrlForHost(String? h) =>
+      h == null || h == dawnchatHost ? dawnchatApiUrl : 'https://$h';
+
+  /// Revokes a session using that session's own token. Used for inactive
+  /// account removal and for cleaning up a duplicate password login before the
+  /// duplicate is rejected locally.
+  Future<void> revokeAccountSession(AccountSession session) async {
+    final client = ApiClient(_baseUrlForHost(session.host))
+      ..token = session.token;
+    await client.post('/auth/session/logout');
+  }
 
   /// Returns null on success, or the MFA ticket map when a second factor is required.
   Future<Json?> login(String email, String password, {String? captcha}) async {
@@ -330,29 +386,68 @@ class ClientStore extends ChangeNotifier {
   Future<void> loginWithToken(String token) async {
     api.token = token;
     final me = await api.get('/users/@me') as Map;
-    await _completeLogin({'token': token, '_id': '', 'user_id': me['_id']});
+    await _completeLogin(
+      {'token': token, '_id': '', 'user_id': me['_id']},
+      allowExisting: true,
+    );
   }
 
-  Future<void> _completeLogin(Json res) async {
-    api.token = res['token'] as String;
-    userId = res['user_id'] as String?;
-    settings.setSession(host, api.token, res['_id'] as String?, userId);
+  Future<void> _completeLogin(
+    Json res, {
+    bool allowExisting = false,
+  }) async {
+    final token = res['token'] as String?;
+    final newUserId = res['user_id'] as String?;
+    if (token == null || newUserId == null) {
+      throw ApiException(403, 'InvalidSession', res);
+    }
+    final existing = settings.sessionFor(host, newUserId);
+    if (existing != null && !allowExisting) {
+      // The server session has already been created by the successful password
+      // login. Revoke that fresh token before rejecting the duplicate so we do
+      // not strand an invisible session server-side.
+      try {
+        await revokeAccountSession(
+          AccountSession(
+            scope: AccountScope.forHost(host, newUserId),
+            token: token,
+            sessionId: res['_id'] as String? ?? '',
+          ),
+        );
+      } catch (_) {}
+      throw const AccountAuthException(
+        AccountAuthException.duplicateLogin,
+        'That account is already saved on this device. Choose it from the account switcher instead.',
+      );
+    }
 
+    final session = existing != null
+        ? await settings.upsertSession(
+            host,
+            token,
+            res['_id'] as String?,
+            newUserId,
+          )
+        : await settings.addSession(
+            host,
+            token,
+            res['_id'] as String?,
+            newUserId,
+          );
+    _applyLimitTier(session.userId);
+    _bootstrapSession(session);
+  }
+
+  void _applyLimitTier(String forUserId) {
     // Pick the correct limit tier: accounts younger than `new_user_hours`
     // get the restricted `new_user` limits, everyone else gets `default`.
     final cfg = api.config;
-    if (cfg != null) {
-      final global =
-          (cfg.limits['global'] as Map?)?.cast<String, dynamic>() ?? {};
-      final hours = (global['new_user_hours'] as num?)?.toInt() ?? 72;
-      final created = _ulidTime(userId ?? '');
-      cfg.newUserAccount =
-          DateTime.now().difference(created).inHours < hours;
-    }
-
-    authState = AuthState.loggedIn;
-    notifyListeners();
-    _connect();
+    if (cfg == null) return;
+    final global =
+        (cfg.limits['global'] as Map?)?.cast<String, dynamic>() ?? {};
+    final hours = (global['new_user_hours'] as num?)?.toInt() ?? 72;
+    final created = _ulidTime(forUserId);
+    cfg.newUserAccount = DateTime.now().difference(created).inHours < hours;
   }
 
   /// ULID timestamp decoding (Crockford base32, first 10 chars).
@@ -365,6 +460,133 @@ class ClientStore extends ChangeNotifier {
     }
     return DateTime.fromMillisecondsSinceEpoch(ms);
   }
+
+  /// Tears down the old account state and bootstraps a remembered session as
+  /// a fresh client. This is intentionally the same path for login, switching
+  /// and logout fallback so no account-specific collection survives.
+  void _bootstrapSession(AccountSession session) {
+    _teardown();
+    api.token = session.token;
+    userId = session.userId;
+    sessionExpired = false;
+    _applyLimitTier(session.userId);
+    authState = AuthState.loggedIn;
+    notifyListeners();
+    _connect();
+  }
+
+  /// Caches the active user's label/avatar before the account becomes
+  /// inactive. Inactive user objects are not reliably fetchable, so the
+  /// switcher must not depend on live collections.
+  void cacheActiveSessionProfile() {
+    final uid = userId;
+    if (uid == null || users[uid] == null) return;
+    settings.cacheSessionProfile(
+      host,
+      uid,
+      displayName: displayName(uid),
+      avatarUrl: avatarUrl(uid, size: 128),
+    );
+  }
+
+  /// Switches to another remembered account on the current host without
+  /// passing through the logged-out router state.
+  Future<void> switchAccount(String userId) => _serializeAccountOperation((
+    () async {
+      final target = settings.sessionFor(host, userId);
+      if (target == null) {
+        throw const AccountAuthException(
+          AccountAuthException.missingSession,
+          'That account is no longer saved on this device.',
+        );
+      }
+      if (settings.activeSessionFor(host)?.scope == target.scope &&
+          userId == target.userId) {
+        return;
+      }
+      final previous = settings.activeSessionFor(host);
+      cacheActiveSessionProfile();
+      _syncTimer?.cancel();
+      await settings.flushStorage();
+      switchingAccount = true;
+      try {
+        await beforeActiveAccountChange?.call(previous, target);
+        await settings.activateSession(host, target.userId);
+        _bootstrapSession(target);
+      } finally {
+        switchingAccount = false;
+      }
+    }),
+  );
+
+  /// Switches to a remembered account which may belong to another instance.
+  /// Unlike [switchHost], this chooses the target session before booting the
+  /// host client, so tapping a notification does not briefly sign into whatever
+  /// account happened to be active on that instance.
+  Future<void> switchToAccount(String? targetHost, String userId) {
+    if (targetHost == host) return switchAccount(userId);
+    return _serializeAccountOperation((() async {
+      final target = settings.sessionFor(targetHost, userId);
+      if (target == null) {
+        throw const AccountAuthException(
+          AccountAuthException.missingSession,
+          'That account is no longer saved on this device.',
+        );
+      }
+      final previous = settings.activeSessionFor(host);
+      cacheActiveSessionProfile();
+      _syncTimer?.cancel();
+      await settings.flushStorage();
+      switchingAccount = true;
+      try {
+        await beforeActiveAccountChange?.call(previous, target);
+        _teardown();
+        _setHost(targetHost);
+        await settings.activateSession(targetHost, target.userId);
+        // A host client may not have fetched its instance configuration yet,
+        // so use the normal init path rather than bootstrapping the socket
+        // directly with an unconfigured ApiClient.
+        await init();
+      } finally {
+        switchingAccount = false;
+      }
+    }));
+  }
+
+  /// Stows the active account locally and enters the logged-out flow so a
+  /// different account can be added. This deliberately does not revoke the
+  /// session server-side.
+  Future<void> stowActiveAccount() => _serializeAccountOperation((() async {
+    final active = settings.activeSessionFor(host);
+    if (active == null) return;
+    cacheActiveSessionProfile();
+    _syncTimer?.cancel();
+    await settings.flushStorage();
+    await beforeActiveAccountChange?.call(active, null);
+    settings.holdActiveSession(host);
+    _teardown();
+    authState = AuthState.loggedOut;
+    notifyListeners();
+  }));
+
+  /// Removes a locally remembered account. Inactive accounts are revoked
+  /// server-side best-effort; removing the active account is the normal
+  /// logout path and therefore falls back to the next saved account if any.
+  Future<void> removeAccount(String userId, {String? targetHost}) =>
+      _serializeAccountOperation((() async {
+        final removeHost = targetHost ?? host;
+        final target = settings.sessionFor(removeHost, userId);
+        if (target == null) return;
+        final active = settings.activeSessionFor(host);
+        if (removeHost == host && active?.scope == target.scope) {
+          await _logoutActive();
+          return;
+        }
+        try {
+          await revokeAccountSession(target);
+        } catch (_) {}
+        await settings.removeSession(removeHost, userId);
+      }));
 
   /// Pending policy changes pushed by the server (`PolicyChange` event).
   /// The UI shows the review dialog and calls [acknowledgePolicies] on accept.
@@ -381,15 +603,43 @@ class ClientStore extends ChangeNotifier {
   /// `InvalidSession` API error) so the UI can show the signed-out notice.
   bool sessionExpired = false;
 
-  Future<void> logout({bool expired = false}) async {
-    if (expired) sessionExpired = true;
+  Future<void> logout({bool expired = false}) =>
+      _serializeAccountOperation(() => _logoutActive(expired: expired));
+
+  Future<void> _logoutActive({bool expired = false}) async {
+    final active = settings.activeSessionFor(host);
+    if (active == null) {
+      _teardown();
+      sessionExpired = expired;
+      authState = AuthState.loggedOut;
+      notifyListeners();
+      return;
+    }
+    final fallback = settings.inactiveSessionsFor(host).firstOrNull;
+    _syncTimer?.cancel();
+    await settings.flushStorage();
+    await beforeActiveAccountChange?.call(active, fallback);
     try {
       await api.post('/auth/session/logout');
     } catch (_) {}
-    _teardown();
-    settings.setSession(host, null, null, null);
-    authState = AuthState.loggedOut;
-    notifyListeners();
+
+    // `removeSession` performs its in-memory auth-index mutation before its
+    // first await. Start orphan cleanup, activate the fallback once its own
+    // drained storage is ready, then await physical cleanup after booting.
+    final removal = settings.removeSession(host, active.userId);
+    if (fallback != null) {
+      sessionExpired = false;
+      await settings.activateSession(host, fallback.userId);
+      _bootstrapSession(fallback);
+    } else {
+      sessionExpired = expired;
+      _teardown();
+      authState = AuthState.loggedOut;
+      notifyListeners();
+    }
+    try {
+      await removal;
+    } catch (_) {}
   }
 
   /// Notifies listeners after in-place mutation of cached maps.
@@ -436,7 +686,14 @@ class ClientStore extends ChangeNotifier {
   }
 
   void _teardown() {
+    _clientGeneration++;
+    _syncTimer?.cancel();
+    _syncTimer = null;
+    // A queued cross-device sync upload belongs to the account that queued it.
+    // Dropping the queue is safer than letting it upload into the next account.
+    settings.syncQueue.clear();
     _gwSub?.cancel();
+    _gwSub = null;
     _gateway.close();
     users.clear();
     servers.clear();
@@ -448,6 +705,12 @@ class ClientStore extends ChangeNotifier {
     unreads.clear();
     voiceStates.clear();
     notificationSettings.clear();
+    fetchedMessages.clear();
+    _fetching.clear();
+    detached.clear();
+    slowmodeUntil.clear();
+    policyChanges = null;
+    dmCall.value = null;
     _viewAs = null;
     _invalidateNotificationTargets();
     _syncNotificationMuteTracker();
@@ -485,8 +748,10 @@ class ClientStore extends ChangeNotifier {
   }
 
   void _onGateway(GatewayMessage m) {
+    final generation = _clientGeneration;
     if (m.isOpen) return;
     if (m.closedReason != null) {
+      if (generation != _clientGeneration) return;
       connection = LinkState.disconnected;
       notifyListeners();
       return;
@@ -494,8 +759,11 @@ class ClientStore extends ChangeNotifier {
     final text = m.text;
     if (text == null) return;
     // Decode off the UI isolate for large frames, serialised so events
-    // are still handled in arrival order.
+    // are still handled in arrival order. The generation is checked both
+    // sides of the asynchronous decode: a torn-down socket's late frames must
+    // never write into the next account's collections.
     _eventDecodeQueue = _eventDecodeQueue.then((_) async {
+      if (generation != _clientGeneration) return;
       Json event;
       try {
         event = text.length > _eventDecodeThreshold
@@ -504,8 +772,9 @@ class ClientStore extends ChangeNotifier {
       } catch (_) {
         return;
       }
+      if (generation != _clientGeneration) return;
       _handle(event);
-      _eventController.add(event);
+      if (generation == _clientGeneration) _eventController.add(event);
     });
   }
 
@@ -549,6 +818,11 @@ class ClientStore extends ChangeNotifier {
           policyChanges = [
             for (final c in pendingPolicies) (c as Map).cast<String, dynamic>(),
           ];
+        }
+        final uid = userId;
+        if (uid != null) {
+          settings.markSessionValid(host, uid);
+          cacheActiveSessionProfile();
         }
         ready = true;
         connection = LinkState.connected;
@@ -677,6 +951,7 @@ class ClientStore extends ChangeNotifier {
           for (final k in (e['clear'] as List? ?? [])) {
             u.remove(_clearKey(k as String));
           }
+          if (e['id'] == userId) cacheActiveSessionProfile();
         }
       case 'UserRelationship':
         final u = (e['user'] as Map).cast<String, dynamic>();
@@ -787,8 +1062,10 @@ class ClientStore extends ChangeNotifier {
   // ----- unreads -----
 
   Future<void> _loadUnreads() async {
+    final generation = _clientGeneration;
     try {
       final res = await api.get('/sync/unreads') as List;
+      if (generation != _clientGeneration) return;
       for (final u in res) {
         unreads[u['_id']['channel']] = (u as Map).cast<String, dynamic>();
       }
@@ -1463,9 +1740,11 @@ class ClientStore extends ChangeNotifier {
 
   Future<void> fetchMessage(String channel, String id) async {
     if (fetchedMessages.containsKey(id) || !_fetching.add(id)) return;
+    final generation = _clientGeneration;
     try {
       final m = (await api.get('/channels/$channel/messages/$id') as Map)
           .cast<String, dynamic>();
+      if (generation != _clientGeneration) return;
       fetchedMessages[id] = m;
       if (fetchedMessages.length > 500) {
         fetchedMessages.remove(fetchedMessages.keys.first);
@@ -1475,7 +1754,7 @@ class ClientStore extends ChangeNotifier {
           await fetchUser(m['author'] as String);
         } catch (_) {}
       }
-      notifyListeners();
+      if (generation == _clientGeneration) notifyListeners();
     } catch (_) {
     } finally {
       _fetching.remove(id);
@@ -1491,6 +1770,7 @@ class ClientStore extends ChangeNotifier {
     int limit = 50,
     bool replace = false,
   }) async {
+    final generation = _clientGeneration;
     final res = await api.get(
       '/channels/$channel/messages',
       query: {
@@ -1502,6 +1782,7 @@ class ClientStore extends ChangeNotifier {
         'before': ?before,
       },
     ) as Map;
+    if (generation != _clientGeneration) return const [];
     final msgs = (res['messages'] as List)
         .cast<Map>()
         .map((m) => m.cast<String, dynamic>())
@@ -1518,8 +1799,9 @@ class ClientStore extends ChangeNotifier {
           .cast<String, dynamic>();
     }
     final list = messages[channel] ??= [];
-    if (replace)
+    if (replace) {
       list.removeWhere((m) => m['pending'] != true && m['failed'] != true);
+    }
     final ids = list.map((m) => m['_id']).toSet();
     list.addAll(msgs.where((m) => !ids.contains(m['_id'])));
     list.sort((a, b) => (a['_id'] as String).compareTo(b['_id'] as String));
@@ -1543,6 +1825,7 @@ class ClientStore extends ChangeNotifier {
     List<String> attachments = const [],
     List<Json> replies = const [],
   }) async {
+    final generation = _clientGeneration;
     final nonce = _nonce();
     final pending = <String, dynamic>{
       '_id': nonce,
@@ -1568,6 +1851,7 @@ class ClientStore extends ChangeNotifier {
           if (replies.isNotEmpty) 'replies': replies,
         },
       ) as Map;
+      if (generation != _clientGeneration) return;
       final list = messages[channel]!;
       final i = list.indexWhere((m) => m['nonce'] == nonce);
       if (i >= 0) {
@@ -1581,20 +1865,22 @@ class ClientStore extends ChangeNotifier {
       }
       notifyListeners();
     } catch (e) {
-      if (e is ApiException &&
-          e.status == 429 &&
-          e.body is Map &&
-          (e.body as Map)['retry_after'] is num) {
-        slowmodeUntil[channel] = DateTime.now().add(
-          Duration(
-            milliseconds:
-                ((e.body as Map)['retry_after'] as num).toInt() * 1000,
-          ),
-        );
+      if (generation == _clientGeneration) {
+        if (e is ApiException &&
+            e.status == 429 &&
+            e.body is Map &&
+            (e.body as Map)['retry_after'] is num) {
+          slowmodeUntil[channel] = DateTime.now().add(
+            Duration(
+              milliseconds:
+                  ((e.body as Map)['retry_after'] as num).toInt() * 1000,
+            ),
+          );
+        }
+        pending['failed'] = true;
+        pending.remove('pending');
+        notifyListeners();
       }
-      pending['failed'] = true;
-      pending.remove('pending');
-      notifyListeners();
       rethrow;
     }
   }
@@ -1634,6 +1920,7 @@ class ClientStore extends ChangeNotifier {
     bool pinned = false,
     String sort = 'Latest',
   }) async {
+    final generation = _clientGeneration;
     final res = await api.post('/channels/$channel/search', {
       'query': ?query,
       if (pinned) 'pinned': true,
@@ -1641,6 +1928,7 @@ class ClientStore extends ChangeNotifier {
       'limit': 50,
       'include_users': true,
     }) as Map;
+    if (generation != _clientGeneration) return const [];
     for (final u in (res['users'] as List? ?? [])) {
       users[u['_id']] = {
         ...?users[u['_id']],
@@ -1705,10 +1993,12 @@ class ClientStore extends ChangeNotifier {
   // ----- servers / members / social -----
 
   Future<void> loadMembers(String serverId) async {
+    final generation = _clientGeneration;
     final res = await api.get(
       '/servers/$serverId/members',
       query: {'exclude_offline': false},
     ) as Map;
+    if (generation != _clientGeneration) return;
     final map = members[serverId] ??= {};
     for (final m in (res['members'] as List)) {
       map[(m['_id'] as Map)['user']] = (m as Map).cast<String, dynamic>();
@@ -1723,15 +2013,19 @@ class ClientStore extends ChangeNotifier {
   }
 
   Future<Json> fetchUser(String id) async {
+    final generation = _clientGeneration;
     final u = ((await api.get('/users/$id')) as Map).cast<String, dynamic>();
+    if (generation != _clientGeneration) return u;
     users[id] = {...?users[id], ...u};
     notifyListeners();
     return u;
   }
 
   Future<Json> openDm(String userId) async {
+    final generation = _clientGeneration;
     final c = ((await api.get('/users/$userId/dm')) as Map)
         .cast<String, dynamic>();
+    if (generation != _clientGeneration) return c;
     channels[c['_id']] = c;
     notifyListeners();
     return c;
@@ -1798,7 +2092,13 @@ class ClientStore extends ChangeNotifier {
   }
 
   Future<List<Json>> myBots() async {
+    final generation = _clientGeneration;
     final res = await api.get('/bots/@me') as Map;
+    if (generation != _clientGeneration) {
+      return (res['bots'] as List)
+          .map((b) => (b as Map).cast<String, dynamic>())
+          .toList();
+    }
     for (final u in (res['users'] as List)) {
       users[u['_id']] = (u as Map).cast<String, dynamic>();
     }
@@ -1821,6 +2121,8 @@ class ClientStore extends ChangeNotifier {
 
   @override
   void dispose() {
+    _clientGeneration++;
+    _syncTimer?.cancel();
     _gwSub?.cancel();
     _gateway.close();
     _notificationMuteTracker.dispose();
