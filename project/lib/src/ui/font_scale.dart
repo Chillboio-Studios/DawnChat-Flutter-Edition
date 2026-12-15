@@ -22,7 +22,16 @@ class FontScale extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scale = context.watch<SettingsStore>().fontScale;
+    // Tolerate a missing SettingsStore: FontScale wraps surfaces (settings
+    // panes, channel settings) that tests and embedded usages may mount
+    // without the full provider tree, and scaling is a no-op there rather
+    // than a ProviderNotFoundException.
+    double scale = 1.0;
+    try {
+      scale = context.watch<SettingsStore>().fontScale;
+    } on ProviderNotFoundException {
+      scale = 1.0;
+    }
     if (scale == 1.0 ||
         context.dependOnInheritedWidgetOfExactType<_FontScaleScope>() != null) {
       return child;
