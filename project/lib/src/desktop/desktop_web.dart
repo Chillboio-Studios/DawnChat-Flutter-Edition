@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import '../api/client_store.dart';
 import '../state/settings_store.dart';
 
 bool get isDesktop => false;
@@ -10,6 +11,8 @@ class DesktopIntegration {
     required bool launchedAtStartup,
     List<String> arguments = const [],
   }) async {}
+
+  static void bindUnreadBadges(ClientStore store) {}
 }
 
 class Titlebar extends StatelessWidget {

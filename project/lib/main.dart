@@ -49,5 +49,7 @@ Future<void> _run(List<String> args) async {
         arguments: args,
       ),
   ]);
-  runApp(DawnChatApp(settings: settings, store: ClientStore(settings)));
+  final store = ClientStore(settings);
+  if (isDesktop) DesktopIntegration.bindUnreadBadges(store);
+  runApp(DawnChatApp(settings: settings, store: store));
 }

@@ -1524,6 +1524,18 @@ class ClientStore extends ChangeNotifier {
       ? (unreads[channel]?['mentions'] as List?)?.length ?? 0
       : 0;
 
+  /// Channels currently contributing an unread indicator. The sync API does
+  /// not expose per-channel unread message counts, so desktop badges use this
+  /// channel count as the non-mention unread count.
+  int get unreadChannelCount =>
+      channels.keys.where(isUnread).length;
+
+  /// Total mention badges across every unmuted channel.
+  int get unreadMentionCount => channels.keys.fold<int>(
+    0,
+    (total, channel) => total + mentionCount(channel),
+  );
+
   Future<void> ack(String channel, String messageId) async {
     final generation = _clientGeneration;
     try {

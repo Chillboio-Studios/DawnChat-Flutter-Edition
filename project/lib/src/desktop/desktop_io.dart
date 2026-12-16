@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:tray_manager/legacy.dart';
 import 'package:window_manager/window_manager.dart';
 
+import '../api/client_store.dart';
 import '../state/settings_store.dart';
 
 bool get isDesktop =>
@@ -81,6 +82,27 @@ class DesktopIntegration with WindowListener, TrayListener {
       debugPrint('Tray unavailable: $e');
     }
     settings.addListener(d._onSettings);
+  }
+
+  /// Mirrors unread state onto the taskbar/dock icon. Mentions produce their
+  /// numeric total; otherwise the number of unread channels is shown. An empty
+  /// label clears the overlay on Windows, the Unity launcher count on Linux,
+  /// and the dock badge on macOS.
+  static void bindUnreadBadges(ClientStore store) {
+    if (!isDesktop) return;
+    int? last;
+    void update() {
+      final mentions = store.unreadMentionCount;
+      final count = mentions > 0 ? mentions : store.unreadChannelCount;
+      if (count == last) return;
+      last = count;
+      nativeapi.Application.instance.setBadgeLabel(
+        count == 0 ? '' : count.toString(),
+      );
+    }
+
+    store.addListener(update);
+    update();
   }
 
   bool? _lastFrame;
