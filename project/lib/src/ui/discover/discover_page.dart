@@ -1,8 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:provider/provider.dart';
 
-import '../../api/client_store.dart';
 import '../../core/i18n.dart';
 import '../../core/links.dart';
 import '../../router.dart';
@@ -101,13 +99,14 @@ class _DiscoverPageState extends State<DiscoverPage> {
     }
   }
 
-  String? _fileUrl(ClientStore store, Map<String, dynamic>? file, int width) {
-    if (file == null) return null;
-    return store.api.fileUrl(
-      file['tag'] as String? ?? 'icons',
-      file,
-      width: width,
-    );
+  String? _fileUrl(Map<String, dynamic>? file) {
+    final id = file?['_id'] as String?;
+    if (id == null) return null;
+    // Catalogue media belongs to the external directory's Stoat CDN, not to
+    // the configured DawnChat file server. These ids are not present in the
+    // instance's autumn bucket, so routing them through api.fileUrl would 404.
+    final tag = file?['tag'] as String? ?? 'icons';
+    return 'https://cdn.stoatusercontent.com/$tag/$id';
   }
 
   List<DiscoverEntry> _filtered(DiscoverDirectoryPage page) {
@@ -125,7 +124,6 @@ class _DiscoverPageState extends State<DiscoverPage> {
 
   @override
   Widget build(BuildContext context) {
-    final store = context.watch<ClientStore>();
     final cs = context.cs;
     final page = _pages[_kind];
     final error = _errors[_kind];
@@ -230,8 +228,8 @@ class _DiscoverPageState extends State<DiscoverPage> {
                           itemCount: entries.length,
                           itemBuilder: (c, i) => _DiscoverCard(
                             entry: entries[i],
-                            iconUrl: _fileUrl(store, entries[i].icon, 256),
-                            bannerUrl: _fileUrl(store, entries[i].banner, 768),
+                            iconUrl: _fileUrl(entries[i].icon),
+                            bannerUrl: _fileUrl(entries[i].banner),
                             onTap: () => _openEntry(entries[i]),
                           ),
                         )
@@ -242,12 +240,8 @@ class _DiscoverPageState extends State<DiscoverPage> {
                             padding: const EdgeInsets.only(bottom: Gap.l),
                             child: _DiscoverCard(
                               entry: entries[i],
-                              iconUrl: _fileUrl(store, entries[i].icon, 256),
-                              bannerUrl: _fileUrl(
-                                store,
-                                entries[i].banner,
-                                768,
-                              ),
+                              iconUrl: _fileUrl(entries[i].icon),
+                              bannerUrl: _fileUrl(entries[i].banner),
                               onTap: () => _openEntry(entries[i]),
                             ),
                           ),
