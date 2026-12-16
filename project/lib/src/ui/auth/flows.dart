@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../api/api_client.dart';
 import '../../api/client_store.dart';
 import '../../core/links.dart';
+import '../../push/push_service.dart';
 import '../../router.dart';
 import '../../state/settings_store.dart';
 import '../../theme/tokens.dart';
@@ -192,35 +193,70 @@ class FlowLogin extends StatefulWidget {
 class _FlowLoginState extends State<FlowLogin> {
   Map<String, dynamic>? _mfa;
   bool _onboarding = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _checkOnboarding();
-  }
+  bool _onboardingCheckPending = false;
+  String? _onboardingCheckedFor;
 
   /// The web client checks `/onboard/hello` after login and asks for a
-  /// username when the account has none (`TransitionType.NoUser`).
-  Future<void> _checkOnboarding() async {
-    final store = context.read<ClientStore>();
+  /// username when the account has none (`TransitionType.NoUser`). This runs
+  /// after every login transition; doing it only in initState misses accounts
+  /// that log in while this widget is already mounted.
+  void _queueOnboardingCheck(ClientStore store) {
     if (store.authState != AuthState.loggedIn) return;
-    try {
-      final r = await store.api.get('/onboard/hello') as Map;
-      if (mounted && r['onboarding'] == true) {
-        setState(() => _onboarding = true);
-      }
-    } catch (_) {}
+    final key = '${store.host}:${store.userId}';
+    if (_onboardingCheckedFor == key || _onboardingCheckPending) return;
+    _onboardingCheckedFor = key;
+    _onboardingCheckPending = true;
+    store.api
+        .get('/onboard/hello')
+        .then((r) {
+          if (!mounted) return;
+          setState(() {
+            _onboarding = r is Map && r['onboarding'] == true;
+            _onboardingCheckPending = false;
+          });
+        })
+        .catchError((_) {
+          // Match the web lifecycle fallback: a transient onboarding check
+          // failure must not strand an otherwise valid login.
+          if (!mounted) return;
+          setState(() {
+            _onboarding = false;
+            _onboardingCheckPending = false;
+          });
+        });
   }
 
   Future<void> _selectUsername(String username) async {
     final store = context.read<ClientStore>();
-    await store.api.post('/onboard/complete', {'username': username});
-    // Re-fetch user data so the sidebar/profile show the new username.
-    final me = await store.api.get('/users/@me') as Map;
-    final id = me['_id'] as String?;
+    final created = ((await store.api.post('/onboard/complete', {
+      'username': username,
+    })) as Map).cast<String, dynamic>();
+    final id = created['_id'] as String?;
     if (id != null) {
-      store.users[id] = me.cast<String, dynamic>();
+      store.users[id] = created;
       store.refresh();
+    }
+    if (!mounted) return;
+    final badges = (created['badges'] as Map?)?.cast<String, dynamic>() ?? {};
+    await _showPostOnboardingSheets(
+      earlyAdopter: badges['com.dawnchat.badges.EarlyAdopter'] == true,
+    );
+    if (mounted) setState(() => _onboarding = false);
+  }
+
+  Future<void> _showPostOnboardingSheets({required bool earlyAdopter}) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (_) => _EarlyAccessSheet(earlyAdopter: earlyAdopter),
+    );
+    if (!mounted) return;
+    if (context.read<SettingsStore>().pushNotifications != 'allowed') {
+      await showModalBottomSheet<void>(
+        context: context,
+        isScrollControlled: true,
+        builder: (_) => const _NotificationRationaleSheet(),
+      );
     }
   }
 
@@ -245,7 +281,14 @@ class _FlowLoginState extends State<FlowLogin> {
             submitLabel: tr('Confirm'),
             onSubmit: (d) => _selectUsername(d['username']!),
             footer: [
-              _LinkButton(tr('Cancel'), '/login/auth', icon: Icons.arrow_back),
+              SizedBox(
+                width: double.infinity,
+                child: TextButton.icon(
+                  onPressed: () => store.logout(),
+                  icon: const Icon(Icons.arrow_back),
+                  label: Text(tr('Cancel')),
+                ),
+              ),
             ],
           ),
         ],
@@ -253,6 +296,12 @@ class _FlowLoginState extends State<FlowLogin> {
     }
 
     if (store.authState == AuthState.loggedIn) {
+      final key = '${store.host}:${store.userId}';
+      final checked = _onboardingCheckedFor == key && !_onboardingCheckPending;
+      if (!checked) {
+        _queueOnboardingCheck(store);
+        return FlowTitle(tr('Logging you in…'));
+      }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         final next = settings.nextPath ?? '/app';
@@ -485,6 +534,10 @@ class FlowCreate extends StatelessWidget {
               context.go(context.href('/login/check'));
             } else {
               await store.login(d['email']!, d['new-password']!);
+              // The auth flow owns the post-login onboarding gate. Returning
+              // there mirrors the web client's `navigate('/login/auth')` and
+              // prevents a newly created profileless account entering the app.
+              if (context.mounted) context.go(context.href('/login/auth'));
             }
           },
           footer: [
@@ -681,6 +734,159 @@ class DeleteAccountFlow extends StatelessWidget {
             }
           },
           child: Text(tr('Delete Account')),
+        ),
+      ],
+    );
+  }
+}
+
+class _OnboardingSheetFrame extends StatelessWidget {
+  const _OnboardingSheetFrame({
+    required this.icon,
+    required this.title,
+    required this.body,
+    required this.actions,
+  });
+
+  final IconData icon;
+  final String title;
+  final String body;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.cs;
+    return SafeArea(
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(
+          24,
+          20,
+          24,
+          24 + MediaQuery.viewInsetsOf(context).bottom,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Container(
+                width: 54,
+                height: 54,
+                decoration: BoxDecoration(
+                  color: cs.primaryContainer,
+                  borderRadius: br(18),
+                ),
+                child: Icon(icon, color: cs.onPrimaryContainer, size: 28),
+              ),
+            ),
+            const SizedBox(height: 18),
+            Text(
+              tr(title),
+              style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              tr(body),
+              style: TextStyle(
+                color: cs.onSurfaceVariant,
+                fontSize: 14.5,
+                height: 1.42,
+              ),
+            ),
+            const SizedBox(height: 22),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                for (var i = 0; i < actions.length; i++) ...[
+                  if (i != 0) const SizedBox(width: 8),
+                  actions[i],
+                ],
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// First-run early-access notice shown after the server-side username
+/// onboarding step. The Early Adopter badge itself is authoritative from
+/// `/onboard/complete`; this sheet only explains what it means.
+class _EarlyAccessSheet extends StatelessWidget {
+  const _EarlyAccessSheet({required this.earlyAdopter});
+  final bool earlyAdopter;
+
+  @override
+  Widget build(BuildContext context) {
+    return _OnboardingSheetFrame(
+      icon: Icons.rocket_launch_outlined,
+      title: 'Welcome to DawnChat Early Access',
+      body:
+          'DawnChat is still evolving quickly. You may see rough edges while '
+          'new features land, and your feedback helps decide what we fix next.'
+          '${earlyAdopter ? ' As one of our first members, you also received the Early Adopter badge.' : ''}',
+      actions: [
+        FilledButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: Text(tr('Continue')),
+        ),
+      ],
+    );
+  }
+}
+
+/// Pre-permission rationale sheet. The operating system prompt is only opened
+/// from the affirmative action; dismissing this sheet preserves the user's
+/// later ability to enable notifications from settings.
+class _NotificationRationaleSheet extends StatefulWidget {
+  const _NotificationRationaleSheet();
+
+  @override
+  State<_NotificationRationaleSheet> createState() =>
+      _NotificationRationaleSheetState();
+}
+
+class _NotificationRationaleSheetState
+    extends State<_NotificationRationaleSheet> {
+  bool _busy = false;
+
+  Future<void> _enable() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final push = context.read<PushService>();
+      await push.enablePush(requestPermission: true);
+    } catch (_) {
+      // PushService records the resulting preference and the settings page can
+      // surface a detailed retry error; onboarding must not trap a new user.
+    }
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return _OnboardingSheetFrame(
+      icon: Icons.notifications_active_outlined,
+      title: 'Never miss a message',
+      body:
+          'DawnChat can notify you about direct messages, mentions, replies, '
+          'and incoming calls while you are doing something else. You can '
+          'change this at any time in notification settings.',
+      actions: [
+        TextButton(
+          onPressed: _busy ? null : () => Navigator.of(context).pop(),
+          child: Text(tr('Not now')),
+        ),
+        FilledButton(
+          onPressed: _busy ? null : _enable,
+          child: _busy
+              ? const SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : Text(tr('Enable notifications')),
         ),
       ],
     );
