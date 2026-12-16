@@ -333,7 +333,7 @@ class KeybindDispatcher {
 
   bool _handleKey(KeyEvent event) {
     if (_disposed || keybindRecording.value) return false;
-    if (event is! KeyDownEvent) return false;
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) return false;
     final typing = keybindTypingContext();
 
     for (final action in keybindActionPriority) {
