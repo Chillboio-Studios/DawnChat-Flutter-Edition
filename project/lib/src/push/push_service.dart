@@ -194,7 +194,7 @@ class PushService extends ChangeNotifier {
     // in-flight session is not this one it must be (re)bound — not only on
     // the first activation of the app run.
     final bound = _bindingSession ?? _boundSession;
-    if (bound?.scope == session.scope) return;
+    if (bound?.scope == session.scope && bound?.token == session.token) return;
     final s = settings.pushNotifications;
     if (s == 'allowed' || (firstRun && s == 'default')) {
       unawaited(enablePush(requestPermission: firstRun && s == 'default'));
@@ -322,7 +322,10 @@ class PushService extends ChangeNotifier {
     if (session == null || session.userId != store.userId) {
       return Future.value(false);
     }
-    final key = session.scope.stableKey;
+    // Include the token: replacing the session of the SAME account still
+    // invalidates the old binding, so its in-flight activation must not be
+    // reused as the new token's activation.
+    final key = '${session.scope.stableKey}\n${session.token}';
     final existing = _activationFutures[key];
     if (existing != null) return existing;
 

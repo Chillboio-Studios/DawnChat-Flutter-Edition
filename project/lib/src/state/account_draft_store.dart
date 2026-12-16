@@ -113,7 +113,23 @@ class AccountDraftStore extends DraftStore {
 
   void _forwardChildNotification() => notifyListeners();
 
+  void _pruneRemovedAccounts() {
+    final known = {
+      for (final session in _settings.accountSessions) session.scope.stableKey,
+    };
+    for (final scopeKey in _stores.keys.toList()) {
+      if (scopeKey == 'device:anonymous' || known.contains(scopeKey)) continue;
+      _persistTimers.remove(scopeKey)?.cancel();
+      final store = _stores.remove(scopeKey)!;
+      _scopes.remove(scopeKey);
+      store.onMutated = null;
+      store.removeListener(_forwardChildNotification);
+      store.dispose();
+    }
+  }
+
   void _onSettingsChanged() {
+    _pruneRemovedAccounts();
     final next = _currentScopeKey;
     if (next == _scopeKey) return;
     // The outgoing scope may hold a debounced write; flushing now keeps the

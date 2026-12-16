@@ -950,7 +950,7 @@ class SettingsStore extends ChangeNotifier {
             'name': entry['name'],
             'preview': entry['preview'],
             'favouritedAt': entry['favouritedAt'],
-            if (entry['image'] == true) 'image': true,
+            if (entry['image'] is bool) 'image': entry['image'] == true,
             // Flutter carries gifbox dimensions/ids as a forward-compatible
             // extension. Web simply strips unknown keys when it cleans the
             // store, so these must be optional and independently validated.
@@ -1063,7 +1063,7 @@ class SettingsStore extends ChangeNotifier {
         'name': name ?? url,
         'preview': preview,
         'favouritedAt': DateTime.now().toUtc().toIso8601String(),
-        if (image) 'image': true,
+        'image': image,
         if (width != null && width > 0) 'width': width,
         if (height != null && height > 0) 'height': height,
         if (gifboxId != null) 'id': gifboxId,

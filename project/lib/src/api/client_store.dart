@@ -289,14 +289,32 @@ class ClientStore extends ChangeNotifier {
     host = h;
     final url = h == null || h == dawnchatHost ? dawnchatApiUrl : 'https://$h';
     api = PreviewGuardedApiClient(url, _blockedWhilePreviewing);
-    api.onInvalidSession = (token, _) {
-      // A late response carries a token snapshot. Only the exact active token
-      // may retire its own session; stale requests from a replaced account or
-      // host must never nuke the account the user switched to.
-      if (token == null || token != api.token) return;
-      if (settings.activeSessionFor(host)?.token != token) return;
-      unawaited(logout(expired: true));
-    };
+    final client = api;
+    api.onInvalidSession = (token, _) =>
+        _expireActiveToken(token, client: client);
+  }
+
+  /// Retires the active session only when the caller can prove that exact
+  /// token was rejected. Requests and sockets from a torn-down account may
+  /// finish after a switch, so neither is allowed to sign out its replacement.
+  void _expireActiveToken(String? token, {ApiClient? client}) {
+    if (client != null && !identical(api, client)) return;
+    if (token == null || token != api.token) return;
+    if (settings.activeSessionFor(host)?.token != token) return;
+    // Stop the reconnect loop immediately, then revalidate inside the account
+    // mutex: duplicate invalid responses must not sign out the fallback account
+    // activated by the first expiry.
+    final subjectClient = api;
+    final subjectHost = host;
+    _gateway.close();
+    unawaited(
+      _serializeAccountOperation(() async {
+        if (!identical(api, subjectClient) || host != subjectHost) return;
+        if (token != api.token) return;
+        if (settings.activeSessionFor(host)?.token != token) return;
+        await _logoutActive(expired: true);
+      }),
+    );
   }
 
   /// Serialised with the other account operations: an in-flight login,
@@ -371,9 +389,39 @@ class ClientStore extends ChangeNotifier {
     await client.post('/auth/session/logout');
   }
 
+  bool _loginContextCurrent(
+    String? loginHost,
+    ApiClient loginApi,
+    int generation,
+  ) =>
+      identical(api, loginApi) &&
+      host == loginHost &&
+      generation == _clientGeneration;
+
+  Future<void> _revokeInterruptedPasswordSession(
+    String? loginHost,
+    Json res,
+  ) async {
+    final token = res['token'];
+    if (token is! String || token.isEmpty) return;
+    try {
+      await (ApiClient(
+        _baseUrlForHost(loginHost),
+      )..token = token).post('/auth/session/logout');
+    } catch (_) {}
+  }
+
+  AccountAuthException _interruptedLogin() => const AccountAuthException(
+    AccountAuthException.loginInterrupted,
+    'The account or instance changed while signing in. Please try again.',
+  );
+
   /// Returns null on success, or the MFA ticket map when a second factor is required.
   Future<Json?> login(String email, String password, {String? captcha}) async {
-    final res = await api.post('/auth/session/login', {
+    final loginHost = host;
+    final loginApi = api;
+    final generation = _clientGeneration;
+    final res = await loginApi.post('/auth/session/login', {
       'email': email,
       'password': password,
       'friendly_name': 'DawnChat Flutter',
@@ -387,7 +435,20 @@ class ClientStore extends ChangeNotifier {
     }
     switch (res['result']) {
       case 'Success':
-        await _completeLogin(res.cast<String, dynamic>());
+        if (!_loginContextCurrent(loginHost, loginApi, generation)) {
+          await _revokeInterruptedPasswordSession(
+            loginHost,
+            res.cast<String, dynamic>(),
+          );
+          throw _interruptedLogin();
+        }
+        await _completeLogin(
+          res.cast<String, dynamic>(),
+          loginHost: loginHost,
+          loginApi: loginApi,
+          loginGeneration: generation,
+          revokeOnInterrupt: true,
+        );
         return null;
       case 'MFA':
         return res.cast<String, dynamic>();
@@ -405,38 +466,81 @@ class ClientStore extends ChangeNotifier {
   }
 
   Future<void> loginMfa(String ticket, Json response) async {
-    final res = await api.post('/auth/session/login', {
+    final loginHost = host;
+    final loginApi = api;
+    final generation = _clientGeneration;
+    final res = await loginApi.post('/auth/session/login', {
       'mfa_ticket': ticket,
       'mfa_response': response,
       'friendly_name': 'DawnChat Flutter',
     }) as Map;
-    await _completeLogin(res.cast<String, dynamic>());
+    if (!_loginContextCurrent(loginHost, loginApi, generation)) {
+      await _revokeInterruptedPasswordSession(
+        loginHost,
+        res.cast<String, dynamic>(),
+      );
+      throw _interruptedLogin();
+    }
+    await _completeLogin(
+      res.cast<String, dynamic>(),
+      loginHost: loginHost,
+      loginApi: loginApi,
+      loginGeneration: generation,
+      revokeOnInterrupt: true,
+    );
   }
 
   Future<void> loginWithToken(String token) async {
     // Validate with a disposable client. Assigning the untested token to the
     // active ApiClient first would break the current session if validation
     // failed, and could leak one account's transport state into another.
-    final probe = ApiClient(_baseUrlForHost(host))..token = token;
+    final loginHost = host;
+    final loginApi = api;
+    final generation = _clientGeneration;
+    final probe = ApiClient(_baseUrlForHost(loginHost))..token = token;
     final me = await probe.get('/users/@me') as Map;
-    await _completeLogin({
-      'token': token,
-      '_id': '',
-      'user_id': me['_id'],
-    }, allowExisting: true);
+    if (!_loginContextCurrent(loginHost, loginApi, generation)) {
+      // Unlike a password login this token was not created by us, so it must
+      // not be revoked; only discard the now-misdirected local completion.
+      throw _interruptedLogin();
+    }
+    await _completeLogin(
+      {'token': token, '_id': '', 'user_id': me['_id']},
+      allowExisting: true,
+      loginHost: loginHost,
+      loginApi: loginApi,
+      loginGeneration: generation,
+    );
   }
 
-  Future<void> _completeLogin(Json res, {bool allowExisting = false}) {
+  Future<void> _completeLogin(
+    Json res, {
+    bool allowExisting = false,
+    String? loginHost,
+    ApiClient? loginApi,
+    int? loginGeneration,
+    bool revokeOnInterrupt = false,
+  }) {
     final token = res['token'] as String?;
     final newUserId = res['user_id'] as String?;
     if (token == null || newUserId == null) {
       throw ApiException(403, 'InvalidSession', res);
     }
     // Serialized with switch/logout: session storage and the active account
-    // must never be mutated while another account operation is in flight.
-    return _serializeAccountOperation(
-      () => _finishLogin(res, token, newUserId, allowExisting: allowExisting),
-    );
+    // must never be mutated while another account operation is in flight. The
+    // context is revalidated inside the mutex as well; checking only before
+    // enqueueing would miss a switch already ahead of this login in the queue.
+    return _serializeAccountOperation(() async {
+      if (loginApi != null &&
+          loginGeneration != null &&
+          !_loginContextCurrent(loginHost, loginApi, loginGeneration)) {
+        if (revokeOnInterrupt) {
+          await _revokeInterruptedPasswordSession(loginHost, res);
+        }
+        throw _interruptedLogin();
+      }
+      await _finishLogin(res, token, newUserId, allowExisting: allowExisting);
+    });
   }
 
   Future<void> _finishLogin(
@@ -847,6 +951,15 @@ class ClientStore extends ChangeNotifier {
 
   void _handle(Json e) {
     switch (e['type']) {
+      case 'Error':
+        final data = e['data'];
+        final errorType = data is Map ? data['type'] : data;
+        if (errorType == 'InvalidSession') {
+          // The events service rejects bad tokens with an Error frame rather
+          // than a REST response. Without handling it here the socket layer
+          // would reconnect forever with the same dead session.
+          _expireActiveToken(api.token);
+        }
       case 'Ready':
         for (final u in (e['users'] as List? ?? [])) {
           users[u['_id']] = (u as Map).cast<String, dynamic>();

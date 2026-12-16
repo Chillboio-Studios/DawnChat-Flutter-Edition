@@ -129,6 +129,10 @@ class AccountAuthException implements Exception {
   /// The requested account is not in local session storage.
   static const missingSession = 'missing_session';
 
+  /// The account/host context changed while a login network request was in
+  /// flight, so applying its response would authenticate the wrong context.
+  static const loginInterrupted = 'login_interrupted';
+
   final String code;
   final String message;
 
