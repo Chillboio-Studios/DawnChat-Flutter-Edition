@@ -332,7 +332,10 @@ uses a real mobile navigation model that the Flutter app lacks:
 
 ## Verification status
 
-- `flutter analyze` clean; `flutter test` 27/27 pass.
+- `flutter analyze` clean (0 errors, 0 warnings; info-level deprecation
+  noise is pre-existing repo-wide); `flutter test` 78/81 pass. The three
+  `image_paste_region_test.dart` clipboard failures are pre-existing on
+  Windows and fail identically on the commit before this batch (b47b0e9).
 - Kotlin service NOT compile-verified — no Android SDK on this machine
   (`ANDROID_HOME` unset). Needs `flutter build apk` on a machine with
   the SDK before release.
