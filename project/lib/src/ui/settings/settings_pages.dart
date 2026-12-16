@@ -1370,7 +1370,9 @@ class AppearancePage extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.all(Gap.md),
           child: Text(
-            'Welcome to the new appearance menu, custom themes are not available just yet but we are looking for feedback on how to best implement them!',
+            tr(
+              'Material You colours are generated from your accent colour. Advanced users can override individual semantic colours below.',
+            ),
           ),
         ),
         const SectionTitle('Colours', small: true),
@@ -1461,6 +1463,7 @@ class AppearancePage extends StatelessWidget {
             small: true,
           ),
         ),
+        _ThemeOverrideEditor(settings: s),
         SectionTitle(tr('Display & Text'), small: true),
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,
@@ -1630,6 +1633,124 @@ class AppearancePage extends StatelessWidget {
           ],
           onSelected: (v) => v == null ? null : s.unicodeEmoji = v,
         ),
+      ],
+    );
+  }
+}
+
+class _ThemeOverrideEditor extends StatelessWidget {
+  const _ThemeOverrideEditor({required this.settings});
+
+  final SettingsStore settings;
+
+  static final _hexRe = RegExp(r'^[0-9a-fA-F]{6}$');
+
+  static String? _normaliseHex(String input) {
+    var hex = input.trim();
+    if (hex.startsWith('#')) hex = hex.substring(1);
+    if (hex.length == 3) hex = hex.split('').map((c) => '$c$c').join();
+    if (!_hexRe.hasMatch(hex)) return null;
+    return '#${hex.toUpperCase()}';
+  }
+
+  Future<void> _editRole(
+    BuildContext context,
+    String role,
+    String label,
+  ) async {
+    final key = themeOverrideKey(role);
+    final input = await promptText(
+      context,
+      'Custom colour',
+      label: 'Hex colour (#RRGGBB, empty to reset)',
+      initial: settings.raw<String>(key) ?? '',
+    );
+    if (input == null || !context.mounted) return;
+    if (input.trim().isEmpty) {
+      settings.setRaw(key, null);
+      return;
+    }
+    final normalised = _normaliseHex(input);
+    if (normalised == null) {
+      showSnack(context, 'Enter a hex colour like #RRGGBB');
+      return;
+    }
+    settings.setRaw(key, normalised);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.cs;
+    final keys = [
+      for (final role in themeColorOverrideRoles.keys) themeOverrideKey(role),
+    ];
+    final hasOverrides = keys.any((key) => settings.raw<String>(key) != null);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SectionTitle(tr('Custom colour overrides'), small: true),
+        Padding(
+          padding: const EdgeInsets.only(bottom: Gap.sm),
+          child: Text(
+            tr(
+              'These scoped overrides replace individual generated Material colours. They are safer than arbitrary CSS: layout and component behaviour stay native to Flutter.',
+            ),
+            style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+          ),
+        ),
+        for (final entry in themeColorOverrideRoles.entries)
+          Builder(
+            builder: (context) {
+              final key = themeOverrideKey(entry.key);
+              final raw = settings.raw<String>(key);
+              final override = themeOverrideColor(settings, entry.key);
+              final effective = override ?? colorSchemeRole(cs, entry.key);
+              return ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: effective,
+                    borderRadius: br(Radius_.md),
+                    border: Border.all(color: cs.outlineVariant),
+                  ),
+                ),
+                title: Text(tr(entry.value)),
+                subtitle: Text(
+                  raw == null
+                      ? tr('Generated from accent')
+                      : override == null
+                      ? tr('Invalid override')
+                      : raw.toUpperCase(),
+                ),
+                trailing: raw == null
+                    ? null
+                    : IconButton(
+                        tooltip: tr('Reset colour'),
+                        icon: const Icon(Icons.restart_alt),
+                        onPressed: () => settings.setRaw(key, null),
+                      ),
+                onTap: () => _editRole(context, entry.key, entry.value),
+              );
+            },
+          ),
+        if (hasOverrides)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(Icons.clear_all),
+              label: Text(tr('Reset all custom colours')),
+              onPressed: () {
+                for (final key in keys) {
+                  settings.setRaw(key, null);
+                }
+              },
+            ),
+          ),
+        _gap(12),
       ],
     );
   }

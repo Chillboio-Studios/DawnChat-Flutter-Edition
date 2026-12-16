@@ -10,6 +10,50 @@ Color parseHex(String hex) {
   return Color(int.parse(h, radix: 16));
 }
 
+/// Material color roles exposed to users as scoped custom-theme overrides.
+/// Unlike the web client's free-form custom CSS, these keys can only replace
+/// explicit semantic colors; layout, typography, and component structure remain
+/// controlled by Flutter themes.
+const themeColorOverrideRoles = <String, String>{
+  'primary': 'Primary',
+  'primaryContainer': 'Primary container',
+  'surface': 'Surface',
+  'surfaceContainerLowest': 'Lowest surface',
+  'surfaceContainerLow': 'Low surface',
+  'surfaceContainer': 'Surface container',
+  'surfaceContainerHigh': 'High surface',
+  'surfaceContainerHighest': 'Highest surface',
+  'error': 'Error',
+};
+
+String themeOverrideKey(String role) => 'theme.override.$role';
+
+Color? themeOverrideColor(SettingsStore s, String role) {
+  final raw = s.raw<String>(themeOverrideKey(role));
+  if (raw == null || raw.trim().isEmpty) return null;
+  try {
+    return parseHex(raw.trim());
+  } catch (_) {
+    return null;
+  }
+}
+
+Color colorSchemeRole(ColorScheme scheme, String role) => switch (role) {
+  'primary' => scheme.primary,
+  'primaryContainer' => scheme.primaryContainer,
+  'surface' => scheme.surface,
+  'surfaceContainerLowest' => scheme.surfaceContainerLowest,
+  'surfaceContainerLow' => scheme.surfaceContainerLow,
+  'surfaceContainer' => scheme.surfaceContainer,
+  'surfaceContainerHigh' => scheme.surfaceContainerHigh,
+  'surfaceContainerHighest' => scheme.surfaceContainerHighest,
+  'error' => scheme.error,
+  _ => scheme.primary,
+};
+
+Color contrastingColor(Color color) =>
+    color.computeLuminance() > .35 ? Colors.black : Colors.white;
+
 DynamicSchemeVariant _variant(String v) => switch (v) {
   'monochrome' => DynamicSchemeVariant.monochrome,
   'neutral' => DynamicSchemeVariant.neutral,
@@ -64,12 +108,50 @@ ThemeData buildTheme(SettingsStore s, Brightness platformBrightness) {
   final dark =
       s.mode == 'dark' ||
       (s.mode == 'system' && platformBrightness == Brightness.dark);
-  final scheme = ColorScheme.fromSeed(
+  var scheme = ColorScheme.fromSeed(
     seedColor: parseHex(s.m3Accent),
     brightness: dark ? Brightness.dark : Brightness.light,
     contrastLevel: s.m3Contrast,
     dynamicSchemeVariant: _variant(s.m3Variant),
   );
+
+  final primary = themeOverrideColor(s, 'primary');
+  final primaryContainer = themeOverrideColor(s, 'primaryContainer');
+  final surface = themeOverrideColor(s, 'surface');
+  final error = themeOverrideColor(s, 'error');
+  final surfaceOverrides = [
+    surface,
+    themeOverrideColor(s, 'surfaceContainerLowest'),
+    themeOverrideColor(s, 'surfaceContainerLow'),
+    themeOverrideColor(s, 'surfaceContainer'),
+    themeOverrideColor(s, 'surfaceContainerHigh'),
+    themeOverrideColor(s, 'surfaceContainerHighest'),
+  ];
+  final anySurfaceOverride = surfaceOverrides.any((c) => c != null);
+  if (surfaceOverrides.any((c) => c != null) ||
+      primary != null ||
+      primaryContainer != null ||
+      error != null) {
+    scheme = scheme.copyWith(
+      primary: primary,
+      onPrimary: primary == null ? null : contrastingColor(primary),
+      primaryContainer: primaryContainer,
+      onPrimaryContainer: primaryContainer == null
+          ? null
+          : contrastingColor(primaryContainer),
+      surface: surface,
+      surfaceContainerLowest: surfaceOverrides[1],
+      surfaceContainerLow: surfaceOverrides[2],
+      surfaceContainer: surfaceOverrides[3],
+      surfaceContainerHigh: surfaceOverrides[4],
+      surfaceContainerHighest: surfaceOverrides[5],
+      onSurface: anySurfaceOverride
+          ? contrastingColor(surface ?? scheme.surface)
+          : null,
+      error: error,
+      onError: error == null ? null : contrastingColor(error),
+    );
+  }
 
   final base = ThemeData(
     useMaterial3: true,
