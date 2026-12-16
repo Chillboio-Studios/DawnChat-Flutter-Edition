@@ -746,6 +746,9 @@ class _MessageComposerState extends State<MessageComposer> {
     try {
       final ids = <String>[];
       for (final f in files) {
+        // Persisted drafts restore attachment metadata without bytes; those
+        // placeholders are kept for context but cannot be uploaded.
+        if (f.restored) continue;
         ids.add(
           await store.api.uploadFile(
             'attachments',

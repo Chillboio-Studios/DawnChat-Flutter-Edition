@@ -957,6 +957,16 @@ class SettingsStore extends ChangeNotifier {
     };
   }
 
+  /// Serialised shape shared with the web client's `favourites` sync key:
+  /// `{gifs: [...], emojis: {favourites: [...], usageMap: {...}}}`.
+  Map<String, dynamic> _exportFavourites() {
+    final data = _favouritesData();
+    return {
+      'gifs': _gifList(data['gifs']),
+      'emojis': _emojiData(data['emojis']),
+    };
+  }
+
   void _saveFavourites({
     List<Map<String, dynamic>>? gifs,
     Map<String, dynamic>? emojis,
@@ -966,6 +976,9 @@ class SettingsStore extends ChangeNotifier {
       'gifs': gifs ?? _gifList(data['gifs']),
       'emojis': emojis ?? _emojiData(data['emojis']),
     });
+    // Every local mutation marks the store dirty for the next upload, like
+    // the upstream AbstractStore -> Sync.touch wiring.
+    touchSync('favourites');
   }
 
   /// Favourite GIFs in insertion order. Dates are ISO-8601 strings.
@@ -1107,6 +1120,7 @@ class SettingsStore extends ChangeNotifier {
 
   // --- cross-device sync (ordering, notifications, server folders, release notes) ---
   static const syncKeys = [
+    'favourites',
     'ordering',
     'notifications',
     'release-notes',
@@ -1114,6 +1128,10 @@ class SettingsStore extends ChangeNotifier {
   ];
   final Set<String> syncQueue = {};
   void Function()? onSyncQueued;
+
+  /// Registered by AccountDraftStore; ClientStore invokes it when a channel
+  /// disappears server-side so persistent drafts are pruned.
+  void Function(String channelId)? pruneChannelDraft;
 
   int revision(String key) =>
       (_map('sync.revision')[key] as num?)?.toInt() ?? 0;
@@ -1141,6 +1159,8 @@ class SettingsStore extends ChangeNotifier {
 
   String exportSync(String key) {
     switch (key) {
+      case 'favourites':
+        return jsonEncode(_exportFavourites());
       case 'ordering':
         final sidebar = raw<List>('ordering.serverSidebar');
         return jsonEncode({
@@ -1182,6 +1202,13 @@ class SettingsStore extends ChangeNotifier {
     if (local == 0 || ts > local) {
       _setRevision(key, ts);
       switch (key) {
+        case 'favourites':
+          // Last-write-wins: a newer remote revision replaces the whole
+          // store, re-validated through the same cleaners as local writes.
+          _set(_favouritesKey, {
+            'gifs': _gifList(parsed['gifs']),
+            'emojis': _emojiData(parsed['emojis']),
+          });
         case 'ordering':
           _set('ordering.servers', _stringList(parsed['servers']));
           _set(

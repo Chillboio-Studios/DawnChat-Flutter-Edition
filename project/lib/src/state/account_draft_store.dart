@@ -1,38 +1,120 @@
+import 'dart:async';
+
 import '../core/json.dart';
 import 'draft_store.dart';
 import 'settings_store.dart';
 
-/// Account-aware facade over the otherwise in-memory [DraftStore].
+/// Logical SettingsStore key holding the serialised draft document. The
+/// `draft.` prefix classifies it as account-scoped (see AccountStorageKeys).
+const _persistedDraftsKey = 'draft.channels';
+
+/// Account-aware facade over [DraftStore] children backed by SettingsStore.
 ///
 /// Composer drafts are kept in one child store per `(host, userId)` scope, so
 /// switching accounts neither shows the previous account's text/replies nor
-/// discards the draft when the user switches back. The persistent-drafts
-/// follow-up can replace the child-store backing with keys classified by
-/// `AccountStorageKeys` (`draft.`/`drafts.`) without changing composer UI code.
+/// discards the draft when the user switches back. Each child persists its
+/// channels under [_persistedDraftsKey] for ITS OWN scope — writes go through
+/// [SettingsStore.setAccountValueFor] with the captured scope, so a debounced
+/// write can never spill into the account the user switched to mid-flight.
+///
+/// Persisted per channel: text, reply intents, the editing message id and
+/// attachment metadata (`DraftFile.restored` markers; bytes never persist).
+/// Entries become empty on send/discard and drop out of the document; drafts
+/// for channels deleted server-side are pruned through [pruneChannel], which
+/// ClientStore invokes via `SettingsStore.pruneChannelDraft`.
 class AccountDraftStore extends DraftStore {
   AccountDraftStore(this._settings) {
     _scopeKey = _currentScopeKey;
     _settings.addListener(_onSettingsChanged);
+    _settings.pruneChannelDraft ??= pruneChannel;
   }
 
   final SettingsStore _settings;
   final Map<String, DraftStore> _stores = {};
+  final Map<String, AccountScope?> _scopes = {};
   late String _scopeKey;
 
   String get _currentScopeKey =>
       _settings.accountScope?.stableKey ?? 'device:anonymous';
 
-  DraftStore get _current => _stores.putIfAbsent(_currentScopeKey, () {
-    final store = DraftStore();
-    store.addListener(_forwardChildNotification);
-    return store;
-  });
+  DraftStore get _current {
+    final scopeKey = _currentScopeKey;
+    return _stores.putIfAbsent(scopeKey, () {
+      final scope = _settings.accountScope;
+      _scopes[scopeKey] = scope;
+      final store = DraftStore();
+      if (scope != null) {
+        final saved = _settings.accountValueFor<Map>(
+          scope,
+          _persistedDraftsKey,
+        );
+        if (saved != null) store.importDrafts(saved);
+        store.onMutated = () => _schedulePersist(scopeKey);
+      }
+      store.addListener(_forwardChildNotification);
+      return store;
+    });
+  }
+
+  // ----- persistence -----
+
+  final Map<String, Timer> _persistTimers = {};
+  static const _persistDelay = Duration(milliseconds: 350);
+
+  void _schedulePersist(String scopeKey) {
+    _persistTimers[scopeKey]?.cancel();
+    _persistTimers[scopeKey] = Timer(_persistDelay, () {
+      _persistTimers.remove(scopeKey);
+      _persistNow(scopeKey);
+    });
+  }
+
+  /// Serialises the child store for [scopeKey] and writes it under the scope
+  /// captured when that store was created — never the currently-active scope.
+  void _persistNow(String scopeKey) {
+    final store = _stores[scopeKey];
+    final scope = _scopes[scopeKey];
+    if (store == null || scope == null) return;
+    final doc = store.exportDrafts();
+    unawaited(
+      _settings.setAccountValueFor(
+        scope,
+        _persistedDraftsKey,
+        doc.isEmpty ? null : doc,
+      ),
+    );
+  }
+
+  void _flushAll() {
+    for (final timer in _persistTimers.values) {
+      timer.cancel();
+    }
+    final keys = _persistTimers.keys.toList();
+    _persistTimers.clear();
+    for (final key in keys) {
+      _persistNow(key);
+    }
+  }
+
+  /// Drops the draft of a single channel in the ACTIVE scope (wired by
+  /// ClientStore for server-side channel deletion).
+  void pruneChannel(String channelId) {
+    _current.dropChannel(channelId);
+  }
+
+  /// Drops drafts for channels failing [isAlive] in the active scope.
+  void pruneChannels(bool Function(String channelId) isAlive) =>
+      _current.pruneChannels(isAlive);
 
   void _forwardChildNotification() => notifyListeners();
 
   void _onSettingsChanged() {
     final next = _currentScopeKey;
     if (next == _scopeKey) return;
+    // The outgoing scope may hold a debounced write; flushing now keeps the
+    // write inside the account that produced it even though the SharedPrefs
+    // target is already scope-pinned.
+    _flushAll();
     _scopeKey = next;
     notifyListeners();
   }
@@ -100,12 +182,18 @@ class AccountDraftStore extends DraftStore {
 
   @override
   void dispose() {
+    if (_settings.pruneChannelDraft == pruneChannel) {
+      _settings.pruneChannelDraft = null;
+    }
     _settings.removeListener(_onSettingsChanged);
+    _flushAll();
     for (final store in _stores.values) {
+      store.onMutated = null;
       store.removeListener(_forwardChildNotification);
       store.dispose();
     }
     _stores.clear();
+    _scopes.clear();
     super.dispose();
   }
 }

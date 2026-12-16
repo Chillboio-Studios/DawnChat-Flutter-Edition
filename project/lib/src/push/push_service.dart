@@ -168,6 +168,7 @@ class PushService extends ChangeNotifier {
     if (_started) return;
     _started = true;
     store.beforeActiveAccountChange = _beforeActiveAccountChange;
+    store.beforeAccountRemoved = _onInactiveAccountRemoved;
     await _initLocal();
     _events = store.events.listen(_onGatewayEvent);
     store.addListener(_onStoreChanged);
@@ -187,10 +188,16 @@ class PushService extends ChangeNotifier {
   void _afterLogin(AccountSession session) {
     // Prompt/repair once per account per app run. Notification preference is
     // account-scoped, so one account opting out must not disable another.
-    if (!_autoLoginScopes.add(session.scope.stableKey)) return;
+    final firstRun = _autoLoginScopes.add(session.scope.stableKey);
+    // Exactly one account may hold the platform binding at a time. Rapid
+    // A→B→A switching deactivates A's binding, so whenever the bound or
+    // in-flight session is not this one it must be (re)bound — not only on
+    // the first activation of the app run.
+    final bound = _bindingSession ?? _boundSession;
+    if (bound?.scope == session.scope) return;
     final s = settings.pushNotifications;
-    if (s == 'default' || s == 'allowed') {
-      unawaited(enablePush(requestPermission: s == 'default'));
+    if (s == 'allowed' || (firstRun && s == 'default')) {
+      unawaited(enablePush(requestPermission: firstRun && s == 'default'));
     }
   }
 
@@ -404,9 +411,36 @@ class PushService extends ChangeNotifier {
     AccountSession? previous,
     AccountSession? next,
   ) async {
+    // A ringing call overlay belongs to the outgoing account; the new
+    // account's gateway will push its own VoiceCallUpdate if one is live.
+    clearIncomingCall();
     await _deactivateAccountBinding(
       previous ?? _bindingSession ?? _boundSession,
     );
+  }
+
+  /// ClientStore hook for removing an INACTIVE remembered account. Unlike
+  /// full deactivation this must not cancel the active account's Firebase /
+  /// desktop listeners — it only drops the removed account's server-side
+  /// subscription and, on web, its scoped service worker.
+  Future<void> _onInactiveAccountRemoved(AccountSession session) async {
+    // Invalidate any in-flight binding belonging to the removed account.
+    if (_bindingSession?.scope == session.scope) _bindingGeneration++;
+    await _enqueuePushOperation(() async {
+      if (kIsWeb) {
+        try {
+          await web_push.unsubscribe(session.hostKey, session.userId);
+        } catch (_) {}
+      }
+      try {
+        await _apiForSession(session).post('/push/unsubscribe');
+      } catch (e) {
+        debugPrint('Push unsubscribe failed for removed ${session.scope}: $e');
+      }
+      if (_boundSession?.scope == session.scope) _boundSession = null;
+      if (_bindingSession?.scope == session.scope) _bindingSession = null;
+      _autoLoginScopes.remove(session.scope.stableKey);
+    });
   }
 
   Future<void> _deactivateAccountBinding(AccountSession? session) {
@@ -747,6 +781,9 @@ class PushService extends ChangeNotifier {
     _tokenSub?.cancel();
     if (identical(store.beforeActiveAccountChange, _beforeActiveAccountChange)) {
       store.beforeActiveAccountChange = null;
+    }
+    if (identical(store.beforeAccountRemoved, _onInactiveAccountRemoved)) {
+      store.beforeAccountRemoved = null;
     }
     store.removeListener(_onStoreChanged);
     super.dispose();

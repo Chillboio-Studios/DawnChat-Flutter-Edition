@@ -249,6 +249,13 @@ class ClientStore extends ChangeNotifier {
   Future<void> Function(AccountSession? previous, AccountSession? next)?
   beforeActiveAccountChange;
 
+  /// Hooked by PushService. Invoked for an INACTIVE remembered session that
+  /// is about to be removed, while its token is still valid, so the account's
+  /// server-side push subscription and platform worker are unregistered
+  /// rather than stranded. The active-account teardown path already covers
+  /// this via [beforeActiveAccountChange].
+  Future<void> Function(AccountSession session)? beforeAccountRemoved;
+
   bool switchingAccount = false;
 
   AuthState authState = AuthState.unknown;
@@ -283,20 +290,25 @@ class ClientStore extends ChangeNotifier {
     api = PreviewGuardedApiClient(url, _blockedWhilePreviewing);
   }
 
-  Future<void> switchHost(String? h) async {
-    if (h == host) return;
-    final previous = settings.activeSessionFor(host);
-    final next = settings.activeSessionFor(h);
-    if (previous?.scope != next?.scope) {
-      await settings.flushStorage();
-      await beforeActiveAccountChange?.call(previous, next);
-    }
-    _teardown();
-    _setHost(h);
-    settings.openAccountScope(next?.scope);
-    authState = AuthState.unknown;
-    await init();
-  }
+  /// Serialised with the other account operations: an in-flight login,
+  /// switch or logout must never interleave with a host change.
+  Future<void> switchHost(String? h) =>
+      _serializeAccountOperation((() async {
+        if (h == host) return;
+        final previous = settings.activeSessionFor(host);
+        final next = settings.activeSessionFor(h);
+        if (previous?.scope != next?.scope) {
+          cacheActiveSessionProfile();
+          _syncTimer?.cancel();
+          await settings.flushStorage();
+          await beforeActiveAccountChange?.call(previous, next);
+        }
+        _teardown();
+        _setHost(h);
+        settings.openAccountScope(next?.scope);
+        authState = AuthState.unknown;
+        await init();
+      }));
 
   /// Loads instance config and resumes the active stored session for this host.
   Future<void> init() async {
@@ -395,12 +407,26 @@ class ClientStore extends ChangeNotifier {
   Future<void> _completeLogin(
     Json res, {
     bool allowExisting = false,
-  }) async {
+  }) {
     final token = res['token'] as String?;
     final newUserId = res['user_id'] as String?;
     if (token == null || newUserId == null) {
       throw ApiException(403, 'InvalidSession', res);
     }
+    // Serialized with switch/logout: session storage and the active account
+    // must never be mutated while another account operation is in flight.
+    return _serializeAccountOperation(
+      () => _finishLogin(res, token, newUserId, allowExisting: allowExisting),
+    );
+  }
+
+  Future<void> _finishLogin(
+    Json res,
+    String token,
+    String newUserId, {
+    required bool allowExisting,
+  }) async {
+    final previous = settings.activeSessionFor(host);
     final existing = settings.sessionFor(host, newUserId);
     if (existing != null && !allowExisting) {
       // The server session has already been created by the successful password
@@ -434,6 +460,15 @@ class ClientStore extends ChangeNotifier {
             res['_id'] as String?,
             newUserId,
           );
+    // Token login can replace a different active account (upsertSession
+    // allows it). Drain pending writes and move the push binding exactly as
+    // an explicit switch would, or the replaced account stays subscribed.
+    if (previous != null && previous.scope != session.scope) {
+      cacheActiveSessionProfile();
+      _syncTimer?.cancel();
+      await settings.flushStorage();
+      await beforeActiveAccountChange?.call(previous, session);
+    }
     _applyLimitTier(session.userId);
     _bootstrapSession(session);
   }
@@ -582,6 +617,11 @@ class ClientStore extends ChangeNotifier {
           await _logoutActive();
           return;
         }
+        // Unbind push while the session token is still valid; a stranded
+        // subscription would keep delivering pushes for a removed account.
+        try {
+          await beforeAccountRemoved?.call(target);
+        } catch (_) {}
         try {
           await revokeAccountSession(target);
         } catch (_) {}
@@ -909,6 +949,7 @@ class ClientStore extends ChangeNotifier {
         }
       case 'ChannelDelete':
         channels.remove(e['id']);
+        settings.pruneChannelDraft?.call(e['id'] as String);
       case 'ChannelStartTyping':
         (typing[e['id']] ??= {}).add(e['user']);
       case 'ChannelStopTyping':
@@ -934,7 +975,14 @@ class ClientStore extends ChangeNotifier {
         }
       case 'ServerDelete':
         servers.remove(e['id']);
+        final gone = [
+          for (final c in channels.values)
+            if (c['server'] == e['id']) c['_id'] as String,
+        ];
         channels.removeWhere((_, c) => c['server'] == e['id']);
+        for (final id in gone) {
+          settings.pruneChannelDraft?.call(id);
+        }
         members.remove(e['id']);
         if (_viewAs?.serverId == e['id']) _viewAs = null;
       case 'ServerMemberJoin':
