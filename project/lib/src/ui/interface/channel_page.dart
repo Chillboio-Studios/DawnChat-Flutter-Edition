@@ -404,7 +404,9 @@ class _ChannelHeader extends StatelessWidget {
             tooltip: tr('Back'),
             onPressed: () => context.canPop()
                 ? context.pop()
-                : context.goPath(sid != null ? '/server/$sid' : '/app'),
+                : context.goPath(
+                    sid != null ? '/server/$sid' : '/conversations',
+                  ),
           )
         : null;
 

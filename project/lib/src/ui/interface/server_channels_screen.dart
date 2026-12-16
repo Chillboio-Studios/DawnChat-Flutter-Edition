@@ -202,7 +202,7 @@ class _ServerChannelsScreenState extends State<ServerChannelsScreen> {
             tooltip: tr('Back'),
             onPressed: () => context.canPop()
                 ? context.pop()
-                : context.goPath('/app'),
+                : context.goPath('/communities'),
           ),
           icon: const Icon(Icons.dns_outlined),
           title: Text(server['name'] as String? ?? ''),

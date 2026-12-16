@@ -13,6 +13,7 @@ import 'ui/interface/channel_page.dart';
 import 'ui/interface/drafts_page.dart';
 import 'ui/interface/home_page.dart';
 import 'ui/interface/interface_shell.dart';
+import 'ui/interface/mobile_nav_pages.dart';
 import 'ui/interface/redirects.dart';
 import 'ui/widgets.dart';
 
@@ -124,6 +125,14 @@ GoRouter buildRouter(ClientStore store, SettingsStore settings) {
           ),
           GoRoute(path: p('friends'), builder: (c, s) => const FriendsPage()),
           GoRoute(path: p('drafts'), builder: (c, s) => const DraftsPage()),
+          GoRoute(
+            path: p('communities'),
+            builder: (c, s) => const CommunitiesPage(),
+          ),
+          GoRoute(
+            path: p('conversations'),
+            builder: (c, s) => const ConversationsPage(),
+          ),
           GoRoute(
             path: p('server/:server'),
             builder: (c, s) =>

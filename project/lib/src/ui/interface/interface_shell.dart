@@ -414,6 +414,38 @@ class _InterfaceShellState extends State<InterfaceShell> {
     });
   }
 
+  /// Whether the Android-style primary navigation should remain visible.
+  /// Channel composition hides it, matching the mobile upstream where chat is
+  /// pushed above the tabbed main screen.
+  bool _showPhoneTabs(String path, NavTarget target) {
+    if (target.channelId != null) return false;
+    if (target.serverId != null) return true;
+    return path == '/' ||
+        path == '/app' ||
+        path.startsWith('/communities') ||
+        path.startsWith('/conversations') ||
+        path.startsWith('/friends') ||
+        path.startsWith('/drafts');
+  }
+
+  int _phoneTabIndex(String path, NavTarget target) {
+    if (path.startsWith('/communities') || target.serverId != null) return 0;
+    if (path.startsWith('/conversations') ||
+        path.startsWith('/friends') ||
+        path.startsWith('/drafts')) {
+      return 1;
+    }
+    return 2;
+  }
+
+  void _openPhoneTab(int index) {
+    context.goPath(switch (index) {
+      0 => '/communities',
+      1 => '/conversations',
+      _ => '/app',
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = context.watch<ClientStore>();
@@ -456,6 +488,8 @@ class _InterfaceShellState extends State<InterfaceShell> {
     }
 
     if (sc == ScreenClass.phone) {
+      final path = relPath(widget.location);
+      final showTabs = _showPhoneTabs(path, target);
       return Scaffold(
         key: _scaffold,
         backgroundColor: cs.surfaceContainerHigh,
@@ -522,6 +556,29 @@ class _InterfaceShellState extends State<InterfaceShell> {
           ),
         ),
         drawerEnableOpenDragGesture: true,
+        bottomNavigationBar: showTabs
+            ? NavigationBar(
+                selectedIndex: _phoneTabIndex(path, target),
+                onDestinationSelected: _openPhoneTab,
+                destinations: [
+                  NavigationDestination(
+                    icon: const Icon(Icons.groups_outlined),
+                    selectedIcon: const Icon(Icons.groups),
+                    label: tr('Communities'),
+                  ),
+                  NavigationDestination(
+                    icon: const Icon(Icons.chat_bubble_outline),
+                    selectedIcon: const Icon(Icons.chat_bubble),
+                    label: tr('Conversations'),
+                  ),
+                  NavigationDestination(
+                    icon: const Icon(Icons.home_outlined),
+                    selectedIcon: const Icon(Icons.home),
+                    label: tr('Overview'),
+                  ),
+                ],
+              )
+            : null,
         floatingActionButton: target.channelId == null
             ? FloatingActionButton.small(
                 heroTag: 'quick-switcher',
