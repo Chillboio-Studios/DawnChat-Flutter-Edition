@@ -240,9 +240,7 @@ class _ProfileBannerState extends State<ProfileBanner> {
               color: Colors.white,
               fontSize: 14,
               height: 1.15,
-              shadows: [
-                Shadow(color: Color(0xB3000000), blurRadius: 10),
-              ],
+              shadows: [Shadow(color: Color(0xB3000000), blurRadius: 10)],
             ),
             child: Row(
               spacing: Gap.lg,
@@ -279,9 +277,7 @@ class _ProfileBannerState extends State<ProfileBanner> {
                             child: GestureDetector(
                               onTap: () async {
                                 await Clipboard.setData(
-                                  ClipboardData(
-                                    text: store.userTag(u),
-                                  ),
+                                  ClipboardData(text: store.userTag(u)),
                                 );
                                 setState(() => copied = true);
                                 Future.delayed(const Duration(seconds: 2), () {
@@ -527,18 +523,15 @@ ProfileCell? _badges(BuildContext context, ProfileData d) {
           runSpacing: Gap.md,
           children: [
             if (bits(_badgeFounder)) b('founder', 'DawnChat Founder'),
-            if (bits(_badgeDeveloper))
-              b('developer', 'DawnChat Developer'),
-            if (bits(_badgeSupporter))
-              b('supporter', 'Donated to DawnChat'),
+            if (bits(_badgeDeveloper)) b('developer', 'DawnChat Developer'),
+            if (bits(_badgeSupporter)) b('supporter', 'Donated to DawnChat'),
             if (bits(_badgeActiveSupporter))
               b('active_supporter', 'Active DawnChat Supporter'),
             if (bits(_badgeTranslator))
               b('translator', 'Helped translate DawnChat'),
             if (bits(_badgeEarlyAdopter))
               b('early_adopter', 'One of the first 1000 users!'),
-            if (bits(_badgeModeration))
-              b('moderation', 'Platform Moderator'),
+            if (bits(_badgeModeration)) b('moderation', 'Platform Moderator'),
             if (bits(_badgeResponsibleDisclosure))
               Tooltip(
                 message: tr('Responsibly disclosed security issues'),
@@ -910,6 +903,51 @@ Future<void> showUserCard(
   );
 }
 
+/// The shared 340px user-card body used by both the click-open card and the
+/// desktop hover preview.
+class UserCardView extends StatelessWidget {
+  const UserCardView({
+    super.key,
+    required this.data,
+    required this.serverId,
+    required this.onClose,
+    required this.onOpenFull,
+  });
+
+  final ProfileData data;
+  final String? serverId;
+  final VoidCallback onClose;
+  final VoidCallback onOpenFull;
+
+  @override
+  Widget build(BuildContext context) {
+    final cells = <ProfileCell>[
+      ProfileCell(
+        span: 2,
+        child: ProfileBanner(data: data, serverId: serverId, onTap: onOpenFull),
+      ),
+      ProfileCell(
+        span: 2,
+        child: ProfileActions(data: data, serverId: serverId, onClose: onClose),
+      ),
+      ?_roles(context, data, serverId),
+      ?_badges(context, data),
+      ?_status(context, data),
+      _joined(context, data, serverId),
+      ?_owner(context, data),
+      ?_bio(context, data, full: false, onTap: onOpenFull, cols: 2),
+    ];
+    return Material(
+      color: context.cs.surfaceContainerHigh,
+      elevation: 3,
+      shadowColor: context.cs.shadow,
+      borderRadius: br(Radius_.xl),
+      clipBehavior: Clip.antiAlias,
+      child: SingleChildScrollView(child: ProfileGrid(cols: 2, cells: cells)),
+    );
+  }
+}
+
 class _CardHost extends StatefulWidget {
   const _CardHost({
     required this.userId,
@@ -965,39 +1003,11 @@ class _CardHostState extends State<_CardHost> {
                   );
                 }
 
-                final cells = <ProfileCell>[
-                  ProfileCell(
-                    span: 2,
-                    child: ProfileBanner(
-                      data: data,
-                      serverId: widget.serverId,
-                      onTap: openFull,
-                    ),
-                  ),
-                  ProfileCell(
-                    span: 2,
-                    child: ProfileActions(
-                      data: data,
-                      serverId: widget.serverId,
-                      onClose: () => Navigator.of(c).maybePop(),
-                    ),
-                  ),
-                  ?_roles(c, data, widget.serverId),
-                  ?_badges(c, data),
-                  ?_status(c, data),
-                  _joined(c, data, widget.serverId),
-                  ?_owner(c, data),
-                  ?_bio(c, data, full: false, onTap: openFull, cols: 2),
-                ];
-                return Material(
-                  color: c.cs.surfaceContainerHigh,
-                  elevation: 3,
-                  shadowColor: c.cs.shadow,
-                  borderRadius: br(Radius_.xl),
-                  clipBehavior: Clip.antiAlias,
-                  child: SingleChildScrollView(
-                    child: ProfileGrid(cols: 2, cells: cells),
-                  ),
+                return UserCardView(
+                  data: data,
+                  serverId: widget.serverId,
+                  onClose: () => Navigator.of(c).maybePop(),
+                  onOpenFull: openFull,
                 );
               },
             ),

@@ -17,6 +17,7 @@ import '../../theme/tokens.dart';
 import '../../voice/voice_utils.dart';
 import '../menus/context_menu.dart';
 import '../menus/user_menu.dart';
+import '../profile/hover_user_card.dart';
 import '../widgets.dart';
 import 'time_utils.dart';
 import '../../core/i18n.dart';
@@ -964,7 +965,10 @@ List<InlineSpan> _anchor(
     TextSpan(
       children: _inline(children, c, base),
       style: TextStyle(color: cs.primary),
-      recognizer: c.tap('$href|$text', () => handleLink(c.context, href, display: text)),
+      recognizer: c.tap(
+        '$href|$text',
+        () => handleLink(c.context, href, display: text),
+      ),
     ),
   ];
 }
@@ -1047,32 +1051,37 @@ class UserMention extends StatelessWidget {
         d.globalPosition,
         userMenu(context, userId, serverId: serverId),
       ),
-      child: InkWell(
-        borderRadius: br(Radius_.lg),
-        onTap: () => openUserCard(context, userId, serverId: serverId),
-        child: Container(
-          padding: const EdgeInsets.only(left: 2, right: 6),
-          decoration: BoxDecoration(
-            color: cs.primaryFixedDim,
-            borderRadius: br(Radius_.lg),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 4,
-            children: [
-              UserAvatar(userId: userId, size: 16),
-              Flexible(
-                child: Text(
-                  store.displayName(userId, server: serverId),
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color:
-                        store.roleColour(userId, serverId) ?? cs.onPrimaryFixed,
-                    fontWeight: FontWeight.w600,
+      child: HoverUserCard(
+        userId: userId,
+        serverId: serverId,
+        child: InkWell(
+          borderRadius: br(Radius_.lg),
+          onTap: () => openUserCard(context, userId, serverId: serverId),
+          child: Container(
+            padding: const EdgeInsets.only(left: 2, right: 6),
+            decoration: BoxDecoration(
+              color: cs.primaryFixedDim,
+              borderRadius: br(Radius_.lg),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 4,
+              children: [
+                UserAvatar(userId: userId, size: 16),
+                Flexible(
+                  child: Text(
+                    store.displayName(userId, server: serverId),
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color:
+                          store.roleColour(userId, serverId) ??
+                          cs.onPrimaryFixed,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

@@ -21,6 +21,7 @@ import '../menus/context_menu.dart';
 import '../menus/message_menu.dart';
 import '../menus/user_menu.dart';
 import '../modals/message_modals.dart';
+import '../profile/hover_user_card.dart';
 import '../widgets.dart';
 import 'embeds.dart';
 import 'markdown_view.dart';
@@ -158,38 +159,47 @@ class _MessageTileState extends State<MessageTile> {
     List<MenuItem> userItems() =>
         userMenu(context, author ?? '', serverId: sid, contextMessage: m);
 
-    Widget usernameWidget() => MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        onTap: author == null || isLink ? null : openCard,
-        onSecondaryTapUp: author == null
-            ? null
-            : (d) => showContextMenu(context, d.globalPosition, userItems()),
-        child: Text(
-          name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontWeight: FontWeight.w600,
-            color: colour ?? (mentioned ? cs.onPrimaryContainer : cs.onSurface),
-            fontSize: settings.messageSize,
+    Widget usernameWidget() => HoverUserCard(
+      userId: isLink ? null : author,
+      serverId: sid,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          onTap: author == null || isLink ? null : openCard,
+          onSecondaryTapUp: author == null
+              ? null
+              : (d) => showContextMenu(context, d.globalPosition, userItems()),
+          child: Text(
+            name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontWeight: FontWeight.w600,
+              color:
+                  colour ?? (mentioned ? cs.onPrimaryContainer : cs.onSurface),
+              fontSize: settings.messageSize,
+            ),
           ),
         ),
       ),
     );
 
-    final avatar = GestureDetector(
-      onTap: author == null || isLink ? null : openCard,
-      onSecondaryTapUp: author == null
-          ? null
-          : (d) => showContextMenu(context, d.globalPosition, userItems()),
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: UserAvatar(
-          userId: author,
-          size: 36,
-          url: avatarUrl,
-          fallbackName: name,
+    final avatar = HoverUserCard(
+      userId: isLink ? null : author,
+      serverId: sid,
+      child: GestureDetector(
+        onTap: author == null || isLink ? null : openCard,
+        onSecondaryTapUp: author == null
+            ? null
+            : (d) => showContextMenu(context, d.globalPosition, userItems()),
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: UserAvatar(
+            userId: author,
+            size: 36,
+            url: avatarUrl,
+            fallbackName: name,
+          ),
         ),
       ),
     );
@@ -237,7 +247,9 @@ class _MessageTileState extends State<MessageTile> {
       info = _infoIcon(Icons.smart_toy, 'Bot', cs.outline);
     } else if (webhook != null) {
       info = _infoIcon(Icons.cloud, 'Webhook', cs.outline);
-    } else if (((m['flags'] as Map?) ?? const {})['com.dawnchat.flags.SuppressNotifications'] == true) {
+    } else if (((m['flags'] as Map?) ??
+            const {})['com.dawnchat.flags.SuppressNotifications'] ==
+        true) {
       info = _infoIcon(Icons.notifications_off, 'Silent', cs.outline);
     } else if (_timedOut(member) &&
         sid != null &&
@@ -387,18 +399,18 @@ class _MessageTileState extends State<MessageTile> {
       if (voiceMeta == null)
         for (final a in attachments)
           Align(
-          alignment: Alignment.centerLeft,
-          child: AttachmentView(
-            file: a,
-            onSecondaryTap: widget.isLink == MessageLink.none
-                ? (p) => showContextMenu(
-                    context,
-                    p,
-                    messageMenu(context, m, file: a),
-                  )
-                : null,
+            alignment: Alignment.centerLeft,
+            child: AttachmentView(
+              file: a,
+              onSecondaryTap: widget.isLink == MessageLink.none
+                  ? (p) => showContextMenu(
+                      context,
+                      p,
+                      messageMenu(context, m, file: a),
+                    )
+                  : null,
+            ),
           ),
-        ),
       for (final e in embeds)
         Padding(
           padding: const EdgeInsets.only(top: 2),

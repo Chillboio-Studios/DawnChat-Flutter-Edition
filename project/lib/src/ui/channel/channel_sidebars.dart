@@ -12,6 +12,7 @@ import '../../theme/tokens.dart';
 import '../menus/context_menu.dart';
 import '../menus/user_menu.dart';
 import '../messaging/message_tile.dart';
+import '../profile/hover_user_card.dart';
 import '../../router.dart';
 import '../widgets.dart';
 import '../../core/i18n.dart';
@@ -311,36 +312,40 @@ class _MemberRowState extends State<MemberRow> {
         d.globalPosition,
         userMenu(context, userId, serverId: serverId),
       ),
-      child: MenuButton(
-        height: 42,
-        muted: !online,
-        active: online,
-        onTap: card,
-        leading: Opacity(
-          opacity: timedOut && canModerate ? .5 : 1,
-          child: UserAvatar(userId: userId, size: 32, showStatus: true),
-        ),
-        title: Row(
-          spacing: 4,
-          children: [
-            Flexible(
-              child: Text(
-                name,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontWeight: FontWeight.w600, color: colour),
+      child: HoverUserCard(
+        userId: userId,
+        serverId: serverId,
+        child: MenuButton(
+          height: 42,
+          muted: !online,
+          active: online,
+          onTap: card,
+          leading: Opacity(
+            opacity: timedOut && canModerate ? .5 : 1,
+            child: UserAvatar(userId: userId, size: 32, showStatus: true),
+          ),
+          title: Row(
+            spacing: 4,
+            children: [
+              Flexible(
+                child: Text(
+                  name,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontWeight: FontWeight.w600, color: colour),
+                ),
               ),
-            ),
-            if (timedOut && canModerate)
-              Tooltip(
-                message:
-                    'Timed out until ${DateTime.parse(timeout!).toLocal()}',
-                child: Icon(Icons.timer_off, size: 14, color: cs.outline),
-              ),
-          ],
-        ),
-        subtitle: Tooltip(
-          message: status,
-          child: Text(status, maxLines: 1, overflow: TextOverflow.ellipsis),
+              if (timedOut && canModerate)
+                Tooltip(
+                  message:
+                      'Timed out until ${DateTime.parse(timeout!).toLocal()}',
+                  child: Icon(Icons.timer_off, size: 14, color: cs.outline),
+                ),
+            ],
+          ),
+          subtitle: Tooltip(
+            message: status,
+            child: Text(status, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
         ),
       ),
     );
