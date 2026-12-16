@@ -81,6 +81,7 @@ dependencies:
   record: 7.1.2
   ffi: ^2.2.0
   nativeapi: 0.6.3
+  dart_discord_presence: 1.2.2
 
 dev_dependencies:
   flutter_test:

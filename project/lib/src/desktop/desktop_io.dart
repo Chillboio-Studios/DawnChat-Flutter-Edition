@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
@@ -9,6 +10,7 @@ import 'package:window_manager/window_manager.dart';
 
 import '../api/client_store.dart';
 import '../state/settings_store.dart';
+import 'discord_rpc.dart';
 
 bool get isDesktop =>
     !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
@@ -17,6 +19,7 @@ bool get isDesktop =>
 class DesktopIntegration with WindowListener, TrayListener {
   DesktopIntegration._(this.settings);
   final SettingsStore settings;
+  final DiscordRpcController _discordRpc = DiscordRpcController();
 
   static Future<void> init(
     SettingsStore settings, {
@@ -82,6 +85,7 @@ class DesktopIntegration with WindowListener, TrayListener {
       debugPrint('Tray unavailable: $e');
     }
     settings.addListener(d._onSettings);
+    d._discordRpc.sync(settings.discordRpc);
   }
 
   /// Mirrors unread state onto the taskbar/dock icon. Mentions produce their
@@ -107,6 +111,7 @@ class DesktopIntegration with WindowListener, TrayListener {
 
   bool? _lastFrame;
   void _onSettings() {
+    _discordRpc.sync(settings.discordRpc);
     final frame = settings.customFrame;
     if (_lastFrame == frame) return;
     _lastFrame = frame;
@@ -120,6 +125,7 @@ class DesktopIntegration with WindowListener, TrayListener {
     if (settings.minimiseToTray) {
       await windowManager.hide();
     } else {
+      await _discordRpc.dispose();
       await windowManager.setPreventClose(false);
       await windowManager.close();
     }
@@ -136,6 +142,7 @@ class DesktopIntegration with WindowListener, TrayListener {
     if (item.key == 'show') {
       _show();
     } else if (item.key == 'quit') {
+      await _discordRpc.dispose();
       await windowManager.setPreventClose(false);
       await windowManager.destroy();
     }
