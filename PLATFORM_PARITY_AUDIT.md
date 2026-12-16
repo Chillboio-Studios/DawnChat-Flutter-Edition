@@ -100,7 +100,10 @@ uses a real mobile navigation model that the Flutter app lacks:
 
 9. **Share target** — `ShareTargetActivity.kt` + manifest `SEND`/
    `SEND_MULTIPLE` intent filters let users share text/links/media into a
-   channel. Flutter `AndroidManifest.xml` has no share intent-filter.
+   channel. **Implemented** in `12ac7de`: Android text/image/video/audio share
+   intents open a channel picker filtered by messaging/upload permissions,
+   then merge text and attachments into that channel's composer draft for
+   explicit user review before sending.
 
 10. **Voice messages** — `AndroidVoiceRecorder.kt`, `VoiceMessagePlayer.kt`,
     mic button in `MessageField.kt`: record, send, and play voice-message
@@ -169,19 +172,30 @@ uses a real mobile navigation model that the Flutter app lacks:
 
 3. **Unread count badges** — `Dawnchat-For-DESKTOP/src/native/badges.ts`:
    overlay icon on Windows/Linux taskbar + Unity/dock badge on Linux.
-   Flutter has no equivalent (would need `window_manager`/`tray_manager`
-   APIs or platform channels).
+   **Implemented** in `fcf47f4`: nativeapi application badges mirror mention
+   totals (or unread-channel count when there are no mentions) onto the
+   Windows taskbar overlay, Linux launcher count, and macOS dock badge.
 
 4. **Discord Rich Presence** — `native/discordRpc.ts`; the Flutter settings
-   UI already exposes a "Discord RPC" toggle (`settings_pages.dart:1708`)
-   but **nothing implements it**.
+   UI already exposes a "Discord RPC" toggle (`settings_pages.dart:1708`).
+   **Implemented** in `34efb89` with `dart_discord_presence` 1.2.2, using the
+   upstream activity shape adapted to DawnChat branding and reconnecting local
+   IPC while the setting is enabled.
 
-5. **Virtual microphone** — `native/virtualMic.ts` (virtual audio device for
-   voice). Not present in Flutter.
+5. **Virtual microphone** — `native/virtualMic.ts` is upstream's Linux
+   PipeWire workaround for Electron's lack of desktop-audio capture. A
+   separate virtual microphone is **not needed** in Flutter: the pinned
+   `flutter_webrtc` 1.6.3 native implementation includes Windows WASAPI and
+   Linux PulseAudio monitor/loopback capture, and `VoiceManager` already
+   passes `captureScreenAudio` when screen-share audio is enabled. The
+   user-facing parity feature is therefore present without emulating the
+   Electron implementation detail.
 
 6. **Single-instance enforcement** — Electron `app.on('second-instance')`
-   focuses the existing window (`main.ts:83`). Flutter desktop has no
-   single-instance lock.
+   focuses the existing window (`main.ts:83`). **Implemented** in `8c48e98`
+   with nativeapi's cross-platform single-instance lock; secondary launches
+   forward their arguments to the primary and exit, and the primary shows and
+   focuses its existing window.
 
 7. **Native context menu** — Electron `contents.on('context-menu')` provides
    edit-role menu (window.ts:191). Flutter desktop uses Flutter's own
@@ -265,12 +279,9 @@ uses a real mobile navigation model that the Flutter app lacks:
 ## Still open
 
 - Bottom tabs (Communities/Conversations/Overview), catch-up deck,
-  voice messages, share-target activity, call foreground service /
-  incoming-call UI, PiP polish.
-- Discord RPC implementation (settings toggle exists, no backend),
-  taskbar unread badges, virtual mic, single-instance lock.
-- Remaining web polish: unread jump callout, drafts list UI, hover
-  user card, custom theme CSS.
+  call foreground-service polish / full incoming-call activity, PiP polish.
+- Remaining web polish: hover user card and custom theme CSS. (Unread jump
+  callout and drafts list UI have since landed in parallel work.)
 
 ## Ported (second pass — voice & calls)
 
@@ -293,6 +304,31 @@ uses a real mobile navigation model that the Flutter app lacks:
   `PushService.incomingCall` + `IncomingCallOverlay` (caller avatar,
   name, decline/accept → join DM call), ringtone loop, 45s timeout,
   clears on `ended`. Works on all platforms, not just Android.
+
+## Ported (third pass — platform parity)
+
+- **Role hierarchy enforcement** (`a77d9e5`) — server role management now
+  follows upstream rank semantics: owner outranks all roles, lower rank is
+  stronger, locked roles remain visible but cannot be edited/moved/deleted,
+  reordering cannot cross the locked boundary, role assignment respects the
+  actor's rank, and permission editors only offer permissions the actor has.
+- **Single-instance desktop lock** (`8c48e98`) — nativeapi mutex/IPC;
+  secondary launches notify the primary with their arguments and exit, while
+  the primary window is shown/focused.
+- **Desktop unread badges** (`fcf47f4`) — mention totals preferentially drive
+  the badge; otherwise unread-channel count is used. Implemented through
+  nativeapi on Windows overlay icons, Linux launcher counts, and the macOS
+  dock badge.
+- **Discord Rich Presence** (`34efb89`) — settings toggle is backed by
+  `dart_discord_presence` 1.2.2 with DawnChat activity branding, local IPC
+  retry, presence clearing, and shutdown disposal.
+- **Virtual microphone assessment** — deliberately not reimplemented. The
+  upstream PipeWire virtual microphone is an Electron workaround; Flutter's
+  pinned WebRTC stack captures Windows/Linux system audio directly through
+  WASAPI/PulseAudio monitor loopback when `captureScreenAudio` is requested.
+- **Android share target** (`12ac7de`) — SEND/SEND_MULTIPLE text and media
+  intents open a permission-filtered channel picker and stage content in the
+  composer draft instead of sending it implicitly.
 
 ## Verification status
 

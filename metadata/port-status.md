@@ -86,6 +86,25 @@ implemented as a composable MediaQuery scaler. `project/lib/src/ui/font_scale.da
 documents the one-line root `app.dart` integration point because that file is
 owned by parallel work.
 
+Desktop/mobile platform parity batch (a77d9e5, 8c48e98, fcf47f4, 34efb89,
+12ac7de): role hierarchy is enforced for role editing, ordering, deletion,
+assignment, and permission editing using upstream rank semantics; desktop
+launches are single-instance with second-instance focus forwarding; unread
+mentions/channels drive native Windows/Linux/macOS badges; the Discord RPC
+settings toggle is backed by `dart_discord_presence` 1.2.2; and Android
+SEND/SEND_MULTIPLE text/media shares open a permission-filtered channel
+picker that stages content in the composer draft for explicit sending.
+Regression coverage for the share picker is in
+`project/test/share_target_test.dart`.
+
+Virtual microphone parity assessment: upstream's PipeWire virtual microphone
+is an Electron-specific workaround, not a user-facing feature that needs a
+separate Flutter device. The locked `flutter_webrtc` 1.6.3 implementation
+captures system audio directly on Windows (WASAPI loopback) and Linux
+(PulseAudio monitor loopback), and `VoiceManager` already passes
+`captureScreenAudio` for screen shares. No additional virtual-microphone
+implementation is therefore required for the supported desktop parity scope.
+
 Voice incl. real PTT/PTM with desktop global keybind capture, voice
 messages with waveform (ahead of web), quick switcher, timed mutes wired
 to backend (muted_until), moderation with live timeout expiry, server
