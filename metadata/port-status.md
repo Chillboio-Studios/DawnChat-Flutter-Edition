@@ -7,17 +7,40 @@ is the real tracking.
 
 ## Verified gaps vs upstream main @ 2026-12-13 (as of 2026-12-15 audit)
 
-Release blockers (owner decision: cannot release before these land):
-
-1. **Multi-account switching** — nothing exists: no multi-session storage,
-   no switcher UI, no per-account storage isolation (drafts/settings/
-   favourites are global keys), no per-account push isolation.
-   Upstream: da8dd844 (#1217) + four fix rounds.
-2. **Favourites don't sync** — GIF/emoji favourites are local-only
-   (`favourites.store` not in syncKeys). Upstream: 5b677514 (#1714).
-3. **Drafts memory-only** — no persistence, no queued-message UI.
+Release blockers (owner decision: cannot release before these land): the
+three blockers identified in the 2026-12-15 audit have landed and are listed
+below. Add newly-verified gaps here only after checking that they really are
+absent in source.
 
 ## Verified present (do not redo)
+
+Multi-account switching (b321558 + 5a86857 + 635748c, upstream da8dd844/#1217
+plus follow-up fixes): sessions are indexed by instance host and user id, the
+legacy single-session store migrates, duplicate logins are rejected, accounts
+can be added/stowed/switched/removed from the account switcher, and first
+gateway Ready marks sessions durable. Account-local settings, layout, sync,
+push, favourites and draft keys are physically isolated per account with orphan
+cleanup; switching serializes auth operations, unbinds/rebinds push per token,
+expires invalid sessions without reconnect loops, and rejects interrupted login
+responses instead of applying them to the wrong account/host. Regression
+coverage is in `project/test/account_storage_test.dart`.
+
+Favourites sync (5a86857 + 635748c, upstream 5b677514/#1714):
+`favourites.store` is account-scoped and participates in backend sync using the
+web shape for GIF favourites, emoji favourites and decaying emoji usage. Sync
+comparison is semantic rather than JSON key-order dependent, failed uploads
+requeue into the producing account, and locally-carried GIF id/dimension/image
+metadata is validated independently so malformed or forward-incompatible
+entries do not poison the synced store.
+
+Persistent drafts and queued sends (5a86857 + 635748c): composer text, reply
+intents and attachment metadata persist per account/channel across restarts
+and account switches; dead-channel drafts are pruned at Ready. Restored
+attachment placeholders preserve their original size for accounting but are
+visually marked as not uploaded and cannot be sent until the file is added
+again. Message sending already uses idempotency nonces with pending/failed
+queued rows plus retry/delete actions; regression coverage is in
+`project/test/account_draft_store_test.dart`.
 
 Configurable general keybinds (0cedcb1 + 817e88c + a25b8cc, upstream d5c36254/#1857):
 shared general/voice keybind engine, upstream default navigation/chat/

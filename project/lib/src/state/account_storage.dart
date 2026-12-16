@@ -150,9 +150,8 @@ class AccountAuthException implements Exception {
 ///
 /// Keeping the logical key suffix intact is intentional: callers continue to
 /// use stable keys such as `layout.lastActivePath`, `sync.revision` or
-/// `favourites.store`; only their physical storage location changes. Future
-/// account-local features (notably persistent drafts and favourites
-/// synchronisation) must either:
+/// `favourites.store`; only their physical storage location changes.
+/// Account-local features must either:
 ///
 ///   1. use `SettingsStore.raw` / `SettingsStore.setRaw` with a logical key
 ///      classified by [isAccountScopedKey] — preferred for normal JSON values;
