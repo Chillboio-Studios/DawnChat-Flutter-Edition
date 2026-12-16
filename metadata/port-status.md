@@ -16,12 +16,33 @@ Release blockers (owner decision: cannot release before these land):
 2. **Favourites don't sync** — GIF/emoji favourites are local-only
    (`favourites.store` not in syncKeys). Upstream: 5b677514 (#1714).
 3. **Drafts memory-only** — no persistence, no queued-message UI.
-4. **Configurable general keybinds** — nav hardcoded; voice keybinds are
-   configurable. Upstream: d5c36254 (#1857) incl. keybind layer.
-5. **Discover stub on native** — iframe on web, stub on native.
-6. **Onboarding partial** — no early-access/notification-rationale sheets.
 
 ## Verified present (do not redo)
+
+Configurable general keybinds (0cedcb1 + 817e88c, upstream d5c36254/#1857):
+shared general/voice keybind engine, upstream default navigation/chat/modal/
+quick-switch/voice sequences, conflict and hold-action semantics, composer
+Escape priority, configurable Settings > Keybinds UI, and channel navigation
+driven through the keybind layer rather than hardcoded shortcuts. Overrides use
+the existing device-global `keybinds.*` settings keys; regression coverage is in
+`project/test/keybinds_test.dart`.
+
+Native Discover directory (1e2c1ba): the old native stub/iframe path is
+replaced with a native servers/bots directory, search/tag filtering, server
+cards, bot cards, and in-app invite/bot add flows using the Go API. Directory
+listings are parsed from stt.gg's public embedded Next.js data because neither
+the Go API nor upstream web expose a documented public Discover JSON endpoint;
+this is an external service dependency and the UI degrades to an explicit
+unavailable/refresh state when that payload is absent. Regression coverage is in
+`project/test/discover_directory_test.dart`.
+
+Onboarding completion (6b37df9): post-login `/onboard/hello` gating now works
+for every login transition, username completion stores the authoritative
+`APIUser` response, cancel signs out instead of looping, and first-run
+early-access plus notification-rationale sheets are shown before entering the
+app. The web upstream currently implements only the username modal; the two
+sheets are Flutter-native completions of the release requirement rather than
+copied upstream UI.
 
 View-as-role preview (e7c634a, upstream 7f852e70/#1733 + 1719a68b/#202):
 stand-in permission calculation suspends owner/privileged grant-all, hidden
