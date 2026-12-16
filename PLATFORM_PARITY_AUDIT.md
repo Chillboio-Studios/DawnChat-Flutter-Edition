@@ -350,11 +350,11 @@ uses a real mobile navigation model that the Flutter app lacks:
   Communities, Conversations, and Overview destinations. Server selection
   opens the channel-list layer, direct conversation back navigation returns
   to Conversations, and individual channel composition hides the tab bar.
-- **Catch-up deck** (`53a1195`) — Overview exposes a `/catchup` flow when
-  unread conversations exist. Up to three cards are dealt with channel/server
-  metadata and a latest-message preview; swiping right acknowledges, swiping
-  left keeps unread, and buttons provide accessible equivalents plus an
-  open-conversation action.
+- **Catch-up deck** (`53a1195`, `9c91ca1`) — Overview exposes a `/catchup`
+  flow when unread conversations exist. Up to three cards are dealt with
+  channel/server metadata and a latest-message preview; swiping right
+  acknowledges, swiping left keeps unread, and buttons provide accessible
+  equivalents plus an open-conversation action.
 - **Hover user cards** (`f00d0e6`, `69a7d4f`) — the existing rich 340px
   profile card is shared by click and hover presentation. Pointer hover over
   message avatars/usernames, member rows, and user mentions opens a delayed

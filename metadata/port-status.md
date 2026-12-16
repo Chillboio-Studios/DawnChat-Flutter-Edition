@@ -98,8 +98,8 @@ Regression coverage for the share picker is in
 `project/test/share_target_test.dart`.
 
 UX parity batch (692ec86, 46702a4, d45f8bf, 53a1195, f00d0e6, 69a7d4f,
-8f0350c): the message list now exposes an off-screen unread/mention jump
-callout tied to actually viewing the newest message; persistent drafts are
+8f0350c, 9c91ca1): the message list now exposes an off-screen unread/mention
+jump callout tied to actually viewing the newest message; persistent drafts are
 enumerable from a `/drafts` directory; phone-sized layouts have Android-style
 Communities/Conversations/Overview bottom navigation with channel-view
 immersion; unread channels can be triaged in a three-card catch-up deck that
