@@ -1,0 +1,78 @@
+import 'dart:typed_data';
+
+import 'package:dawnchat/src/state/account_draft_store.dart';
+import 'package:dawnchat/src/state/draft_store.dart';
+import 'package:dawnchat/src/state/settings_store.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('restored attachments keep their original size metadata', () {
+    final drafts = DraftStore();
+    drafts.setText('channel-a', 'hello');
+    drafts.addFile(
+      'channel-a',
+      DraftFile(
+        id: 'file-a',
+        name: 'image.png',
+        mime: 'image/png',
+        bytes: Uint8List.fromList(const [1, 2, 3, 4]),
+        spoiler: true,
+      ),
+    );
+
+    final exported = drafts.exportDrafts();
+    final restored = DraftStore()..importDrafts(exported);
+    final file = restored.filesFor('channel-a').single;
+
+    expect(file.restored, isTrue);
+    expect(file.bytes, isEmpty);
+    expect(file.displaySize, 4);
+    expect(file.spoiler, isTrue);
+
+    final roundTrip = restored.exportDrafts();
+    final files = (roundTrip['channel-a'] as Map)['f'] as List;
+    expect((files.single as Map)['z'], 4);
+  });
+
+  test('bulk pruning removes only drafts for dead channels', () {
+    final drafts = DraftStore();
+    drafts.setText('live', 'keep');
+    drafts.setText('dead', 'drop');
+
+    drafts.pruneChannels((channelId) => channelId == 'live');
+
+    expect(drafts.textFor('live'), 'keep');
+    expect(drafts.textFor('dead'), isEmpty);
+    expect(drafts.exportDrafts().keys, ['live']);
+  });
+
+  test('account drafts persist per account and survive switching', () async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = await SettingsStore.load();
+    await settings.addSession(null, 'token-a', 'session-a', 'user-a');
+    final scopeA = settings.accountScope!;
+    final drafts = AccountDraftStore(settings);
+    addTearDown(drafts.dispose);
+
+    final initialVersion = drafts.scopeVersion;
+    drafts.setText('channel-a', 'draft for a');
+    settings.holdActiveSession(null);
+    await settings.flushStorage();
+    expect(drafts.scopeVersion, greaterThan(initialVersion));
+
+    await settings.addSession(null, 'token-b', 'session-b', 'user-b');
+    expect(drafts.textFor('channel-a'), isEmpty);
+    drafts.setText('channel-a', 'draft for b');
+
+    await settings.activateSession(null, 'user-a');
+    expect(drafts.textFor('channel-a'), 'draft for a');
+    final persisted = settings.accountValueFor<Map>(scopeA, 'draft.channels');
+    expect((persisted?['channel-a'] as Map?)?['t'], 'draft for a');
+
+    await settings.activateSession(null, 'user-b');
+    expect(drafts.textFor('channel-a'), 'draft for b');
+  });
+}

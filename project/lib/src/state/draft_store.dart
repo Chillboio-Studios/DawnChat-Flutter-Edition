@@ -18,6 +18,12 @@ class DraftStore extends ChangeNotifier {
   /// Transient signals ([requestInsert], [requestEditLast]) do not fire it.
   void Function()? onMutated;
 
+  /// Identity generation of the account scope backing this store. The plain
+  /// in-memory store never changes scope; AccountDraftStore increments this
+  /// so widgets can replace controller-owned text instead of accidentally
+  /// saving the outgoing account's composer contents into the incoming one.
+  int get scopeVersion => 0;
+
   List<({String id, bool mention})> repliesFor(String channel) =>
       _replies[channel] ?? const [];
 
@@ -192,7 +198,7 @@ class DraftStore extends ChangeNotifier {
               'n': f.name,
               'mime': f.mime,
               if (f.spoiler) 's': true,
-              'z': f.bytes.length,
+              'z': f.restored ? f.restoredSize ?? 0 : f.bytes.length,
             },
         ];
       }
@@ -239,6 +245,7 @@ class DraftStore extends ChangeNotifier {
               bytes: Uint8List(0),
               spoiler: f['s'] == true,
               restored: true,
+              restoredSize: (f['z'] as num?)?.toInt(),
             ),
           );
         }
@@ -256,6 +263,7 @@ class DraftFile {
     required this.bytes,
     this.spoiler = false,
     this.restored = false,
+    this.restoredSize,
   });
   final String id, name, mime;
   final Uint8List bytes;
@@ -264,4 +272,11 @@ class DraftFile {
   /// True for metadata-only attachments restored from persistent drafts.
   /// Their bytes are gone; the composer shows them but never uploads them.
   final bool restored;
+
+  /// Byte length remembered for a restored attachment. Kept separately
+  /// because [bytes] is intentionally empty and must never round-trip as a
+  /// zero-byte upload or a zero-byte persisted size.
+  final int? restoredSize;
+
+  int get displaySize => restored ? restoredSize ?? 0 : bytes.length;
 }

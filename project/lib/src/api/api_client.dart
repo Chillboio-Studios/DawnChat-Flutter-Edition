@@ -40,15 +40,14 @@ class InstanceConfig {
   String get app => (instance['app'] as String?) ?? '';
   String get vapid =>
       ((raw['push'] as Map?)?['vapid_public_key'] as String?) ?? '';
-  String get filesUrl =>
-      ((services['files'] as Map?)?['url'] as String?) ?? '';
-  String get proxyUrl =>
-      ((services['proxy'] as Map?)?['url'] as String?) ?? '';
+  String get filesUrl => ((services['files'] as Map?)?['url'] as String?) ?? '';
+  String get proxyUrl => ((services['proxy'] as Map?)?['url'] as String?) ?? '';
   bool get captchaEnabled =>
       ((features['captcha'] as Map?)?['enabled'] as bool?) ?? false;
   String get captchaKey =>
       ((features['captcha'] as Map?)?['site_key'] as String?) ?? '';
-  bool get emailVerification => (features['email_verification'] as bool?) ?? false;
+  bool get emailVerification =>
+      (features['email_verification'] as bool?) ?? false;
   bool get invite_only => (features['invite_only'] as bool?) ?? false;
   Map<String, dynamic> get legalLinks =>
       (features['legal_links'] as Map?)?.cast<String, dynamic>() ?? {};
@@ -74,10 +73,7 @@ class InstanceConfig {
   /// A 0 component means unlimited.
   List<int> get videoResolution {
     final r = (_userLimits['video_resolution'] as List?) ?? const [0, 0];
-    return [
-      (r.isNotEmpty ? r[0] : 0) as int,
-      (r.length > 1 ? r[1] : 0) as int,
-    ];
+    return [(r.isNotEmpty ? r[0] : 0) as int, (r.length > 1 ? r[1] : 0) as int];
   }
 
   /// Max voice bitrate for this user.
@@ -105,6 +101,12 @@ class ApiClient {
   String? token;
   InstanceConfig? config;
 
+  /// Called with the token snapshot and path when the server rejects that
+  /// token as `InvalidSession`. ClientStore installs this hook on its owning
+  /// client only; temporary/inactive-account clients deliberately leave it
+  /// null so a stale revocation probe cannot sign out the active account.
+  void Function(String? token, String path)? onInvalidSession;
+
   Map<String, String> get _headers => {
     'Content-Type': 'application/json',
     'x-session-token': ?token,
@@ -123,6 +125,7 @@ class ApiClient {
     Map<String, dynamic>? query,
     Map<String, String>? headers,
   }) async {
+    final requestToken = token;
     var uri = '$baseUrl$path';
     if (query != null && query.isNotEmpty) {
       final qs = query.entries
@@ -150,6 +153,11 @@ class ApiClient {
     }
     if (res.status >= 400) {
       final type = parsed is Map ? (parsed['type'] as String? ?? '') : '';
+      if (res.status == 401 &&
+          type == 'InvalidSession' &&
+          path != '/auth/session/logout') {
+        onInvalidSession?.call(requestToken, path);
+      }
       throw ApiException(res.status, type, parsed);
     }
     return parsed;
@@ -205,15 +213,19 @@ class ApiClient {
     String mime,
     Uint8List bytes,
   ) async {
+    final requestToken = token;
     final url = '${config!.filesUrl}/$tag';
     final res = await sendUpload(
       url,
-      headers: {'x-session-token': ?token},
+      headers: {'x-session-token': ?requestToken},
       fileName: name,
       mime: mime,
       bytes: bytes,
     );
-    if (res.status >= 400) throw ApiException(res.status, 'UploadFailed');
+    if (res.status >= 400) {
+      if (res.status == 401) onInvalidSession?.call(requestToken, '/$tag');
+      throw ApiException(res.status, 'UploadFailed');
+    }
     return (jsonDecode(res.text) as Map)['id'] as String;
   }
 

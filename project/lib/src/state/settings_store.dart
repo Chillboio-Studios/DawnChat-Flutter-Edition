@@ -89,9 +89,7 @@ class SettingsStore extends ChangeNotifier {
     final raw = _prefs.getString(AccountStorageKeys.globalStateKey);
     if (raw != null) {
       try {
-        _globalData.addAll(
-          Map<String, dynamic>.from(jsonDecode(raw) as Map),
-        );
+        _globalData.addAll(Map<String, dynamic>.from(jsonDecode(raw) as Map));
       } catch (_) {}
     }
     // Migrate show_send_button to the accessibility key category (web #579).
@@ -220,6 +218,14 @@ class SettingsStore extends ChangeNotifier {
     if (scope == _accountScope && !force) return;
     _accountScope = scope;
     _accountData = scope == null ? {} : _readAccountData(scope);
+    // Dirty cross-device-sync keys are runtime state, but they still belong
+    // to the account that produced them. Keep one queue per scope so a slow
+    // upload for A can neither be exported from nor requeued into B after a
+    // rapid A→B→A switch.
+    _syncQueue = _syncQueuesByScope.putIfAbsent(
+      _syncQueueScopeKey(scope),
+      () => <String>{},
+    );
     if (notify) notifyListeners();
   }
 
@@ -266,8 +272,7 @@ class SettingsStore extends ChangeNotifier {
     if (raw is! List) return [];
     return [
       for (final item in raw)
-        if (item is Map)
-          AccountSession.fromJson(item.cast<String, dynamic>()),
+        if (item is Map) AccountSession.fromJson(item.cast<String, dynamic>()),
     ].where((s) => s.userId.isNotEmpty && s.token.isNotEmpty).toList();
   }
 
@@ -281,7 +286,10 @@ class SettingsStore extends ChangeNotifier {
     };
   }
 
-  void _writeAuthIndex(List<AccountSession> sessions, Map<String, String> active) {
+  void _writeAuthIndex(
+    List<AccountSession> sessions,
+    Map<String, String> active,
+  ) {
     _globalData['auth.sessions'] = [for (final s in sessions) s.toJson()];
     _globalData['auth.active'] = active;
     _persistGlobal();
@@ -311,12 +319,11 @@ class SettingsStore extends ChangeNotifier {
 
   List<AccountSession> inactiveSessionsFor(String? host) {
     final active = activeSessionFor(host);
-    return List.unmodifiable(
-      sessionsFor(host).where((s) => s != active),
-    );
+    return List.unmodifiable(sessionsFor(host).where((s) => s != active));
   }
 
-  bool hasInactiveSessions(String? host) => inactiveSessionsFor(host).isNotEmpty;
+  bool hasInactiveSessions(String? host) =>
+      inactiveSessionsFor(host).isNotEmpty;
 
   Future<AccountSession> _upsertSession(
     String? host,
@@ -488,6 +495,8 @@ class SettingsStore extends ChangeNotifier {
   /// Deletes every physical key belonging to [scope].
   Future<void> removeAccountStorage(AccountScope scope) async {
     final prefix = AccountStorageKeys.prefixFor(scope);
+    _syncQueuesByScope.remove(_syncQueueScopeKey(scope));
+    if (_accountScope == scope) _syncQueue = <String>{};
     final removals = <Future<void>>[
       for (final key in _prefs.getKeys())
         if (key.startsWith(prefix))
@@ -501,6 +510,11 @@ class SettingsStore extends ChangeNotifier {
   /// from both the active and saved session indexes.
   Future<void> pruneOrphanedAccountData() async {
     final known = _sessions().map((s) => s.scope).toSet();
+    final knownQueueKeys = known.map(_syncQueueScopeKey).toSet();
+    _syncQueuesByScope.removeWhere(
+      (key, _) =>
+          key != _syncQueueScopeKey(null) && !knownQueueKeys.contains(key),
+    );
     final removals = <Future<void>>[
       for (final key in _prefs.getKeys())
         if (key.startsWith(AccountStorageKeys.accountPrefix) &&
@@ -582,9 +596,8 @@ class SettingsStore extends ChangeNotifier {
     authChanged = authChanged || beforePrune != sessions.length;
     final beforeActive = active.length;
     active.removeWhere(
-      (hostKey, userId) => !sessions.any(
-        (s) => s.hostKey == hostKey && s.userId == userId,
-      ),
+      (hostKey, userId) =>
+          !sessions.any((s) => s.hostKey == hostKey && s.userId == userId),
     );
     authChanged = authChanged || beforeActive != active.length;
 
@@ -657,8 +670,10 @@ class SettingsStore extends ChangeNotifier {
   set messageGroupSpacing(double v) => _set('theme.messageGroupSpacing', v);
 
   /// Avatar corner radius as a percentage (0 = square, 50 = circular).
-  double get avatarRadius =>
-      _get<num>('theme.avatarRadius', 50).toDouble().clamp(0.0, 50.0).toDouble();
+  double get avatarRadius => _get<num>(
+    'theme.avatarRadius',
+    50,
+  ).toDouble().clamp(0.0, 50.0).toDouble();
   set avatarRadius(double v) =>
       _set('theme.avatarRadius', v.clamp(0.0, 50.0).toDouble());
 
@@ -681,7 +696,8 @@ class SettingsStore extends ChangeNotifier {
       _get('settings.accessibility:show_unread_conversations', true);
   set showUnreadConversations(bool v) =>
       _set('settings.accessibility:show_unread_conversations', v);
-  bool get reducedMotion => _get('settings.accessibility:reduced_motion', false);
+  bool get reducedMotion =>
+      _get('settings.accessibility:reduced_motion', false);
   set reducedMotion(bool v) => _set('settings.accessibility:reduced_motion', v);
 
   /// True when the in-app reduced-motion setting or the platform's own
@@ -747,10 +763,10 @@ class SettingsStore extends ChangeNotifier {
     'voice.inputMode',
     v == 'push_to_talk' ? 'push_to_talk' : 'voice_activity',
   );
-  int get pushToTalkReleaseDelay => _get<num>('voice.pushToTalkReleaseDelay', 200)
-      .toInt()
-      .clamp(0, 2000)
-      .toInt();
+  int get pushToTalkReleaseDelay => _get<num>(
+    'voice.pushToTalkReleaseDelay',
+    200,
+  ).toInt().clamp(0, 2000).toInt();
   set pushToTalkReleaseDelay(int v) =>
       _set('voice.pushToTalkReleaseDelay', v.clamp(0, 2000));
   bool get joinOnDoubleClick => _get('voice.joinOnDoubleClick', true);
@@ -760,7 +776,10 @@ class SettingsStore extends ChangeNotifier {
   List<String>? _keybindStringList(String key) {
     final value = _globalData[key];
     if (value is! List) return null;
-    return [for (final part in value) if (part is String) part];
+    return [
+      for (final part in value)
+        if (part is String) part,
+    ];
   }
 
   List<String>? keybindOverride(String action) =>
@@ -920,9 +939,28 @@ class SettingsStore extends ChangeNotifier {
       for (final entry in value)
         if (entry is Map &&
             entry['url'] is String &&
+            (entry['url'] as String).isNotEmpty &&
+            entry['name'] is String &&
+            (entry['name'] as String).isNotEmpty &&
             entry['preview'] is String &&
+            (entry['preview'] as String).isNotEmpty &&
             _validDate(entry['favouritedAt']))
-          Map<String, dynamic>.from(entry),
+          {
+            'url': entry['url'],
+            'name': entry['name'],
+            'preview': entry['preview'],
+            'favouritedAt': entry['favouritedAt'],
+            if (entry['image'] == true) 'image': true,
+            // Flutter carries gifbox dimensions/ids as a forward-compatible
+            // extension. Web simply strips unknown keys when it cleans the
+            // store, so these must be optional and independently validated.
+            if (entry['width'] is num && (entry['width'] as num) > 0)
+              'width': (entry['width'] as num).toDouble(),
+            if (entry['height'] is num && (entry['height'] as num) > 0)
+              'height': (entry['height'] as num).toDouble(),
+            if (entry['id'] is String && (entry['id'] as String).isNotEmpty)
+              'id': entry['id'],
+          },
   ];
 
   static List<Map<String, dynamic>> _emojiFavouriteList(Object? value) => [
@@ -944,6 +982,14 @@ class SettingsStore extends ChangeNotifier {
       final lastUsed = usage['lastUsed'];
       final score = usage['score'];
       if (!_validDate(lastUsed) || score is! num) continue;
+      // Match the web cleaner: extremely rare/old usage is trimmed instead
+      // of being synced forever.
+      final elapsed = DateTime.now()
+          .toUtc()
+          .difference(DateTime.parse(lastUsed as String).toUtc())
+          .inMilliseconds
+          .clamp(0, 1 << 31);
+      if (_emojiScore(score, elapsed) < 0.001) continue;
       out[key] = {'lastUsed': lastUsed, 'score': score.toDouble()};
     }
     return out;
@@ -1029,9 +1075,8 @@ class SettingsStore extends ChangeNotifier {
   /// Favourite emoji IDs in insertion order. Unicode emoji are stored as
   /// their canonical first shorthand; custom emoji are stored by ULID.
   List<String> get favouriteEmojiIds => [
-    for (final entry in _emojiData(
-      _favouritesData()['emojis'],
-    )['favourites'] as List)
+    for (final entry
+        in _emojiData(_favouritesData()['emojis'])['favourites'] as List)
       (entry as Map)['id'] as String,
   ];
 
@@ -1070,10 +1115,7 @@ class SettingsStore extends ChangeNotifier {
         ? 0
         : now.difference(previousLastUsed).inMilliseconds.clamp(0, 1 << 31);
     final score = _emojiScore((previous?['score'] as num?) ?? 0, elapsed) + 1;
-    usageMap[id] = {
-      'lastUsed': now.toIso8601String(),
-      'score': score,
-    };
+    usageMap[id] = {'lastUsed': now.toIso8601String(), 'score': score};
     usageMap.removeWhere((key, value) {
       final used = DateTime.tryParse((value as Map)['lastUsed'] as String);
       if (used == null) return true;
@@ -1126,12 +1168,35 @@ class SettingsStore extends ChangeNotifier {
     'release-notes',
     'server-folders',
   ];
-  final Set<String> syncQueue = {};
+  static String _syncQueueScopeKey(AccountScope? scope) =>
+      scope?.stableKey ?? 'device:anonymous';
+  final Map<String, Set<String>> _syncQueuesByScope = {};
+  Set<String> _syncQueue = {};
+
+  /// Dirty sync keys for the CURRENT account scope. Inactive scopes retain
+  /// their own queues internally and re-expose them when switched back to.
+  Set<String> get syncQueue => _syncQueue;
   void Function()? onSyncQueued;
+
+  /// Requeues keys produced by [scope] after an upload failure. This is
+  /// deliberately scope-aware: the network response may finish after the user
+  /// switched accounts, and writing into the current queue would upload the
+  /// wrong account's settings next.
+  void requeueSyncFor(AccountScope? scope, Iterable<String> keys) {
+    if (keys.isEmpty) return;
+    _syncQueuesByScope
+        .putIfAbsent(_syncQueueScopeKey(scope), () => <String>{})
+        .addAll(keys);
+  }
 
   /// Registered by AccountDraftStore; ClientStore invokes it when a channel
   /// disappears server-side so persistent drafts are pruned.
   void Function(String channelId)? pruneChannelDraft;
+
+  /// Bulk variant used after Ready: channels deleted or lost while this
+  /// account was inactive are absent from the hydrated collection.
+  void Function(bool Function(String channelId) isAlive)?
+  pruneDraftsMissingChannels;
 
   int revision(String key) =>
       (_map('sync.revision')[key] as num?)?.toInt() ?? 0;
@@ -1248,9 +1313,39 @@ class SettingsStore extends ChangeNotifier {
         default:
           _set('sync.releaseNotes', parsed);
       }
-    } else if (ts != local && exportSync(key) != jsonEncode(parsed)) {
-      touchSync(key);
+    } else if (ts != local) {
+      // Upstream compares the cleaned store structurally, not the JSON text:
+      // object key ordering is not semantic and must not cause a needless
+      // conflict re-upload.
+      dynamic exported;
+      try {
+        exported = jsonDecode(exportSync(key));
+      } catch (_) {
+        exported = null;
+      }
+      if (!_jsonDeepEqual(exported, parsed)) touchSync(key);
     }
+  }
+
+  static bool _jsonDeepEqual(Object? a, Object? b) {
+    if (a is Map && b is Map) {
+      if (a.length != b.length) return false;
+      for (final entry in a.entries) {
+        if (!b.containsKey(entry.key) ||
+            !_jsonDeepEqual(entry.value, b[entry.key])) {
+          return false;
+        }
+      }
+      return true;
+    }
+    if (a is List && b is List) {
+      if (a.length != b.length) return false;
+      for (var i = 0; i < a.length; i++) {
+        if (!_jsonDeepEqual(a[i], b[i])) return false;
+      }
+      return true;
+    }
+    return a == b;
   }
 
   static List<String> _stringList(Object? v) => [
@@ -1262,12 +1357,10 @@ class SettingsStore extends ChangeNotifier {
   // --- accessibility font scaling ---
   // Additive local setting for the small-items parity batch; kept in one
   // block at the end of the class to avoid colliding with parallel work.
-  double get fontScale => _get<num>('settings.accessibility:font_scale', 1)
-      .toDouble()
-      .clamp(0.8, 1.5)
-      .toDouble();
-  set fontScale(double v) => _set(
+  double get fontScale => _get<num>(
     'settings.accessibility:font_scale',
-    v.clamp(0.8, 1.5).toDouble(),
-  );
+    1,
+  ).toDouble().clamp(0.8, 1.5).toDouble();
+  set fontScale(double v) =>
+      _set('settings.accessibility:font_scale', v.clamp(0.8, 1.5).toDouble());
 }

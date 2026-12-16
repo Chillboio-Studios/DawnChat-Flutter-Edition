@@ -111,8 +111,11 @@ class ClientStore extends ChangeNotifier {
 
   Future<void> _saveSync() async {
     if (api.token == null || settings.syncQueue.isEmpty) return;
-    final generation = _clientGeneration;
-    final migrationToken = api.token;
+    final syncScope = settings.accountScope;
+    // The payload is captured synchronously while the producing account is
+    // still open. The network completion may be much later, so failure must
+    // requeue into that captured scope rather than whichever account is active
+    // by then.
     final p = settings.takeSyncPayload();
     try {
       await api.request(
@@ -122,9 +125,7 @@ class ClientStore extends ChangeNotifier {
         body: p.payload,
       );
     } catch (_) {
-      if (generation == _clientGeneration && api.token == migrationToken) {
-        settings.syncQueue.addAll(p.payload.keys);
-      }
+      settings.requeueSyncFor(syncScope, p.payload.keys);
     }
   }
 
@@ -288,38 +289,58 @@ class ClientStore extends ChangeNotifier {
     host = h;
     final url = h == null || h == dawnchatHost ? dawnchatApiUrl : 'https://$h';
     api = PreviewGuardedApiClient(url, _blockedWhilePreviewing);
+    api.onInvalidSession = (token, _) {
+      // A late response carries a token snapshot. Only the exact active token
+      // may retire its own session; stale requests from a replaced account or
+      // host must never nuke the account the user switched to.
+      if (token == null || token != api.token) return;
+      if (settings.activeSessionFor(host)?.token != token) return;
+      unawaited(logout(expired: true));
+    };
   }
 
   /// Serialised with the other account operations: an in-flight login,
   /// switch or logout must never interleave with a host change.
-  Future<void> switchHost(String? h) =>
-      _serializeAccountOperation((() async {
-        if (h == host) return;
-        final previous = settings.activeSessionFor(host);
-        final next = settings.activeSessionFor(h);
-        if (previous?.scope != next?.scope) {
-          cacheActiveSessionProfile();
-          _syncTimer?.cancel();
-          await settings.flushStorage();
-          await beforeActiveAccountChange?.call(previous, next);
-        }
-        _teardown();
-        _setHost(h);
-        settings.openAccountScope(next?.scope);
-        authState = AuthState.unknown;
-        await init();
-      }));
+  Future<void> switchHost(String? h) => _serializeAccountOperation((() async {
+    if (h == host) return;
+    final previous = settings.activeSessionFor(host);
+    final next = settings.activeSessionFor(h);
+    if (previous?.scope != next?.scope) {
+      cacheActiveSessionProfile();
+      _syncTimer?.cancel();
+      await settings.flushStorage();
+      await beforeActiveAccountChange?.call(previous, next);
+    }
+    _teardown();
+    _setHost(h);
+    settings.openAccountScope(next?.scope);
+    authState = AuthState.unknown;
+    await init();
+  }));
 
   /// Loads instance config and resumes the active stored session for this host.
   Future<void> init() async {
+    // init is deliberately outside the account mutex (app startup calls it
+    // before user interaction). Capture the host/client generation so a slow
+    // config fetch from a host or account that has since been replaced cannot
+    // bootstrap its stale session into the new client.
+    final initHost = host;
+    final initApi = api;
+    final generation = _clientGeneration;
+    bool current() =>
+        identical(api, initApi) &&
+        host == initHost &&
+        generation == _clientGeneration;
     try {
-      await api.fetchConfig();
+      await initApi.fetchConfig();
     } catch (_) {
+      if (!current()) return;
       connection = LinkState.offline;
       authState = AuthState.loggedOut;
       notifyListeners();
       return;
     }
+    if (!current()) return;
     final session = settings.activeSessionFor(host);
     settings.openAccountScope(session?.scope);
     if (session != null && session.token.isNotEmpty) {
@@ -332,9 +353,7 @@ class ClientStore extends ChangeNotifier {
 
   // ----- auth / account lifecycle -----
 
-  Future<T> _serializeAccountOperation<T>(
-    Future<T> Function() action,
-  ) {
+  Future<T> _serializeAccountOperation<T>(Future<T> Function() action) {
     final result = _accountMutex.then((_) => action());
     _accountMutex = result.then<void>((_) {}, onError: (_) {});
     return result;
@@ -374,8 +393,7 @@ class ClientStore extends ChangeNotifier {
         return res.cast<String, dynamic>();
       case 'AccountBanned':
         throw ApiException(403, 'AccountBanned', {
-          'message':
-              'Your account has been banned. Please check your email for more information.',
+          'message': 'Your account has been banned. Please check your email for more information.',
         });
       case 'Disabled':
         throw ApiException(403, 'AccountDisabled', {
@@ -396,18 +414,19 @@ class ClientStore extends ChangeNotifier {
   }
 
   Future<void> loginWithToken(String token) async {
-    api.token = token;
-    final me = await api.get('/users/@me') as Map;
-    await _completeLogin(
-      {'token': token, '_id': '', 'user_id': me['_id']},
-      allowExisting: true,
-    );
+    // Validate with a disposable client. Assigning the untested token to the
+    // active ApiClient first would break the current session if validation
+    // failed, and could leak one account's transport state into another.
+    final probe = ApiClient(_baseUrlForHost(host))..token = token;
+    final me = await probe.get('/users/@me') as Map;
+    await _completeLogin({
+      'token': token,
+      '_id': '',
+      'user_id': me['_id'],
+    }, allowExisting: true);
   }
 
-  Future<void> _completeLogin(
-    Json res, {
-    bool allowExisting = false,
-  }) {
+  Future<void> _completeLogin(Json res, {bool allowExisting = false}) {
     final token = res['token'] as String?;
     final newUserId = res['user_id'] as String?;
     if (token == null || newUserId == null) {
@@ -461,9 +480,12 @@ class ClientStore extends ChangeNotifier {
             newUserId,
           );
     // Token login can replace a different active account (upsertSession
-    // allows it). Drain pending writes and move the push binding exactly as
-    // an explicit switch would, or the replaced account stays subscribed.
-    if (previous != null && previous.scope != session.scope) {
+    // allows it), and re-login can replace the token of the SAME account.
+    // Either way the old session's push binding belongs to a token that is no
+    // longer active, so drain pending writes and move the binding exactly as
+    // an explicit switch would.
+    if (previous != null &&
+        (previous.scope != session.scope || previous.token != session.token)) {
       cacheActiveSessionProfile();
       _syncTimer?.cancel();
       await settings.flushStorage();
@@ -526,33 +548,32 @@ class ClientStore extends ChangeNotifier {
 
   /// Switches to another remembered account on the current host without
   /// passing through the logged-out router state.
-  Future<void> switchAccount(String userId) => _serializeAccountOperation((
-    () async {
-      final target = settings.sessionFor(host, userId);
-      if (target == null) {
-        throw const AccountAuthException(
-          AccountAuthException.missingSession,
-          'That account is no longer saved on this device.',
-        );
-      }
-      if (settings.activeSessionFor(host)?.scope == target.scope &&
-          userId == target.userId) {
-        return;
-      }
-      final previous = settings.activeSessionFor(host);
-      cacheActiveSessionProfile();
-      _syncTimer?.cancel();
-      await settings.flushStorage();
-      switchingAccount = true;
-      try {
-        await beforeActiveAccountChange?.call(previous, target);
-        await settings.activateSession(host, target.userId);
-        _bootstrapSession(target);
-      } finally {
-        switchingAccount = false;
-      }
-    }),
-  );
+  Future<void> switchAccount(String userId) =>
+      _serializeAccountOperation((() async {
+        final target = settings.sessionFor(host, userId);
+        if (target == null) {
+          throw const AccountAuthException(
+            AccountAuthException.missingSession,
+            'That account is no longer saved on this device.',
+          );
+        }
+        if (settings.activeSessionFor(host)?.scope == target.scope &&
+            userId == target.userId) {
+          return;
+        }
+        final previous = settings.activeSessionFor(host);
+        cacheActiveSessionProfile();
+        _syncTimer?.cancel();
+        await settings.flushStorage();
+        switchingAccount = true;
+        try {
+          await beforeActiveAccountChange?.call(previous, target);
+          await settings.activateSession(host, target.userId);
+          _bootstrapSession(target);
+        } finally {
+          switchingAccount = false;
+        }
+      }));
 
   /// Switches to a remembered account which may belong to another instance.
   /// Unlike [switchHost], this chooses the target session before booting the
@@ -729,9 +750,10 @@ class ClientStore extends ChangeNotifier {
     _clientGeneration++;
     _syncTimer?.cancel();
     _syncTimer = null;
-    // A queued cross-device sync upload belongs to the account that queued it.
-    // Dropping the queue is safer than letting it upload into the next account.
-    settings.syncQueue.clear();
+    // Dirty sync keys remain parked in the producing account's scope inside
+    // SettingsStore. The timer/token generation above prevents them from being
+    // uploaded into the replacement account, and they resume when that account
+    // becomes active again.
     _gwSub?.cancel();
     _gwSub = null;
     _gateway.close();
@@ -852,6 +874,12 @@ class ClientStore extends ChangeNotifier {
         notificationSettings.hydrate(e['notification_settings']);
         _invalidateNotificationTargets();
         _syncNotificationMuteTracker();
+        // Channels deleted or lost while this account was inactive never
+        // produce a live ChannelDelete event; prune their restored drafts at
+        // the authoritative Ready boundary instead of resurrecting them.
+        settings.pruneDraftsMissingChannels?.call(
+          (channelId) => channels.containsKey(channelId),
+        );
         // Unacknowledged policy changes arrive in the Ready payload.
         final pendingPolicies = e['policy_changes'] as List?;
         if (pendingPolicies != null && pendingPolicies.isNotEmpty) {
@@ -1138,9 +1166,7 @@ class ClientStore extends ChangeNotifier {
     u.remove('unread');
     final mentions = u['mentions'];
     if (mentions is List) {
-      mentions.removeWhere(
-        (m) => m is String && m.compareTo(messageId) <= 0,
-      );
+      mentions.removeWhere((m) => m is String && m.compareTo(messageId) <= 0);
     }
   }
 
@@ -1386,6 +1412,7 @@ class ClientStore extends ChangeNotifier {
       : 0;
 
   Future<void> ack(String channel, String messageId) async {
+    final generation = _clientGeneration;
     try {
       await api.put('/channels/$channel/ack/$messageId');
     } catch (_) {
@@ -1393,6 +1420,7 @@ class ClientStore extends ChangeNotifier {
       // and a later ack/sync will retry.
       return;
     }
+    if (generation != _clientGeneration) return;
     // Only clear if no newer message arrived while the request was in flight.
     final last = channels[channel]?['last_message_id'] as String?;
     if (last == null || last.compareTo(messageId) <= 0) {
@@ -1625,13 +1653,11 @@ class ClientStore extends ChangeNotifier {
 
   /// Admin panel permissions of the current user as a wire key map.
   Map<String, dynamic> get adminPerms =>
-      ((me?['admin_permissions'] as Map?) ?? const {})
-          .cast<String, dynamic>();
+      ((me?['admin_permissions'] as Map?) ?? const {}).cast<String, dynamic>();
 
   /// Whether the current user can see the admin panel at all.
   bool get isAdmin =>
-      me?['privileged'] == true ||
-      adminPerms.values.any((v) => v == true);
+      me?['privileged'] == true || adminPerms.values.any((v) => v == true);
 
   /// Admin permission keys (must match backend `models/permissions.go`).
   static const adminViewUsers = 'com.dawnchat.admin.ViewUsers';
@@ -2012,6 +2038,7 @@ class ClientStore extends ChangeNotifier {
 
   /// Marks a message and everything after it as unread.
   Future<void> markUnreadFrom(String channel, String id) async {
+    final generation = _clientGeneration;
     final list = messages[channel] ?? const [];
     final i = list.indexWhere((m) => m['_id'] == id);
     final prev = i > 0 ? list[i - 1]['_id'] as String : null;
@@ -2024,7 +2051,8 @@ class ClientStore extends ChangeNotifier {
     if (prev != null) {
       try {
         await api.put('/channels/$channel/ack/$prev');
-        unreads[channel]!['last_id'] = prev;
+        if (generation != _clientGeneration) return;
+        unreads[channel]?['last_id'] = prev;
         notifyListeners();
       } catch (_) {}
     }

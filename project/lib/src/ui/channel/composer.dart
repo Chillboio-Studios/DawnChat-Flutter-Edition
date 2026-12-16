@@ -243,6 +243,7 @@ class _MessageComposerState extends State<MessageComposer> {
   late final ClientStore _store = context.read<ClientStore>();
   late final DraftStore _drafts = context.read<DraftStore>();
   late final _ctl = MarkdownEditingController(text: _drafts.textFor(id));
+  late int _draftScopeVersion = _drafts.scopeVersion;
   final _focus = FocusNode();
   final _anchorKey = GlobalKey();
   Timer? _typingStop;
@@ -273,6 +274,17 @@ class _MessageComposerState extends State<MessageComposer> {
   }
 
   void _onDraft() {
+    if (_draftScopeVersion != _drafts.scopeVersion) {
+      _draftScopeVersion = _drafts.scopeVersion;
+      final restoredText = _drafts.textFor(id);
+      if (_ctl.text != restoredText) {
+        _ctl.value = TextEditingValue(
+          text: restoredText,
+          selection: TextSelection.collapsed(offset: restoredText.length),
+        );
+      }
+      suggestions = const [];
+    }
     final t = _drafts.takeInsert();
     if (t == null) return;
     final sel = _ctl.selection;
@@ -399,13 +411,9 @@ class _MessageComposerState extends State<MessageComposer> {
 
   Widget _voiceBar(ColorScheme cs) {
     final secs = _recElapsedMs ~/ 1000;
-    final t =
-        '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}';
+    final t = '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}';
     return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: Gap.md,
-        vertical: Gap.sm,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: Gap.md, vertical: Gap.sm),
       decoration: BoxDecoration(
         color: cs.surfaceContainerHigh,
         borderRadius: const BorderRadius.only(
@@ -418,10 +426,7 @@ class _MessageComposerState extends State<MessageComposer> {
         children: [
           Icon(Icons.fiber_manual_record, size: 12, color: cs.error),
           const SizedBox(width: Gap.sm),
-          Text(
-            t,
-            style: TextStyle(fontSize: 14, color: cs.onSurface),
-          ),
+          Text(t, style: TextStyle(fontSize: 14, color: cs.onSurface)),
           const Spacer(),
           IconButton(
             tooltip: tr('Cancel'),
@@ -715,7 +720,8 @@ class _MessageComposerState extends State<MessageComposer> {
     final len = _ctl.text.characters.length;
     final max = store.api.config?.messageLength ?? 2000;
     return len <= max &&
-        (_ctl.text.trim().isNotEmpty || drafts.filesFor(id).isNotEmpty) &&
+        (_ctl.text.trim().isNotEmpty ||
+            drafts.filesFor(id).any((f) => !f.restored)) &&
         _slowmodeRemaining(store) == null &&
         !_timedOut(store) &&
         !sending;
@@ -850,9 +856,7 @@ class _MessageComposerState extends State<MessageComposer> {
         color: cs.surfaceContainerHigh,
         borderRadius: BorderRadius.horizontal(
           left: Radius.circular(Radius_.xl),
-          right: Radius.circular(
-            sendButtonEnabled ? Radius_.md : Radius_.xl,
-          ),
+          right: Radius.circular(sendButtonEnabled ? Radius_.md : Radius_.xl),
         ),
       ),
       child: Row(
@@ -1272,7 +1276,7 @@ class FileCarousel extends StatelessWidget {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    if (isImage)
+                    if (isImage && !f.restored)
                       ImageFiltered(
                         enabled: f.spoiler,
                         imageFilter: _blur,
@@ -1281,7 +1285,9 @@ class FileCarousel extends StatelessWidget {
                     else
                       Center(
                         child: Icon(
-                          Icons.description_outlined,
+                          f.restored
+                              ? Icons.cloud_off_outlined
+                              : Icons.description_outlined,
                           size: 36,
                           color: cs.onSurfaceVariant,
                         ),
@@ -1355,11 +1361,19 @@ class FileCarousel extends StatelessWidget {
                 ),
               ),
             ),
-            Text(
-              humanFileSize(f.bytes.length),
-              style: TextStyle(
-                fontSize: 11,
-                color: cs.onPrimaryContainer.withValues(alpha: .8),
+            SizedBox(
+              width: size,
+              child: Text(
+                f.restored
+                    ? '${humanFileSize(f.displaySize)} · ${tr('not uploaded')}'
+                    : humanFileSize(f.displaySize),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 11,
+                  color: cs.onPrimaryContainer.withValues(alpha: .8),
+                ),
               ),
             ),
           ],

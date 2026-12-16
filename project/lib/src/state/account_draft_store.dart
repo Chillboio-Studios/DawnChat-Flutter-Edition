@@ -27,12 +27,17 @@ class AccountDraftStore extends DraftStore {
     _scopeKey = _currentScopeKey;
     _settings.addListener(_onSettingsChanged);
     _settings.pruneChannelDraft ??= pruneChannel;
+    _settings.pruneDraftsMissingChannels ??= pruneChannels;
   }
 
   final SettingsStore _settings;
   final Map<String, DraftStore> _stores = {};
   final Map<String, AccountScope?> _scopes = {};
   late String _scopeKey;
+  int _scopeVersion = 0;
+
+  @override
+  int get scopeVersion => _scopeVersion;
 
   String get _currentScopeKey =>
       _settings.accountScope?.stableKey ?? 'device:anonymous';
@@ -116,6 +121,7 @@ class AccountDraftStore extends DraftStore {
     // target is already scope-pinned.
     _flushAll();
     _scopeKey = next;
+    _scopeVersion++;
     notifyListeners();
   }
 
@@ -154,8 +160,7 @@ class AccountDraftStore extends DraftStore {
   String textFor(String channel) => _current.textFor(channel);
 
   @override
-  void setText(String channel, String text) =>
-      _current.setText(channel, text);
+  void setText(String channel, String text) => _current.setText(channel, text);
 
   @override
   void requestInsert(String text) => _current.requestInsert(text);
@@ -184,6 +189,9 @@ class AccountDraftStore extends DraftStore {
   void dispose() {
     if (_settings.pruneChannelDraft == pruneChannel) {
       _settings.pruneChannelDraft = null;
+    }
+    if (_settings.pruneDraftsMissingChannels == pruneChannels) {
+      _settings.pruneDraftsMissingChannels = null;
     }
     _settings.removeListener(_onSettingsChanged);
     _flushAll();
