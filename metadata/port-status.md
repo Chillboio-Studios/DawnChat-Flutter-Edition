@@ -97,6 +97,20 @@ picker that stages content in the composer draft for explicit sending.
 Regression coverage for the share picker is in
 `project/test/share_target_test.dart`.
 
+UX parity batch (692ec86, 46702a4, d45f8bf, 53a1195, f00d0e6, 69a7d4f,
+8f0350c): the message list now exposes an off-screen unread/mention jump
+callout tied to actually viewing the newest message; persistent drafts are
+enumerable from a `/drafts` directory; phone-sized layouts have Android-style
+Communities/Conversations/Overview bottom navigation with channel-view
+immersion; unread channels can be triaged in a three-card catch-up deck that
+marks read or keeps unread; desktop pointer hover over message avatars,
+usernames, member rows, and mentions previews the rich user card while clicks
+retain the existing persistent card/profile behaviour; and custom theme CSS is
+scoped into validated Material colour-role overrides rather than arbitrary
+CSS. Regression coverage is in `project/test/account_draft_store_test.dart`,
+`project/test/hover_user_card_test.dart`, and
+`project/test/theme_overrides_test.dart`.
+
 Virtual microphone parity assessment: upstream's PipeWire virtual microphone
 is an Electron-specific workaround, not a user-facing feature that needs a
 separate Flutter device. The locked `flutter_webrtc` 1.6.3 implementation

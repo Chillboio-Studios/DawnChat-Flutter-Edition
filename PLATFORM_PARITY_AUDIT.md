@@ -282,6 +282,11 @@ uses a real mobile navigation model that the Flutter app lacks:
   call foreground-service polish / full incoming-call activity, PiP polish.
 - Remaining web polish: hover user card and custom theme CSS. (Unread jump
   callout and drafts list UI have since landed in parallel work.)
+- UX-status update: bottom tabs, the catch-up deck, hover user cards, and
+  scoped custom theme colours have now landed in the fourth pass below. The
+  remaining items from the list above are call foreground-service/full
+  incoming-call-activity polish, PiP polish, and the large-server performance
+  audit.
 
 ## Ported (second pass — voice & calls)
 
@@ -330,12 +335,50 @@ uses a real mobile navigation model that the Flutter app lacks:
   intents open a permission-filtered channel picker and stage content in the
   composer draft instead of sending it implicitly.
 
+## Ported (fourth pass — UX parity)
+
+- **Unread jump callout** (`692ec86`) — when the newest message is outside
+  the reverse message viewport, unread channels expose a directional pill
+  with mention colouring/counts; tapping jumps to bottom and acknowledges the
+  channel. Acknowledgement is tied to actually seeing the newest row rather
+  than merely attaching to history.
+- **Persistent drafts directory** (`46702a4`) — `/drafts` enumerates
+  account-scoped composer drafts across channels, including emptying and
+  navigation back to the owning conversation. Regression coverage is in
+  `project/test/account_draft_store_test.dart`.
+- **Mobile bottom navigation** (`d45f8bf`) — phone-sized layouts gain
+  Communities, Conversations, and Overview destinations. Server selection
+  opens the channel-list layer, direct conversation back navigation returns
+  to Conversations, and individual channel composition hides the tab bar.
+- **Catch-up deck** (`53a1195`) — Overview exposes a `/catchup` flow when
+  unread conversations exist. Up to three cards are dealt with channel/server
+  metadata and a latest-message preview; swiping right acknowledges, swiping
+  left keeps unread, and buttons provide accessible equivalents plus an
+  open-conversation action.
+- **Hover user cards** (`f00d0e6`, `69a7d4f`) — the existing rich 340px
+  profile card is shared by click and hover presentation. Pointer hover over
+  message avatars/usernames, member rows, and user mentions opens a delayed
+  non-modal preview on non-phone layouts, keeps it alive while hovered, and
+  still permits normal click/context-menu behaviour. Regression coverage is
+  in `project/test/hover_user_card_test.dart`.
+- **Scoped custom theme colours** (`8f0350c`) — arbitrary web CSS is not
+  portable to Flutter, so the equivalent is constrained to explicit semantic
+  Material colour roles. Appearance settings can override primary,
+  surface-container, and error roles using validated hex colours, with
+  contrasting foregrounds derived automatically. Regression coverage is in
+  `project/test/theme_overrides_test.dart`.
+
 ## Verification status
 
 - `flutter analyze` clean (0 errors, 0 warnings; info-level deprecation
   noise is pre-existing repo-wide); `flutter test` 78/81 pass. The three
   `image_paste_region_test.dart` clipboard failures are pre-existing on
   Windows and fail identically on the commit before this batch (b47b0e9).
+- Fourth-pass UX verification: `flutter analyze` remains clean (0 errors,
+  0 warnings; info noise only); full `flutter test` is 81/84 with the same
+  three pre-existing Windows clipboard failures in
+  `image_paste_region_test.dart`. The new hover-card and theme-override
+  regression tests pass.
 - Kotlin service NOT compile-verified — no Android SDK on this machine
   (`ANDROID_HOME` unset). Needs `flutter build apk` on a machine with
   the SDK before release.
