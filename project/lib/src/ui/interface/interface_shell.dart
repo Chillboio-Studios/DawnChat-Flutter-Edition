@@ -3,10 +3,10 @@ import 'dart:io' show exit;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
+import '../../keybinds/keybinds.dart';
 import '../../router.dart';
 import '../../state/settings_store.dart';
 import '../../theme/app_theme.dart';
@@ -67,6 +67,7 @@ class _InterfaceShellState extends State<InterfaceShell> {
   late final VoiceManager _voice;
   late final ClientStore _store;
   late final SoundService _sounds;
+  late final KeybindDispatcher _keybinds;
   StreamSubscription<Json>? _eventsSub;
   bool _quickSwitcherOpen = false;
 
@@ -83,7 +84,12 @@ class _InterfaceShellState extends State<InterfaceShell> {
     _sounds = context.read<SoundService>();
     _store.dmCall.addListener(_onCallUpdate);
     _eventsSub = _store.events.listen(_onStoreEvent);
-    HardwareKeyboard.instance.addHandler(_quickSwitchKeyHandler);
+    _keybinds = KeybindDispatcher(context.read<SettingsStore>());
+    _keybinds.listen(AppKeybindAction.quickSwitch, () {
+      if (_store.authState == AuthState.loggedIn && _store.ready) {
+        _toggleQuickSwitcher();
+      }
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       recordQuickSwitchChannel(
         _store.settings,
@@ -208,7 +214,7 @@ class _InterfaceShellState extends State<InterfaceShell> {
 
   @override
   void dispose() {
-    HardwareKeyboard.instance.removeHandler(_quickSwitchKeyHandler);
+    _keybinds.dispose();
     _voice.lastError.removeListener(_onVoiceError);
     _store.dmCall.removeListener(_onCallUpdate);
     _eventsSub?.cancel();
@@ -217,23 +223,6 @@ class _InterfaceShellState extends State<InterfaceShell> {
 
   String? _channelIdFromLocation(String location) =>
       RegExp(r'(?:^|/)channel/([^/]+)').firstMatch(relPath(location))?.group(1);
-
-  bool _quickSwitchKeyHandler(KeyEvent event) {
-    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.keyK) {
-      return false;
-    }
-    final keyboard = HardwareKeyboard.instance;
-    final usesMeta =
-        defaultTargetPlatform == TargetPlatform.macOS ||
-        defaultTargetPlatform == TargetPlatform.iOS;
-    final modifier = usesMeta
-        ? keyboard.isMetaPressed
-        : keyboard.isControlPressed;
-    if (!modifier) return false;
-    if (_store.authState != AuthState.loggedIn || !_store.ready) return false;
-    _toggleQuickSwitcher();
-    return true;
-  }
 
   void _toggleQuickSwitcher() {
     if (_quickSwitcherOpen) {
@@ -444,9 +433,12 @@ class _InterfaceShellState extends State<InterfaceShell> {
     final disconnected = store.connection != LinkState.connected;
     final sidebar = SidebarPanel(target: target);
     final rail = ServerRail(target: target);
-    final content = VoiceOverlay(
-      currentChannelId: target.channelId,
-      child: widget.child,
+    final content = Provider<KeybindDispatcher>.value(
+      value: _keybinds,
+      child: VoiceOverlay(
+        currentChannelId: target.channelId,
+        child: widget.child,
+      ),
     );
 
     // Policy change review — port of the web client's `PolicyChangeModal`.

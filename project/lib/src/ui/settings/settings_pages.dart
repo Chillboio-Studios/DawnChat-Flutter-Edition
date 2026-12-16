@@ -1,4 +1,3 @@
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -29,6 +28,7 @@ import '../menus/account_switcher.dart';
 import '../widgets.dart';
 import '../font_scale.dart';
 import 'settings_page.dart' show isDesktopPlatform;
+import 'keybinds_page.dart';
 import 'permission_editor.dart';
 import 'profile_editor.dart';
 import '../../core/i18n.dart';
@@ -49,6 +49,7 @@ class SettingsBody extends StatelessWidget {
             'bots' => BotsPage(onOpen: (id) => onNavigate('bots/$id')),
             'feedback' => const FeedbackPage(),
             'voice' => const VoicePage(),
+            'keybinds' => KeybindsPage(onNavigate: onNavigate),
             'appearance' => const AppearancePage(),
             'accessibility' => const AccessibilityPage(),
             'notifications' => const NotificationsPage(),
@@ -2129,10 +2130,7 @@ Future<void> showChangelogEntry(
         ),
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(c),
-          child: Text(tr('Close')),
-        ),
+        TextButton(onPressed: () => Navigator.pop(c), child: Text(tr('Close'))),
       ],
     ),
   );

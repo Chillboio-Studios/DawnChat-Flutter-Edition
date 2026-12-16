@@ -1,13 +1,13 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
 import '../../api/permissions.dart';
+import '../../keybinds/keybinds.dart';
 import '../../push/push_service.dart';
 import '../../router.dart';
 import '../../state/settings_store.dart';
@@ -18,6 +18,7 @@ import '../../voice/voice_utils.dart';
 import '../channel/channel_sidebars.dart';
 import '../channel/composer.dart';
 import '../channel/message_list.dart';
+import '../menus/server_menus.dart';
 import '../modals/channel_modals.dart';
 import '../settings/channel_settings.dart';
 import '../voice/voice_ui.dart';
@@ -77,6 +78,8 @@ class _TextChannelViewState extends State<TextChannelView> {
   _SidebarMode mode = _SidebarMode.members;
   String query = '';
   late final PushService _push;
+  KeybindDispatcher? _keybinds;
+  final List<VoidCallback> _unbindKeybinds = [];
 
   String get id => widget.channel['_id'] as String;
   String? get serverId => widget.channel['server'] as String?;
@@ -90,7 +93,56 @@ class _TextChannelViewState extends State<TextChannelView> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_keybinds != null) return;
+    try {
+      _keybinds = context.read<KeybindDispatcher>();
+    } on ProviderNotFoundException {
+      return;
+    }
+    final keybinds = _keybinds!;
+    void register(AppKeybindAction action, VoidCallback callback) {
+      _unbindKeybinds.add(
+        keybinds.listen(action, () {
+          if (!_canUseContextualKeybind()) return;
+          callback();
+        }),
+      );
+    }
+
+    register(AppKeybindAction.navigationChannelUp, () => _navChannel(-1));
+    register(AppKeybindAction.navigationChannelDown, () => _navChannel(1));
+    register(AppKeybindAction.navigationServerUp, () => _navServer(-1));
+    register(AppKeybindAction.navigationServerDown, () => _navServer(1));
+    register(AppKeybindAction.chatJumpEnd, _jumpToLatest);
+    register(AppKeybindAction.chatMarkServerAsRead, () {
+      final sid = serverId;
+      if (sid != null) markServerRead(context.read<ClientStore>(), sid);
+    });
+  }
+
+  bool _canUseContextualKeybind() {
+    if (!mounted) return false;
+    // Contextual Escape/navigation bindings must not fire through modals,
+    // menus, the quick switcher, or another route pushed above this channel.
+    return ModalRoute.of(context)?.isCurrent ?? true;
+  }
+
+  void _jumpToLatest() {
+    if (mode != _SidebarMode.members) {
+      setState(() => mode = _SidebarMode.members);
+      return;
+    }
+    _listCtl.jumpToBottom();
+  }
+
+  @override
   void dispose() {
+    for (final unbind in _unbindKeybinds) {
+      unbind();
+    }
+    _unbindKeybinds.clear();
     if (_push.activeChannel == id) _push.activeChannel = null;
     super.dispose();
   }
@@ -100,11 +152,10 @@ class _TextChannelViewState extends State<TextChannelView> {
   void _navChannel(int dir) {
     final sid = serverId;
     if (sid == null) return;
-    final list = context.read<ClientStore>().channelsOfServer(sid)
-        .where(
-          (c) =>
-              c['channel_type'] != 'VoiceChannel' && c['voice'] == null,
-        )
+    final list = context
+        .read<ClientStore>()
+        .channelsOfServer(sid)
+        .where((c) => c['channel_type'] != 'VoiceChannel' && c['voice'] == null)
         .toList();
     if (list.isEmpty) return;
     final i = list.indexWhere((c) => c['_id'] == id);
@@ -214,42 +265,21 @@ class _TextChannelViewState extends State<TextChannelView> {
             ],
           );
 
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.arrowDown, alt: true):
-            () => _navChannel(1),
-        const SingleActivator(LogicalKeyboardKey.arrowUp, alt: true):
-            () => _navChannel(-1),
-        const SingleActivator(
-          LogicalKeyboardKey.arrowDown,
-          alt: true,
-          control: true,
-        ): () => _navServer(1),
-        const SingleActivator(
-          LogicalKeyboardKey.arrowUp,
-          alt: true,
-          control: true,
-        ): () => _navServer(-1),
-        if (side)
-          const SingleActivator(LogicalKeyboardKey.escape): () =>
-              setState(() => mode = _SidebarMode.members),
-      },
-      child: Focus(
-        autofocus: false,
-        child: Column(
-          children: [
-            _ChannelHeader(
-              channel: c,
-              mode: mode,
-              query: query,
-              onMode: (m, {String q = ''}) => setState(() {
-                mode = m;
-                query = q;
-              }),
-            ),
-            Expanded(child: body),
-          ],
-        ),
+    return Focus(
+      autofocus: false,
+      child: Column(
+        children: [
+          _ChannelHeader(
+            channel: c,
+            mode: mode,
+            query: query,
+            onMode: (m, {String q = ''}) => setState(() {
+              mode = m;
+              query = q;
+            }),
+          ),
+          Expanded(child: body),
+        ],
       ),
     );
   }

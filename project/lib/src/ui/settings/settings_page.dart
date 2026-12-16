@@ -98,6 +98,11 @@ List<SettingsCategory> userSettingsList(BuildContext context) {
         title: video ? 'Voice & Video' : 'Voice',
       ),
       SettingsEntry(
+        id: 'keybinds',
+        icon: Icons.keyboard_outlined,
+        title: tr('Keybinds'),
+      ),
+      SettingsEntry(
         id: 'appearance',
         icon: Icons.palette_outlined,
         title: tr('Appearance'),

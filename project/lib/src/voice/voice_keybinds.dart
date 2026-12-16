@@ -1,15 +1,15 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:provider/provider.dart';
 
-import '../core/i18n.dart';
+import '../keybinds/keybinds.dart';
 import '../state/settings_store.dart';
-import '../ui/widgets.dart';
 import 'voice_keybinds_window_stub.dart'
     if (dart.library.io) 'voice_keybinds_window_io.dart';
 
 /// Voice keybind actions, using the same wire names as the web client.
+/// This enum remains as the voice API surface; matching, capture, formatting,
+/// conflict detection and storage are shared with the general keybind layer.
 enum VoiceKeybindAction {
   toggleMute('voice_toggle_mute'),
   toggleDeafen('voice_toggle_deafen'),
@@ -19,23 +19,16 @@ enum VoiceKeybindAction {
   const VoiceKeybindAction(this.wire);
   final String wire;
 
-  bool get hold =>
-      this == VoiceKeybindAction.pushToTalk ||
-      this == VoiceKeybindAction.pushToMute;
-
-  String get label => switch (this) {
-    VoiceKeybindAction.pushToTalk => 'Push to talk',
-    VoiceKeybindAction.pushToMute => 'Push to mute',
-    VoiceKeybindAction.toggleMute => 'Toggle mute',
-    VoiceKeybindAction.toggleDeafen => 'Toggle deafen',
+  AppKeybindAction get appAction => switch (this) {
+    VoiceKeybindAction.toggleMute => AppKeybindAction.voiceToggleMute,
+    VoiceKeybindAction.toggleDeafen => AppKeybindAction.voiceToggleDeafen,
+    VoiceKeybindAction.pushToTalk => AppKeybindAction.voicePushToTalk,
+    VoiceKeybindAction.pushToMute => AppKeybindAction.voicePushToMute,
   };
 
-  IconData get icon => switch (this) {
-    VoiceKeybindAction.pushToTalk => Icons.record_voice_over,
-    VoiceKeybindAction.pushToMute => Icons.voice_over_off,
-    VoiceKeybindAction.toggleMute => Icons.mic_off,
-    VoiceKeybindAction.toggleDeafen => Icons.headset_off,
-  };
+  bool get hold => appAction.hold;
+  String get label => appAction.label;
+  IconData get icon => appAction.icon;
 }
 
 bool get voiceKeybindsSupported =>
@@ -44,119 +37,40 @@ bool get voiceKeybindsSupported =>
         defaultTargetPlatform == TargetPlatform.windows ||
         defaultTargetPlatform == TargetPlatform.macOS);
 
-List<String> defaultVoiceKeybindSequence(VoiceKeybindAction action) {
-  final mac = defaultTargetPlatform == TargetPlatform.macOS;
-  return switch (action) {
-    VoiceKeybindAction.toggleMute => [
-      if (mac) 'Control' else 'Alt',
-      'Shift',
-      'm',
-    ],
-    VoiceKeybindAction.toggleDeafen => [
-      if (mac) 'Control' else 'Alt',
-      'Shift',
-      'd',
-    ],
-    VoiceKeybindAction.pushToTalk => const [],
-    VoiceKeybindAction.pushToMute => const [],
-  };
-}
+List<String> defaultVoiceKeybindSequence(VoiceKeybindAction action) =>
+    defaultKeybindSequence(action.appAction);
 
 List<String> voiceKeybindSequence(
   SettingsStore settings,
   VoiceKeybindAction action,
-) =>
-    settings.keybindOverride(action.wire) ??
-    defaultVoiceKeybindSequence(action);
+) => keybindSequence(settings, action.appAction);
 
-String? voiceModifierToken(LogicalKeyboardKey key) {
-  if (key == LogicalKeyboardKey.controlLeft ||
-      key == LogicalKeyboardKey.controlRight) {
-    return 'Control';
-  }
-  if (key == LogicalKeyboardKey.metaLeft ||
-      key == LogicalKeyboardKey.metaRight) {
-    return 'Meta';
-  }
-  if (key == LogicalKeyboardKey.altLeft ||
-      key == LogicalKeyboardKey.altRight) {
-    return 'Alt';
-  }
-  if (key == LogicalKeyboardKey.shiftLeft ||
-      key == LogicalKeyboardKey.shiftRight) {
-    return 'Shift';
-  }
-  return null;
-}
-
-String canonicalVoiceKeyToken(LogicalKeyboardKey key) {
-  final modifier = voiceModifierToken(key);
-  if (modifier != null) return modifier;
-  if (key == LogicalKeyboardKey.space) return 'Space';
-  final label = key.keyLabel;
-  if (label.length == 1) return label.toLowerCase();
-  if (label.isNotEmpty) return label.replaceAll(' ', '');
-  final debug = key.debugName;
-  if (debug != null && debug.isNotEmpty) return debug.replaceAll(' ', '');
-  return 'key${key.keyId}';
-}
-
-String physicalVoiceKeyCode(PhysicalKeyboardKey key) {
-  final usage = key.usbHidUsage & 0xffff;
-  if (usage >= 0x04 && usage <= 0x1d) {
-    return 'Key${String.fromCharCode(0x41 + usage - 0x04)}';
-  }
-  if (usage >= 0x1e && usage <= 0x26) return 'Digit${usage - 0x1d}';
-  if (usage == 0x27) return 'Digit0';
-  if (usage >= 0x3a && usage <= 0x45) return 'F${usage - 0x39}';
-  return switch (usage) {
-    0x29 => 'Escape',
-    0x2a => 'Backspace',
-    0x2b => 'Tab',
-    0x2c => 'Space',
-    0x28 => 'Enter',
-    0x4f => 'ArrowRight',
-    0x50 => 'ArrowLeft',
-    0x51 => 'ArrowDown',
-    0x52 => 'ArrowUp',
-    _ => 'hid0x${usage.toRadixString(16)}',
-  };
-}
-
-String _prettyKey(String key) => switch (key) {
-  'Control' => 'Ctrl',
-  'Meta' => defaultTargetPlatform == TargetPlatform.macOS ? '⌘' : 'Meta',
-  'Shift' => 'Shift',
-  'Alt' => defaultTargetPlatform == TargetPlatform.macOS ? '⌥' : 'Alt',
-  'ArrowUp' => '↑',
-  'ArrowDown' => '↓',
-  'ArrowLeft' => '←',
-  'ArrowRight' => '→',
-  ' ' || 'Space' => 'Space',
-  _ when key.length == 1 => key.toUpperCase(),
-  _ => key,
-};
-
+String? voiceModifierToken(LogicalKeyboardKey key) => keyModifierToken(key);
+String canonicalVoiceKeyToken(LogicalKeyboardKey key) => canonicalKeyToken(key);
+String physicalVoiceKeyCode(PhysicalKeyboardKey key) => physicalKeyCode(key);
 String formatVoiceKeybind(List<String> sequence) =>
-    sequence.isEmpty ? tr('Not set') : sequence.map(_prettyKey).join(' + ');
-
-bool sameVoiceKeybind(List<String> a, List<String> b) {
-  if (a.isEmpty || a.length != b.length) return false;
-  final keys = a.toSet();
-  return b.every(keys.contains);
-}
+    formatKeybindSequence(sequence);
+bool sameVoiceKeybind(List<String> a, List<String> b) =>
+    sameKeybindSequence(a, b);
 
 List<VoiceKeybindAction> voiceKeybindConflicts(
   SettingsStore settings,
   VoiceKeybindAction action,
 ) {
-  final sequence = voiceKeybindSequence(settings, action);
+  const voiceActions = [
+    VoiceKeybindAction.pushToTalk,
+    VoiceKeybindAction.pushToMute,
+    VoiceKeybindAction.toggleMute,
+    VoiceKeybindAction.toggleDeafen,
+  ];
+  final conflicts = keybindConflicts(
+    settings,
+    action.appAction,
+    actions: [for (final a in voiceActions) a.appAction],
+  );
   return [
-    for (final other in VoiceKeybindAction.values)
-      if (other != action &&
-          !(action.hold && other.hold) &&
-          sameVoiceKeybind(sequence, voiceKeybindSequence(settings, other)))
-        other,
+    for (final other in voiceActions)
+      if (conflicts.contains(other.appAction)) other,
   ];
 }
 
@@ -217,39 +131,16 @@ class VoiceKeybindController {
     _held.clear();
   }
 
-  bool _matches(List<String> sequence, KeyEvent event) {
-    if (sequence.isEmpty) return false;
-    final keyboard = HardwareKeyboard.instance;
-    final token = canonicalVoiceKeyToken(event.logicalKey);
-    return sequence.every((part) => switch (part) {
-      'Control' => keyboard.isControlPressed,
-      'Meta' => keyboard.isMetaPressed,
-      'Alt' => keyboard.isAltPressed,
-      'Shift' => keyboard.isShiftPressed,
-      _ => token == part,
-    });
-  }
-
   bool _sequenceHasKey(List<String> sequence, LogicalKeyboardKey key) =>
-      sequence.contains(canonicalVoiceKeyToken(key));
+      keybindSequenceHasKey(sequence, key);
 
-  bool _typingContext() {
-    final context = FocusManager.instance.primaryFocus?.context;
-    if (context == null) return false;
-    return context.widget is EditableText ||
-        context.findAncestorWidgetOfExactType<EditableText>() != null;
-  }
-
-  bool _allowedWhileTyping(List<String> sequence) => sequence.any(
-    (part) => const {'Control', 'Meta', 'Alt', 'Escape', 'Enter'}.contains(
-      part,
-    ),
-  );
+  bool _allowedWhileTyping(List<String> sequence) =>
+      keybindAllowedWhileTyping(sequence);
 
   bool _handleKey(KeyEvent event) {
-    if (_recording || !_inCall()) return false;
+    if (_recording || keybindRecording.value || !_inCall()) return false;
     if (event is KeyUpEvent) {
-      final token = canonicalVoiceKeyToken(event.logicalKey);
+      final token = canonicalKeyToken(event.logicalKey);
       for (final entry in _held.entries.toList()) {
         if (!entry.value.contains(token)) continue;
         _held.remove(entry.key);
@@ -274,8 +165,10 @@ class VoiceKeybindController {
       final sequence = voiceKeybindSequence(settings, action);
       if (sequence.isEmpty) return;
       if (hold && !_sequenceHasKey(sequence, event.logicalKey)) return;
-      if (!_matches(sequence, event)) return;
-      if (!hold && _typingContext() && !_allowedWhileTyping(sequence)) return;
+      if (!matchesKeybindSequence(sequence, event)) return;
+      if (!hold && keybindTypingContext() && !_allowedWhileTyping(sequence)) {
+        return;
+      }
       if (sequence.length > bestLength ||
           (sequence.length == bestLength && hold && !bestHold)) {
         best = action;
@@ -305,7 +198,7 @@ class VoiceKeybindController {
           _setPushToMute(true);
         }
       }
-      return !_typingContext();
+      return !keybindTypingContext();
     }
 
     switch (action) {
@@ -337,100 +230,13 @@ Future<VoiceKeybindCapture?> showVoiceKeybindCapture(
   required VoiceKeybindController controller,
   required bool allowModifierOnly,
 }) async {
-  controller.setRecording(true);
-  try {
-    return await showDialog<VoiceKeybindCapture>(
-      context: context,
-      builder: (_) =>
-          _VoiceKeybindCaptureDialog(allowModifierOnly: allowModifierOnly),
-    );
-  } finally {
-    controller.setRecording(false);
-  }
-}
-
-class _VoiceKeybindCaptureDialog extends StatefulWidget {
-  const _VoiceKeybindCaptureDialog({required this.allowModifierOnly});
-  final bool allowModifierOnly;
-
-  @override
-  State<_VoiceKeybindCaptureDialog> createState() =>
-      _VoiceKeybindCaptureDialogState();
-}
-
-class _VoiceKeybindCaptureDialogState
-    extends State<_VoiceKeybindCaptureDialog> {
-  final FocusNode _focus = FocusNode();
-  String? _lastModifier;
-
-  @override
-  void dispose() {
-    _focus.dispose();
-    super.dispose();
-  }
-
-  void _finish(List<String> sequence, List<String> codes) {
-    Navigator.of(context).pop(VoiceKeybindCapture(sequence, codes));
-  }
-
-  void _keyEvent(KeyEvent event) {
-    if (event is KeyRepeatEvent) return;
-    final modifier = voiceModifierToken(event.logicalKey);
-    if (event is KeyDownEvent) {
-      if (event.logicalKey == LogicalKeyboardKey.escape) {
-        Navigator.of(context).pop();
-        return;
-      }
-      if (event.logicalKey == LogicalKeyboardKey.backspace) {
-        _finish(const [], const []);
-        return;
-      }
-      if (modifier != null) {
-        _lastModifier = modifier;
-        return;
-      }
-
-      final keyboard = HardwareKeyboard.instance;
-      final modifiers = [
-        if (keyboard.isControlPressed) 'Control',
-        if (keyboard.isMetaPressed) 'Meta',
-        if (keyboard.isAltPressed) 'Alt',
-        if (keyboard.isShiftPressed) 'Shift',
-      ];
-      _lastModifier = null;
-      _finish(
-        [...modifiers, canonicalVoiceKeyToken(event.logicalKey)],
-        [...modifiers, physicalVoiceKeyCode(event.physicalKey)],
-      );
-    } else if (event is KeyUpEvent &&
-        widget.allowModifierOnly &&
-        _lastModifier != null &&
-        modifier == _lastModifier) {
-      _finish([_lastModifier!], [_lastModifier!]);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(tr('Press a key')),
-    content: KeyboardListener(
-      focusNode: _focus,
-      autofocus: true,
-      onKeyEvent: _keyEvent,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 12),
-        child: Text(
-          tr('Press a key, Escape to cancel or Backspace to clear'),
-        ),
-      ),
-    ),
-    actions: [
-      TextButton(
-        onPressed: () => Navigator.of(context).pop(),
-        child: Text(tr('Cancel')),
-      ),
-    ],
+  final captured = await showKeybindCapture(
+    context,
+    allowModifierOnly: allowModifierOnly,
+    onRecordingChanged: controller.setRecording,
   );
+  if (captured == null) return null;
+  return VoiceKeybindCapture(captured.sequence, captured.codes);
 }
 
 class VoiceKeybindSettingTile extends StatelessWidget {
@@ -444,51 +250,14 @@ class VoiceKeybindSettingTile extends StatelessWidget {
   final VoiceKeybindController controller;
 
   @override
-  Widget build(BuildContext context) {
-    final settings = context.watch<SettingsStore>();
-    final sequence = voiceKeybindSequence(settings, action);
-    final conflicts = voiceKeybindConflicts(settings, action);
-    final changed = settings.keybindOverride(action.wire) != null;
-
-    return CategoryButton(
-      icon: Icon(action.icon),
-      title: Text(tr(action.label)),
-      description: conflicts.isEmpty
-          ? null
-          : Text(
-              '${tr('Also used by')} ${conflicts.map((a) => tr(a.label)).join(', ')}',
-            ),
-      action: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(formatVoiceKeybind(sequence)),
-          if (changed)
-            IconButton(
-              visualDensity: VisualDensity.compact,
-              tooltip:
-                  '${tr('Reset to')} ${formatVoiceKeybind(defaultVoiceKeybindSequence(action))}',
-              icon: const Icon(Icons.restart_alt, size: 18),
-              onPressed: () => settings.setKeybindOverride(
-                action.wire,
-                null,
-                null,
-              ),
-            ),
-        ],
-      ),
-      onTap: () async {
-        final captured = await showVoiceKeybindCapture(
-          context,
-          controller: controller,
-          allowModifierOnly: action.hold,
-        );
-        if (captured == null) return;
-        settings.setKeybindOverride(
-          action.wire,
-          captured.sequence,
-          captured.codes,
-        );
-      },
-    );
-  }
+  Widget build(BuildContext context) => KeybindSettingTile(
+    action: action.appAction,
+    onRecordingChanged: controller.setRecording,
+    actions: const [
+      AppKeybindAction.voicePushToTalk,
+      AppKeybindAction.voicePushToMute,
+      AppKeybindAction.voiceToggleMute,
+      AppKeybindAction.voiceToggleDeafen,
+    ],
+  );
 }
