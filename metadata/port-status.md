@@ -19,15 +19,15 @@ Release blockers (owner decision: cannot release before these land):
 
 ## Verified present (do not redo)
 
-Configurable general keybinds (0cedcb1 + 817e88c, upstream d5c36254/#1857):
-shared general/voice keybind engine, upstream default navigation/chat/modal/
+Configurable general keybinds (0cedcb1 + 817e88c + a25b8cc, upstream d5c36254/#1857):
+shared general/voice keybind engine, upstream default navigation/chat/
 quick-switch/voice sequences, conflict and hold-action semantics, composer
 Escape priority, configurable Settings > Keybinds UI, and channel navigation
 driven through the keybind layer rather than hardcoded shortcuts. Overrides use
 the existing device-global `keybinds.*` settings keys; regression coverage is in
 `project/test/keybinds_test.dart`.
 
-Native Discover directory (1e2c1ba): the old native stub/iframe path is
+Native Discover directory (1e2c1ba + b9f9de9): the old native stub/iframe path is
 replaced with a native servers/bots directory, search/tag filtering, server
 cards, bot cards, and in-app invite/bot add flows using the Go API. Directory
 listings are parsed from stt.gg's public embedded Next.js data because neither
