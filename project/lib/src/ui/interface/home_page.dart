@@ -25,6 +25,7 @@ class PageHeader extends StatelessWidget {
     this.actions = const [],
     this.subtitle,
     this.leading,
+    this.alwaysShowLeading = false,
   });
   final Widget icon;
   final Widget title;
@@ -33,6 +34,11 @@ class PageHeader extends StatelessWidget {
 
   /// Replaces the phone drawer button when set (e.g. a back button).
   final Widget? leading;
+
+  /// Shows [leading] on desktop/tablet widths too. Most in-app headers only
+  /// need phone back affordances, while pushed flows such as Catch up need one
+  /// at every width.
+  final bool alwaysShowLeading;
 
   @override
   Widget build(BuildContext context) {
@@ -44,12 +50,13 @@ class PageHeader extends StatelessWidget {
       color: cs.surfaceContainerLow,
       child: Row(
         children: [
-          if (isPhone)
-            leading ??
-                IconButton(
-                  icon: const Icon(Icons.menu),
-                  onPressed: () => Scaffold.maybeOf(context)?.openDrawer(),
-                ),
+          if ((isPhone || alwaysShowLeading) && leading != null)
+            leading!
+          else if (isPhone)
+            IconButton(
+              icon: const Icon(Icons.menu),
+              onPressed: () => Scaffold.maybeOf(context)?.openDrawer(),
+            ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: Gap.md),
             child: IconTheme(

@@ -114,6 +114,7 @@ class _CatchUpPageState extends State<CatchUpPage> {
       child: Column(
         children: [
           PageHeader(
+            alwaysShowLeading: true,
             leading: IconButton(
               icon: const Icon(Icons.arrow_back),
               tooltip: tr('Back'),
