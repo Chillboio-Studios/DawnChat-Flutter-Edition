@@ -72,6 +72,11 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
   late bool _canReadHistory;
   List<_Entry> _entries = const [];
 
+  /// Whether the newest message row is visible in the reverse message list.
+  /// Acks are deliberately tied to this instead of only to history attachment:
+  /// scrolling up to read backlog must not mark live arrivals as read.
+  bool _atBottom = true;
+
   String get id => widget.channel['_id'] as String;
   String? get serverId => widget.channel['server'] as String?;
 
@@ -163,6 +168,7 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
       failed = true;
     }
     if (!mounted) return;
+    _atBottom = nearby == null && _atEnd;
     setState(() => loading = false);
     widget.onAtEndChanged?.call(_atEnd);
     _maybeAck();
@@ -173,9 +179,9 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
     }
   }
 
-  void _maybeAck() {
+  void _maybeAck({bool force = false}) {
     final store = context.read<ClientStore>();
-    if (!_focused || !_atEnd) return;
+    if (!_focused || !_atEnd || (!_atBottom && !force)) return;
     final last = store.channels[id]?['last_message_id'] as String?;
     if (last != null && store.isUnread(id)) store.ack(id, last);
   }
@@ -194,6 +200,15 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
   void _onPositions() {
     final pos = _positions.itemPositions.value;
     if (pos.isEmpty || loading) return;
+    // In the reverse list index 0 is the newest message at the bottom. If it
+    // leaves the viewport, anything arriving afterwards is below the user and
+    // should surface in the unread jump callout rather than being acked.
+    final atBottom = pos.any((p) => p.index == 0);
+    if (atBottom != _atBottom) {
+      _atBottom = atBottom;
+      if (mounted) setState(() {});
+      if (atBottom) _scheduleAck();
+    }
     final maxIndex = pos.map((p) => p.index).reduce((a, b) => a > b ? a : b);
     final minIndex = pos.map((p) => p.index).reduce((a, b) => a < b ? a : b);
     if (maxIndex >= _entries.length - 3) _fetchUp();
@@ -266,8 +281,12 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
     final store = context.read<ClientStore>();
     if (!store.can(id, Perm.readMessageHistory)) return;
     if (_atEnd) {
-      if (_scroll.isAttached)
+      _atBottom = true;
+      if (_scroll.isAttached) {
         _scroll.scrollTo(index: 0, duration: const Duration(milliseconds: 250));
+      }
+      _maybeAck(force: true);
+      if (mounted) setState(() {});
       return;
     }
     setState(() => loading = true);
@@ -281,9 +300,10 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
       store.detached.remove(id);
     } catch (_) {}
     if (!mounted) return;
+    _atBottom = true;
     setState(() => loading = false);
     widget.onAtEndChanged?.call(true);
-    _maybeAck();
+    _maybeAck(force: true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.isAttached) _scroll.jumpTo(index: 0);
     });
@@ -307,6 +327,7 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
       atStart = false;
     } catch (_) {}
     if (!mounted) return;
+    _atBottom = false;
     setState(() => loading = false);
     widget.onAtEndChanged?.call(_atEnd);
     WidgetsBinding.instance.addPostFrameCallback(
@@ -483,6 +504,8 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
 
     final itemCount = _entries.length + 1; // + header
     final detached = store.detached.contains(id);
+    final unreadJumpVisible = store.isUnread(id) && !_atBottom;
+    final unreadMentions = store.mentionCount(id);
 
     // Ack live arrivals: a message event may have marked this channel unread
     // while the user is sitting at the bottom looking at it.
@@ -553,6 +576,18 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
               ),
             ),
           ),
+        if (unreadJumpVisible)
+          Positioned(
+            bottom: detached ? 64 : Gap.md,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: _UnreadJumpCallout(
+                mentions: unreadMentions,
+                onTap: _jumpToBottom,
+              ),
+            ),
+          ),
         if (detached)
           Positioned(
             bottom: 0,
@@ -585,6 +620,61 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
     } catch (_) {
       return DateTime.now();
     }
+  }
+}
+
+/// Floating pill shown when unread messages are below the visible viewport.
+/// Mirrors the web client's UnreadCallout visuals: primary for ordinary
+/// unreads, error-coloured when mentions are involved, and tapping scrolls to
+/// the nearest unread content (the latest message in this reverse list).
+class _UnreadJumpCallout extends StatelessWidget {
+  const _UnreadJumpCallout({required this.mentions, required this.onTap});
+
+  final int mentions;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final hasMentions = mentions > 0;
+    final background = hasMentions ? cs.error : cs.primary;
+    final foreground = hasMentions ? cs.onError : cs.onPrimary;
+    final label = hasMentions
+        ? tr('{count, plural, one {# new mention} other {# new mentions}}', {
+            'count': mentions,
+          })
+        : tr('New unreads');
+
+    return Material(
+      color: background,
+      borderRadius: BorderRadius.circular(999),
+      elevation: 3,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: Gap.md,
+            vertical: Gap.sm,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: Gap.sm,
+            children: [
+              Icon(Icons.expand_more, size: 16, color: foreground),
+              Text(
+                label,
+                style: TextStyle(
+                  color: foreground,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 }
 
