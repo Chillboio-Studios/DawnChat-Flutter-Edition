@@ -83,6 +83,7 @@ void main() {
         'roles': {
           'role': <String, dynamic>{
             'name': 'Moderator',
+            'rank': 1,
             'hoist': true,
             'permissions': {
               'com.dawnchat.permissions.BypassSlowmode': true,
@@ -159,7 +160,7 @@ void main() {
     store.servers['server'] = {
       'owner': 'owner',
       'roles': {
-        'role': {'name': 'Moderator'},
+        'role': {'name': 'Moderator', 'rank': 1},
       },
     };
     store.channels['channel'] = {
