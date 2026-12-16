@@ -10,6 +10,7 @@ import 'ui/auth/auth_page.dart';
 import 'ui/auth/flows.dart';
 import 'ui/discover/discover_page.dart';
 import 'ui/interface/channel_page.dart';
+import 'ui/interface/drafts_page.dart';
 import 'ui/interface/home_page.dart';
 import 'ui/interface/interface_shell.dart';
 import 'ui/interface/redirects.dart';
@@ -122,6 +123,7 @@ GoRouter buildRouter(ClientStore store, SettingsStore settings) {
             builder: (c, s) => BotRedirect(code: s.pathParameters['code']!),
           ),
           GoRoute(path: p('friends'), builder: (c, s) => const FriendsPage()),
+          GoRoute(path: p('drafts'), builder: (c, s) => const DraftsPage()),
           GoRoute(
             path: p('server/:server'),
             builder: (c, s) =>

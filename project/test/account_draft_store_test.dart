@@ -49,6 +49,25 @@ void main() {
     expect(drafts.exportDrafts().keys, ['live']);
   });
 
+  test('account facade exposes and clears scoped draft channel ids', () async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = await SettingsStore.load();
+    await settings.addSession(null, 'token-a', 'session-a', 'user-a');
+    final drafts = AccountDraftStore(settings);
+    addTearDown(drafts.dispose);
+
+    drafts.setText('channel-a', 'draft for a');
+    drafts.setText('channel-b', 'draft for b');
+
+    expect(drafts.draftChannels, {'channel-a', 'channel-b'});
+
+    drafts.dropChannel('channel-a');
+
+    expect(drafts.draftChannels, {'channel-b'});
+    expect(drafts.textFor('channel-a'), isEmpty);
+    expect(drafts.textFor('channel-b'), 'draft for b');
+  });
+
   test('account drafts persist per account and survive switching', () async {
     SharedPreferences.setMockInitialValues({});
     final settings = await SettingsStore.load();

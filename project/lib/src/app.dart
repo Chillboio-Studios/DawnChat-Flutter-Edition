@@ -16,6 +16,7 @@ import 'push/push_service.dart';
 import 'router.dart';
 import 'state/settings_store.dart';
 import 'state/account_draft_store.dart';
+import 'state/draft_store.dart';
 import 'theme/app_theme.dart';
 import 'theme/tokens.dart';
 import 'ui/font_scale.dart';
@@ -168,7 +169,7 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
         Provider.value(value: _sounds),
         ChangeNotifierProvider.value(value: _voice),
         ChangeNotifierProvider.value(value: _push),
-        ChangeNotifierProvider.value(value: _drafts),
+        ChangeNotifierProvider<DraftStore>.value(value: _drafts),
       ],
       child: Consumer<SettingsStore>(
         builder: (context, s, _) {

@@ -10,6 +10,7 @@ import '../../api/notification_settings.dart';
 import '../../api/permissions.dart';
 import '../../router.dart';
 import '../../state/channel_ordering.dart';
+import '../../state/draft_store.dart';
 import '../../state/settings_store.dart';
 import '../../theme/tokens.dart';
 import '../settings/server_settings.dart';
@@ -179,8 +180,10 @@ class HomeSidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = context.watch<ClientStore>();
+    final drafts = context.watch<DraftStore>();
     final path = relPath(GoRouterState.of(context).uri.path);
     final pending = store.incomingRequests.length;
+    final draftCount = drafts.draftChannels.length;
     final saved = store.channels.values
         .where((c) => c['channel_type'] == 'SavedMessages')
         .firstOrNull;
@@ -243,6 +246,33 @@ class HomeSidebar extends StatelessWidget {
               if (context.mounted) context.goPath('/channel/${c['_id']}');
             }
           },
+        ),
+        const SizedBox(height: 5),
+        MenuButton(
+          leading: const Icon(Icons.drafts_outlined),
+          title: Text(tr('Drafts')),
+          selected: path == '/drafts',
+          trailing: draftCount > 0
+              ? Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: Gap.md,
+                    vertical: Gap.sm,
+                  ),
+                  decoration: BoxDecoration(
+                    color: context.cs.surfaceContainerHighest,
+                    borderRadius: br(Radius_.md),
+                  ),
+                  child: Text(
+                    '$draftCount',
+                    style: TextStyle(
+                      color: context.cs.onSurfaceVariant,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                )
+              : null,
+          onTap: () => context.goPath('/drafts'),
         ),
         _Category(
           'Direct Messages',

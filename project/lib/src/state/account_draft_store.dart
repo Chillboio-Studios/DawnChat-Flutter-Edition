@@ -202,6 +202,12 @@ class AccountDraftStore extends DraftStore {
   void clearFiles(String channel) => _current.clearFiles(channel);
 
   @override
+  void dropChannel(String channel) => _current.dropChannel(channel);
+
+  @override
+  Set<String> get draftChannels => _current.draftChannels;
+
+  @override
   void dispose() {
     if (_settings.pruneChannelDraft == pruneChannel) {
       _settings.pruneChannelDraft = null;
