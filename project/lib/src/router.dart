@@ -9,6 +9,7 @@ import 'ui/admin/admin_page.dart';
 import 'ui/auth/auth_page.dart';
 import 'ui/auth/flows.dart';
 import 'ui/discover/discover_page.dart';
+import 'ui/interface/catchup_page.dart';
 import 'ui/interface/channel_page.dart';
 import 'ui/interface/drafts_page.dart';
 import 'ui/interface/home_page.dart';
@@ -125,6 +126,7 @@ GoRouter buildRouter(ClientStore store, SettingsStore settings) {
           ),
           GoRoute(path: p('friends'), builder: (c, s) => const FriendsPage()),
           GoRoute(path: p('drafts'), builder: (c, s) => const DraftsPage()),
+          GoRoute(path: p('catchup'), builder: (c, s) => const CatchUpPage()),
           GoRoute(
             path: p('communities'),
             builder: (c, s) => const CommunitiesPage(),

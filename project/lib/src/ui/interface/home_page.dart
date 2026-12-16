@@ -98,6 +98,9 @@ class HomePage extends StatelessWidget {
     final store = context.watch<ClientStore>();
     final cs = context.cs;
     final inLounge = store.servers.containsKey(loungeServerId);
+    final unreadCount = store.channels.values
+        .where((c) => store.isUnread(c['_id'] as String))
+        .length;
     final w = MediaQuery.sizeOf(context).width;
 
     Widget tile(IconData icon, String title, String desc, VoidCallback onTap) =>
@@ -176,6 +179,16 @@ class HomePage extends StatelessWidget {
       ),
     ];
     final right = [
+      if (unreadCount > 0)
+        tile(
+          Icons.move_to_inbox_outlined,
+          tr('Catch up'),
+          tr(
+            '{count, plural, one {# conversation has unread messages} other {# conversations have unread messages}}',
+            {'count': unreadCount},
+          ),
+          () => context.goPath('/catchup'),
+        ),
       tile(
         Icons.explore,
         tr('Discover DawnChat'),
@@ -482,7 +495,11 @@ class _FriendsPageState extends State<FriendsPage> {
     if (isNarrow) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [header, const Divider(height: 1), Expanded(child: body)],
+        children: [
+          header,
+          const Divider(height: 1),
+          Expanded(child: body),
+        ],
       );
     }
 
@@ -515,7 +532,12 @@ class _FriendsPageState extends State<FriendsPage> {
         ),
         VerticalDivider(width: 1, color: cs.outlineVariant),
         Expanded(
-          child: Column(children: [header, Expanded(child: body)]),
+          child: Column(
+            children: [
+              header,
+              Expanded(child: body),
+            ],
+          ),
         ),
       ],
     );
