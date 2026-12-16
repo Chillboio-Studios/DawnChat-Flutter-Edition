@@ -18,6 +18,7 @@ import 'state/settings_store.dart';
 import 'state/account_draft_store.dart';
 import 'theme/app_theme.dart';
 import 'theme/tokens.dart';
+import 'ui/font_scale.dart';
 import 'ui/incoming_call_overlay.dart';
 import 'ui/widgets.dart';
 import 'voice/voice_manager.dart';
@@ -209,7 +210,9 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
                     child: Titlebar(
                       child: Stack(
                         children: [
-                          child ?? const SizedBox.shrink(),
+                          FontScale(
+                            child: child ?? const SizedBox.shrink(),
+                          ),
                           IncomingCallOverlay(router: _router),
                         ],
                       ),
