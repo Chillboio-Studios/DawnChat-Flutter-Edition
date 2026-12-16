@@ -342,6 +342,11 @@ class KeybindDispatcher {
       final sequence = keybindSequence(settings, action);
       if (!matchesKeybindSequence(sequence, event)) continue;
       if (typing && !keybindAllowedWhileTyping(sequence)) continue;
+      // The composer owns Escape while a text field is active (cancel edit,
+      // remove a reply/attachment, autocomplete navigation). Upstream gives
+      // those contextual actions priority over chat_jump_end; suppressing the
+      // global binding here preserves that ordering in Flutter's focus model.
+      if (typing && action == AppKeybindAction.chatJumpEnd) continue;
       // A repeat still consumes the shortcut but must not toggle/fire again.
       if (event is! KeyRepeatEvent) {
         for (final callback in listeners.toList()) {
