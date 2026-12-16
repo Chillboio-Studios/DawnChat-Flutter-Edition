@@ -53,10 +53,12 @@ the existing device-global `keybinds.*` settings keys; regression coverage is in
 Native Discover directory (1e2c1ba + b9f9de9): the old native stub/iframe path is
 replaced with a native servers/bots directory, search/tag filtering, server
 cards, bot cards, and in-app invite/bot add flows using the Go API. Directory
-listings are parsed from stt.gg's public embedded Next.js data because neither
-the Go API nor upstream web expose a documented public Discover JSON endpoint;
-this is an external service dependency and the UI degrades to an explicit
-unavailable/refresh state when that payload is absent. Regression coverage is in
+listings now come from the active instance's first-party `/discover/servers`
+and `/discover/bots` endpoints through `ApiClient`; media is resolved through
+the instance file service using each APIFile's tag. The former csinvite/stt.gg
+scraping dependency, hardcoded Stoat CDN URLs, and external-directory copy are
+removed, and the UI degrades to an explicit unavailable/refresh state when the
+API payload is unavailable or malformed. Regression coverage is in
 `project/test/discover_directory_test.dart`.
 
 Onboarding completion (6b37df9): post-login `/onboard/hello` gating now works

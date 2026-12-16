@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
 
+import '../../api/client_store.dart';
 import '../../core/i18n.dart';
-import '../../core/links.dart';
 import '../../router.dart';
 import '../../theme/tokens.dart';
 import '../interface/home_page.dart' show PageHeader;
@@ -11,9 +12,8 @@ import '../net_image.dart';
 import '../widgets.dart';
 import 'discover_directory.dart';
 
-/// Native Discover directory. The directory catalogue itself is deliberately
-/// external to the DawnChat API (the web client iframe bridged to the same
-/// service); joining/adding still goes through the authenticated Go API.
+/// Native Discover directory backed by the active instance's first-party API;
+/// joining/adding also goes through that instance's authenticated API.
 class DiscoverPage extends StatefulWidget {
   const DiscoverPage({super.key, required this.path});
   final String path;
@@ -27,12 +27,14 @@ class _DiscoverPageState extends State<DiscoverPage> {
   final _pages = <DiscoverKind, DiscoverDirectoryPage>{};
   final _errors = <DiscoverKind, Object>{};
   final _loading = <DiscoverKind, bool>{};
+  late final ClientStore _store;
   String? _tag;
   late DiscoverKind _kind;
 
   @override
   void initState() {
     super.initState();
+    _store = context.read<ClientStore>();
     _kind = relPath(widget.path).startsWith('/discover/bots')
         ? DiscoverKind.bots
         : DiscoverKind.servers;
@@ -66,7 +68,7 @@ class _DiscoverPageState extends State<DiscoverPage> {
     _errors.remove(kind);
     if (mounted) setState(() {});
     try {
-      final page = await fetchDiscoverPage(discoverUrl, kind);
+      final page = await fetchDiscoverPage(_store.api, kind);
       if (!mounted) return;
       setState(() {
         _pages[kind] = page;
@@ -100,13 +102,9 @@ class _DiscoverPageState extends State<DiscoverPage> {
   }
 
   String? _fileUrl(Map<String, dynamic>? file) {
-    final id = file?['_id'] as String?;
-    if (id == null) return null;
-    // Catalogue media belongs to the external directory's Stoat CDN, not to
-    // the configured DawnChat file server. These ids are not present in the
-    // instance's autumn bucket, so routing them through api.fileUrl would 404.
-    final tag = file?['tag'] as String? ?? 'icons';
-    return 'https://cdn.stoatusercontent.com/$tag/$id';
+    final tag = file?['tag'] as String?;
+    if (tag == null || tag.isEmpty) return null;
+    return _store.api.fileUrl(tag, file);
   }
 
   List<DiscoverEntry> _filtered(DiscoverDirectoryPage page) {
@@ -281,7 +279,7 @@ class _DiscoverUnavailable extends StatelessWidget {
               const SizedBox(height: 8),
               Text(
                 tr(
-                  'The public directory is hosted by the external Discover service. Check back later or open it in your browser.',
+                  'The directory could not be loaded from this DawnChat instance. Check your connection and try again.',
                 ),
                 textAlign: TextAlign.center,
                 style: TextStyle(color: cs.onSurfaceVariant),
@@ -293,22 +291,10 @@ class _DiscoverUnavailable extends StatelessWidget {
                 style: TextStyle(color: cs.outline, fontSize: 12),
               ),
               const SizedBox(height: 16),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                alignment: WrapAlignment.center,
-                children: [
-                  FilledButton.icon(
-                    onPressed: onRetry,
-                    icon: const Icon(Icons.refresh),
-                    label: Text(tr('Retry')),
-                  ),
-                  OutlinedButton.icon(
-                    onPressed: () => openUrl(discoverUrl),
-                    icon: const Icon(Icons.open_in_new),
-                    label: Text(tr('Open externally')),
-                  ),
-                ],
+              FilledButton.icon(
+                onPressed: onRetry,
+                icon: const Icon(Icons.refresh),
+                label: Text(tr('Retry')),
               ),
             ],
           ),

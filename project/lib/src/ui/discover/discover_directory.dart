@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import '../../api/transport.dart';
+import '../../api/api_client.dart';
 
 enum DiscoverKind { servers, bots }
 
@@ -62,48 +62,71 @@ class DiscoverDirectoryFormatException implements Exception {
 Map<String, dynamic>? _map(dynamic value) =>
     value is Map ? value.cast<String, dynamic>() : null;
 
-List<String> _strings(dynamic value) => [
-  for (final item in value as List? ?? const [])
-    if (item is String && item.isNotEmpty) item,
-];
+List<String> _strings(dynamic value, String field) {
+  if (value == null) return const [];
+  if (value is! List) {
+    throw DiscoverDirectoryFormatException(
+      'Discover directory field $field was not a list',
+    );
+  }
+  return [
+    for (final item in value)
+      if (item is String && item.isNotEmpty) item,
+  ];
+}
 
 int _count(dynamic value) => value is num ? value.toInt() : 0;
 
-/// Parses the server-rendered data embedded by the external Discover service.
-///
-/// The public directory is intentionally not part of the DawnChat API. The
-/// web client embeds the service in an iframe; this parser consumes the same
-/// public page payload so the Flutter client can render the directory itself.
-DiscoverDirectoryPage parseDiscoverHtml(String html, DiscoverKind kind) {
-  final match = RegExp(
-    r'<script id="__NEXT_DATA__" type="application/json">(.*?)</script>',
-    dotAll: true,
-  ).firstMatch(html);
-  if (match == null) {
+DiscoverEntry _parseEntry(Map<String, dynamic> item, DiscoverKind kind) {
+  final profile = _map(item['profile']);
+  final id = item['_id'];
+  final rawName = kind == DiscoverKind.servers
+      ? item['name']
+      : item['username'];
+  if (id is! String || id.isEmpty || rawName is! String || rawName.isEmpty) {
     throw DiscoverDirectoryFormatException(
-      'Discover directory data was not found',
+      'Discover directory entry was missing its id or name',
     );
   }
 
-  dynamic decoded;
-  try {
-    decoded = jsonDecode(match.group(1)!);
-  } catch (_) {
+  final description = kind == DiscoverKind.servers
+      ? item['description']
+      : profile?['content'];
+  final rawActivity = kind == DiscoverKind.servers
+      ? item['activity']
+      : item['usage'];
+
+  return DiscoverEntry(
+    id: id,
+    name: rawName,
+    description: description is String ? description : '',
+    tags: _strings(item['tags'], 'tags'),
+    count: _count(
+      kind == DiscoverKind.servers ? item['members'] : item['servers'],
+    ),
+    kind: kind,
+    icon: _map(kind == DiscoverKind.servers ? item['icon'] : item['avatar']),
+    banner: _map(
+      kind == DiscoverKind.servers ? item['banner'] : profile?['background'],
+    ),
+    activity: rawActivity is String ? rawActivity : null,
+    featuredNew: item['featured_new'] == true,
+    flags: item['flags'],
+  );
+}
+
+/// Parses a decoded first-party Discover API payload.
+DiscoverDirectoryPage parseDiscoverJson(dynamic payload, DiscoverKind kind) {
+  final root = _map(payload);
+  if (root == null) {
     throw DiscoverDirectoryFormatException(
-      'Discover directory data could not be decoded',
-    );
-  }
-  final pageProps = _map(_map(decoded)?['props'])?['pageProps'];
-  final props = _map(pageProps);
-  if (props == null) {
-    throw DiscoverDirectoryFormatException(
-      'Discover directory payload was incomplete',
+      'Discover directory payload was not an object',
     );
   }
 
   final key = kind == DiscoverKind.servers ? 'servers' : 'bots';
-  final rows = props[key] as List?;
-  if (rows == null) {
+  final rows = root[key];
+  if (rows is! List) {
     throw DiscoverDirectoryFormatException(
       'Discover directory payload did not contain $key',
     );
@@ -111,45 +134,41 @@ DiscoverDirectoryPage parseDiscoverHtml(String html, DiscoverKind kind) {
 
   return DiscoverDirectoryPage(
     kind: kind,
-    popularTags: _strings(props['popularTags']),
+    popularTags: _strings(root['popular_tags'], 'popular_tags'),
     entries: [
-      for (final row in rows.whereType<Map>())
+      for (final row in rows)
         () {
-          final item = row.cast<String, dynamic>();
-          final profile = _map(item['profile']);
-          return DiscoverEntry(
-            id: item['_id'] as String? ?? '',
-            name: (item['name'] ?? item['username'] ?? 'Untitled') as String,
-            description:
-                (item['description'] ?? profile?['content'] ?? '') as String,
-            tags: _strings(item['tags']),
-            count: _count(item['members'] ?? item['servers']),
-            kind: kind,
-            icon: _map(item['icon'] ?? item['avatar']),
-            banner: _map(item['banner'] ?? profile?['background']),
-            activity: (item['activity'] ?? item['usage']) as String?,
-            featuredNew: item['featured_new'] == true,
-            flags: item['flags'],
-          );
+          final item = _map(row);
+          if (item == null) {
+            throw DiscoverDirectoryFormatException(
+              'Discover directory entry was not an object',
+            );
+          }
+          return _parseEntry(item, kind);
         }(),
-    ]..removeWhere((entry) => entry.id.isEmpty || entry.name.isEmpty),
+    ],
   );
 }
 
+/// Parses the response body returned by the first-party Discover API.
+DiscoverDirectoryPage parseDiscoverResponse(String text, DiscoverKind kind) {
+  dynamic decoded;
+  try {
+    decoded = jsonDecode(text);
+  } catch (_) {
+    throw DiscoverDirectoryFormatException(
+      'Discover directory data could not be decoded',
+    );
+  }
+  return parseDiscoverJson(decoded, kind);
+}
+
 Future<DiscoverDirectoryPage> fetchDiscoverPage(
-  String baseUrl,
+  ApiClient api,
   DiscoverKind kind,
 ) async {
-  final base = Uri.parse(baseUrl);
   final path = kind == DiscoverKind.servers
       ? '/discover/servers'
       : '/discover/bots';
-  final uri = base.replace(path: path, query: 'embedded=true');
-  final response = await sendRequest('GET', uri.toString());
-  if (response.status < 200 || response.status >= 300) {
-    throw DiscoverDirectoryFormatException(
-      'Discover is unavailable right now (HTTP ${response.status})',
-    );
-  }
-  return parseDiscoverHtml(response.text, kind);
+  return parseDiscoverJson(await api.get(path), kind);
 }
