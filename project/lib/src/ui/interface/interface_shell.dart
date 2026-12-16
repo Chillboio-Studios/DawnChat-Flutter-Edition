@@ -11,6 +11,7 @@ import '../../router.dart';
 import '../../state/settings_store.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
+import '../../share/share_target.dart';
 import '../../voice/voice_manager.dart';
 import '../voice/voice_ui.dart';
 import '../widgets.dart';
@@ -435,9 +436,12 @@ class _InterfaceShellState extends State<InterfaceShell> {
     final rail = ServerRail(target: target);
     final content = Provider<KeybindDispatcher>.value(
       value: _keybinds,
-      child: VoiceOverlay(
-        currentChannelId: target.channelId,
-        child: widget.child,
+      child: ShareTargetReceiver(
+        location: widget.location,
+        child: VoiceOverlay(
+          currentChannelId: target.channelId,
+          child: widget.child,
+        ),
       ),
     );
 
