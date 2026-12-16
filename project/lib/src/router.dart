@@ -8,6 +8,7 @@ import 'state/settings_store.dart';
 import 'ui/admin/admin_page.dart';
 import 'ui/auth/auth_page.dart';
 import 'ui/auth/flows.dart';
+import 'ui/discover/discover_page.dart';
 import 'ui/interface/channel_page.dart';
 import 'ui/interface/home_page.dart';
 import 'ui/interface/interface_shell.dart';
