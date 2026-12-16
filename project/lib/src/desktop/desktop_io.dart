@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:nativeapi/nativeapi.dart' as nativeapi;
 import 'package:provider/provider.dart';
 import 'package:tray_manager/legacy.dart';
 import 'package:window_manager/window_manager.dart';
@@ -19,10 +20,26 @@ class DesktopIntegration with WindowListener, TrayListener {
   static Future<void> init(
     SettingsStore settings, {
     required bool launchedAtStartup,
+    List<String> arguments = const [],
   }) async {
     if (!isDesktop) return;
+
+    // nativeapi owns the cross-platform mutex/IPC pair. A second process has
+    // already notified the primary by the time this returns false, so exiting
+    // here leaves the existing app as the only DawnChat window.
+    final primary = nativeapi.Application.instance.requestSingleInstanceLock(
+      'com.dawnchat.DawnChat',
+      arguments,
+    );
+    if (!primary) exit(0);
+
     await windowManager.ensureInitialized();
     final d = DesktopIntegration._(settings);
+    nativeapi.Application.instance.addListener((event) async {
+      if (event is nativeapi.ApplicationSecondInstanceEvent) {
+        await d._show();
+      }
+    });
 
     final options = WindowOptions(
       size: const Size(1280, 800),

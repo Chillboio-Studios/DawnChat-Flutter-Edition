@@ -8,6 +8,7 @@ class DesktopIntegration {
   static Future<void> init(
     SettingsStore settings, {
     required bool launchedAtStartup,
+    List<String> arguments = const [],
   }) async {}
 }
 

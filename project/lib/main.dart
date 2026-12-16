@@ -46,6 +46,7 @@ Future<void> _run(List<String> args) async {
       DesktopIntegration.init(
         settings,
         launchedAtStartup: args.contains('--autostart'),
+        arguments: args,
       ),
   ]);
   runApp(DawnChatApp(settings: settings, store: ClientStore(settings)));
