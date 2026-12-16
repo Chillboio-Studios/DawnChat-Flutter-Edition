@@ -42,6 +42,12 @@ class _RoleEditorState extends State<RoleEditor> {
 
   bool get _managed => _managedOwnerId != null;
 
+  /// Roles at or above our own highest role can be inspected but not changed.
+  /// The synthetic default/everyone editor is not part of the role hierarchy.
+  bool get _locked =>
+      widget.roleId != 'default' &&
+      !store.canManageServerRole(widget.serverId, widget.roleId);
+
   late final name = TextEditingController(text: role['name'] as String? ?? '');
   late final colour = TextEditingController(
     text: role['colour'] as String? ?? '',
@@ -80,6 +86,7 @@ class _RoleEditorState extends State<RoleEditor> {
   });
 
   Future<void> save() async {
+    if (_locked) return;
     if (name.text.trim().isEmpty) return;
     if (colour.text.isNotEmpty && parseCssColour(colour.text) == null) {
       showSnack(context, tr('Invalid colour'));
@@ -159,10 +166,15 @@ class _RoleEditorState extends State<RoleEditor> {
 
   @override
   Widget build(BuildContext context) {
+    final locked = _locked;
     final canEdit =
-        store.canInServer(widget.serverId, Perm.manageRole) && !busy;
+        store.canInServer(widget.serverId, Perm.manageRole) &&
+        !locked &&
+        !busy;
     final canPermissions =
-        store.canInServer(widget.serverId, Perm.managePermissions) && !busy;
+        store.canInServer(widget.serverId, Perm.managePermissions) &&
+        !locked &&
+        !busy;
     final managedOwner = _managedOwnerId;
     final managedName = managedOwner == null
         ? null
@@ -182,6 +194,33 @@ class _RoleEditorState extends State<RoleEditor> {
           Text(
             'Hierarchy position: $_position',
             style: TextStyle(fontSize: 12, color: context.cs.onSurfaceVariant),
+          ),
+        if (locked)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: context.cs.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.lock_outline,
+                  size: 20,
+                  color: context.cs.onSurfaceVariant,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    tr(
+                      "You can't edit this role because it's at or above your highest role.",
+                    ),
+                    style: TextStyle(color: context.cs.onSurfaceVariant),
+                  ),
+                ),
+              ],
+            ),
           ),
         if (_managed)
           Container(
@@ -312,13 +351,14 @@ class _RoleEditorState extends State<RoleEditor> {
         PermissionEditor(
           value: permissions,
           enabled: canPermissions,
+          availablePermissions: store.serverPermissionKeys(widget.serverId),
           onChanged: (next) => setState(() => permissions = next),
         ),
         Wrap(
           spacing: 8,
           children: [
             TextButton(
-              onPressed: busy ? null : reset,
+              onPressed: busy || locked ? null : reset,
               child: Text(tr('Reset')),
             ),
             FilledButton(
@@ -351,7 +391,7 @@ class _RoleEditorState extends State<RoleEditor> {
                   Navigator.of(context, rootNavigator: true).maybePop();
                 },
               ),
-            if (!_managed)
+            if (!_managed && !locked)
               IconButton(
                 tooltip: tr('Delete Role'),
                 icon: const Icon(Icons.delete_outline),

@@ -117,10 +117,16 @@ class PermissionEditor extends StatelessWidget {
     this.overrides = true,
     this.server = true,
     this.enabled = true,
+    this.availablePermissions,
   });
   final PermissionValue value;
   final ValueChanged<PermissionValue> onChanged;
   final bool overrides, server, enabled;
+
+  /// Permission keys the editor user personally holds. When supplied, rows
+  /// for any other key are visible but read-only so a user cannot grant or
+  /// override permissions they do not themselves have.
+  final Set<String>? availablePermissions;
 
   @override
   Widget build(BuildContext context) => Column(
@@ -131,6 +137,10 @@ class PermissionEditor extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: LayoutBuilder(
               builder: (context, constraints) {
+                final entryEnabled =
+                    enabled &&
+                    (availablePermissions == null ||
+                        availablePermissions!.contains(entry.$2));
                 final control = overrides
                     ? SegmentedButton<PermissionChoice>(
                         showSelectedIcon: false,
@@ -152,7 +162,7 @@ class PermissionEditor extends StatelessWidget {
                           ),
                         ],
                         selected: {value.choice(entry.$2)},
-                        onSelectionChanged: enabled
+                        onSelectionChanged: entryEnabled
                             ? (choice) => onChanged(
                                 value.change(entry.$2, choice.single),
                               )
@@ -160,7 +170,7 @@ class PermissionEditor extends StatelessWidget {
                       )
                     : Switch(
                         value: value.choice(entry.$2) == PermissionChoice.allow,
-                        onChanged: enabled
+                        onChanged: entryEnabled
                             ? (allow) => onChanged(
                                 value.change(
                                   entry.$2,
@@ -198,10 +208,13 @@ class PermissionSettings extends StatefulWidget {
     required this.onSave,
     this.overrides = true,
     this.server = true,
+    this.availablePermissions,
+    this.enabled = true,
   });
   final Object? initial;
   final Future<void> Function(PermissionValue) onSave;
-  final bool overrides, server;
+  final bool overrides, server, enabled;
+  final Set<String>? availablePermissions;
   @override
   State<PermissionSettings> createState() => _PermissionSettingsState();
 }
@@ -217,13 +230,14 @@ class _PermissionSettingsState extends State<PermissionSettings> {
         value: value,
         overrides: widget.overrides,
         server: widget.server,
-        enabled: !busy,
+        enabled: widget.enabled && !busy,
+        availablePermissions: widget.availablePermissions,
         onChanged: (next) => setState(() => value = next),
       ),
       Row(
         children: [
           TextButton(
-            onPressed: busy
+            onPressed: busy || !widget.enabled
                 ? null
                 : () => setState(
                     () => value = PermissionValue.from(widget.initial),
@@ -231,7 +245,7 @@ class _PermissionSettingsState extends State<PermissionSettings> {
             child: Text(tr('Reset')),
           ),
           FilledButton(
-            onPressed: busy
+            onPressed: busy || !widget.enabled
                 ? null
                 : () async {
                     setState(() => busy = true);

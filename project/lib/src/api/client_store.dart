@@ -1692,6 +1692,49 @@ class ClientStore extends ChangeNotifier {
   bool inferiorToMe(String serverId, String userId) =>
       memberRank(serverId, userId) > memberRank(serverId, this.userId);
 
+  /// Whether the current user may move, edit, or delete [roleId].
+  ///
+  /// Roles exactly at the user's own highest rank are locked too: hierarchy
+  /// management only reaches roles strictly below the user's own rank. The
+  /// server owner outranks every role through [memberRank].
+  bool canManageServerRole(String serverId, String roleId) {
+    final role = ((servers[serverId]?['roles'] as Map?)
+        ?.cast<String, dynamic>())?[roleId];
+    final rank = (role as Map?)?['rank'];
+    if (rank is! num) return false;
+    return rank.toDouble() > memberRank(serverId, userId);
+  }
+
+  /// Server-level permission keys held by the current user.
+  Set<String> serverPermissionKeys(String serverId) {
+    final s = servers[serverId];
+    final uid = userId;
+    if (s == null || uid == null) return const {};
+    return serverPermissions(
+      server: s,
+      member: members[serverId]?[uid],
+      userId: uid,
+      privileged: me?['privileged'] == true,
+      previewRoleIds: previewRoleIdsFor(serverId),
+    );
+  }
+
+  /// Permission keys held by the current user in [channelId].
+  Set<String> channelPermissionKeys(String channelId) {
+    final c = channels[channelId];
+    final uid = userId;
+    if (c == null || uid == null) return const {};
+    final sid = c['server'] as String?;
+    return channelPermissions(
+      channel: c,
+      server: sid == null ? null : servers[sid],
+      member: sid == null ? null : members[sid]?[uid],
+      userId: uid,
+      privileged: me?['privileged'] == true,
+      previewRoleIds: sid == null ? null : previewRoleIdsFor(sid),
+    );
+  }
+
   /// Server-level permission check for the current user (ignores channel overrides).
   /// An active preview substitutes the stand-in role set and suspends owner /
   /// privileged grant-all shortcuts inside [serverPermissions].

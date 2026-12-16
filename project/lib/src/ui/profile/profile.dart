@@ -1109,8 +1109,6 @@ Future<void> showUserRoles(
           (a, b) =>
               ((a['rank'] as num?) ?? 0).compareTo((b['rank'] as num?) ?? 0),
         );
-  final myTop = store.memberRoles(serverId, store.userId).firstOrNull;
-
   return showAppDialog<void>(
     context,
     title: edit ? "Edit $display's roles" : "$display's roles",
@@ -1156,9 +1154,7 @@ Future<void> showUserRoles(
                 dense: true,
                 value: mine.contains(r['_id']),
                 onChanged:
-                    (server['owner'] != store.userId &&
-                        ((r['rank'] as num?) ?? 0) <
-                            ((myTop?['rank'] as num?) ?? 0))
+                    !store.canManageServerRole(serverId, r['_id'] as String)
                     ? null
                     : (v) async {
                         final next = [

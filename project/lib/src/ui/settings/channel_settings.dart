@@ -748,6 +748,12 @@ class _PermissionsState extends State<_Permissions> {
     final title = target == 'default'
         ? tr('Everyone')
         : (roles[target] as Map?)?['name'] as String? ?? '';
+    final serverId = channel['server'] as String?;
+    final lockedRole =
+        !group &&
+        target != 'default' &&
+        serverId != null &&
+        !store.canManageServerRole(serverId, target);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -759,11 +765,23 @@ class _PermissionsState extends State<_Permissions> {
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
           ),
+        if (lockedRole)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(
+              tr(
+                "You can't edit overrides for a role at or above your highest role.",
+              ),
+              style: TextStyle(color: context.cs.onSurfaceVariant),
+            ),
+          ),
         PermissionSettings(
           key: ValueKey('$group-$target'),
           initial: initial,
           overrides: !group,
           server: false,
+          enabled: !lockedRole,
+          availablePermissions: store.channelPermissionKeys(widget.channelId),
           onSave: (value) async {
             await store.api.put(
               '/channels/${widget.channelId}/permissions/$target',

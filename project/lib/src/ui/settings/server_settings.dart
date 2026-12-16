@@ -174,6 +174,9 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
                     key: const ValueKey('server-default'),
                     initial: server['default_permissions'],
                     overrides: false,
+                    availablePermissions: store.serverPermissionKeys(
+                      widget.serverId,
+                    ),
                     onSave: (value) async {
                       await store.api.put(
                         '/servers/${widget.serverId}/permissions/default',
@@ -773,6 +776,9 @@ class _Roles extends StatelessWidget {
         .cast<String, dynamic>();
     final ordered = _hierarchy(roles);
     final canEdit = store.canInServer(serverId, Perm.manageRole);
+    bool manageable(String id) =>
+        canEdit && store.canManageServerRole(serverId, id);
+    final lockedCount = ordered.where((id) => !manageable(id)).length;
     final phone =
         screenClassOf(MediaQuery.sizeOf(context)) == ScreenClass.phone;
 
@@ -785,10 +791,13 @@ class _Roles extends StatelessWidget {
     });
 
     void move(String id, int delta) {
+      if (!manageable(id)) return;
       final next = List<String>.from(ordered);
       final from = next.indexOf(id);
       final to = (from + delta).clamp(0, next.length - 1);
-      if (to == from) return;
+      // Locked roles occupy the top of the hierarchy. A movable role may not
+      // cross that boundary, which would reorder roles beyond the user's rank.
+      if (to == from || to < lockedCount) return;
       next.insert(to, next.removeAt(from));
       applyOrder(next);
     }
@@ -850,7 +859,9 @@ class _Roles extends StatelessWidget {
           physics: const NeverScrollableScrollPhysics(),
           buildDefaultDragHandles: false,
           onReorderItem: (oldIndex, newIndex) {
-            if (!canEdit) return;
+            if (!canEdit || oldIndex >= ordered.length) return;
+            final moving = ordered[oldIndex];
+            if (!manageable(moving) || newIndex < lockedCount) return;
             final next = List<String>.from(ordered);
             next.insert(newIndex, next.removeAt(oldIndex));
             applyOrder(next);
@@ -882,13 +893,15 @@ class _Roles extends StatelessWidget {
                           icon: const Icon(Icons.visibility_outlined, size: 18),
                           onPressed: () => preview(ordered[i]),
                         ),
-                      if (canEdit)
+                      if (manageable(ordered[i]))
                         IconButton(
                           tooltip: tr('Move up'),
                           icon: const Icon(Icons.arrow_upward, size: 18),
-                          onPressed: i > 0 ? () => move(ordered[i], -1) : null,
+                          onPressed: i > lockedCount
+                              ? () => move(ordered[i], -1)
+                              : null,
                         ),
-                      if (canEdit)
+                      if (manageable(ordered[i]))
                         IconButton(
                           tooltip: tr('Move down'),
                           icon: const Icon(Icons.arrow_downward, size: 18),
@@ -896,11 +909,21 @@ class _Roles extends StatelessWidget {
                               ? () => move(ordered[i], 1)
                               : null,
                         ),
+                      if (!manageable(ordered[i]))
+                        Tooltip(
+                          message: tr(
+                            "You can't move or edit roles at or above your highest role, but you can view them.",
+                          ),
+                          child: const Padding(
+                            padding: EdgeInsets.all(8),
+                            child: Icon(Icons.lock_outline, size: 18),
+                          ),
+                        ),
                       IconButton(
                         icon: const Icon(Icons.edit_outlined),
                         onPressed: () => onEdit(ordered[i]),
                       ),
-                      if (canEdit && !phone)
+                      if (manageable(ordered[i]) && !phone)
                         ReorderableDragStartListener(
                           index: i,
                           child: const Tooltip(
@@ -911,7 +934,9 @@ class _Roles extends StatelessWidget {
                             ),
                           ),
                         ),
-                      if (canEdit)
+                      if (manageable(ordered[i]) &&
+                          (roles[ordered[i]] as Map)['owner'] == null &&
+                          (roles[ordered[i]] as Map)['owner_id'] == null)
                         IconButton(
                           icon: const Icon(Icons.delete_outline),
                           onPressed: () => _guard(context, () async {
