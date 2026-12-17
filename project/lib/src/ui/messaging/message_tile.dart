@@ -24,6 +24,7 @@ import '../modals/message_modals.dart';
 import '../profile/hover_user_card.dart';
 import '../widgets.dart';
 import 'embeds.dart';
+import 'info_sheets.dart';
 import 'markdown_view.dart';
 import 'time_utils.dart';
 import 'voice_message_view.dart';
@@ -1057,6 +1058,18 @@ class ReactionsBar extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: () => store.react(ch, id, key, !active),
+            onLongPress: () => showReactionInfoSheet(
+              context,
+              message,
+              key,
+              serverId: store.channels[ch]?['server'] as String?,
+            ),
+            onSecondaryTap: () => showReactionInfoSheet(
+              context,
+              message,
+              key,
+              serverId: store.channels[ch]?['server'] as String?,
+            ),
             child: Padding(
               padding: const EdgeInsets.all(Gap.md),
               child: Row(
