@@ -423,6 +423,10 @@ uses a real mobile navigation model that the Flutter app lacks:
   foreign in-progress `info_sheets.dart` const error, and the three executed
   clipboard failures are the known Windows pasteboard environmental failures.
   Rerun the full suite after Agent I's tree is committed.
+- Fifth-pass final rerun after Agent I committed `392bd85`: `flutter analyze`
+  remained clean (0 errors, 0 warnings; info noise only) and `flutter test`
+  finished 81/84, with only the three known pre-existing Windows pasteboard
+  failures in `image_paste_region_test.dart`.
 - Kotlin service NOT compile-verified — no Android SDK on this machine
   (`ANDROID_HOME` unset). Needs `flutter build apk` on a machine with
   the SDK before release.
