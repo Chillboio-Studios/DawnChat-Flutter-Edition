@@ -452,6 +452,10 @@ class _ChannelHeader extends StatelessWidget {
             tooltip: tr('View members'),
             icon: const Icon(Icons.group_outlined),
             onPressed: () {
+              if (sc != ScreenClass.desktop) {
+                showMemberListSheet(context, channel);
+                return;
+              }
               if (mode == _SidebarMode.members) {
                 settings.toggleSectionState(_memberSidebarKey, true);
               } else {

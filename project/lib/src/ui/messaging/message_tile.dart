@@ -156,18 +156,20 @@ class _MessageTileState extends State<MessageTile> {
           : cs.onSurface,
     );
 
-    void openCard() => openUserCard(context, author ?? '', serverId: sid);
+    void openCard() => webhook != null
+        ? showWebhookInfoSheet(context)
+        : openUserCard(context, author ?? '', serverId: sid);
     List<MenuItem> userItems() =>
         userMenu(context, author ?? '', serverId: sid, contextMessage: m);
 
     Widget usernameWidget() => HoverUserCard(
-      userId: isLink ? null : author,
+      userId: isLink || webhook != null ? null : author,
       serverId: sid,
       child: MouseRegion(
         cursor: SystemMouseCursors.click,
         child: GestureDetector(
           onTap: author == null || isLink ? null : openCard,
-          onSecondaryTapUp: author == null
+          onSecondaryTapUp: author == null || webhook != null
               ? null
               : (d) => showContextMenu(context, d.globalPosition, userItems()),
           child: Text(
@@ -186,11 +188,11 @@ class _MessageTileState extends State<MessageTile> {
     );
 
     final avatar = HoverUserCard(
-      userId: isLink ? null : author,
+      userId: isLink || webhook != null ? null : author,
       serverId: sid,
       child: GestureDetector(
         onTap: author == null || isLink ? null : openCard,
-        onSecondaryTapUp: author == null
+        onSecondaryTapUp: author == null || webhook != null
             ? null
             : (d) => showContextMenu(context, d.globalPosition, userItems()),
         child: MouseRegion(

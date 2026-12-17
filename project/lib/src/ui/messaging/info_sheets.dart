@@ -405,3 +405,81 @@ class _EmojiInfoViewState extends State<_EmojiInfoView> {
     );
   }
 }
+
+/// Informational sheet shown instead of a user profile when the author of a
+/// message is a webhook, matching Android's WebHookUserSheet.
+Future<void> showWebhookInfoSheet(BuildContext context) {
+  final content = _WebhookInfoView();
+  final sc = screenClassOf(MediaQuery.sizeOf(context));
+  if (sc == ScreenClass.desktop) {
+    return showDialog<void>(
+      context: context,
+      builder: (_) => Dialog(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: 420),
+          child: content,
+        ),
+      ),
+    );
+  }
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (_) => SafeArea(child: content),
+  );
+}
+
+class _WebhookInfoView extends StatelessWidget {
+  const _WebhookInfoView();
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.cs;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.md, Gap.xl, Gap.xl),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: Container(
+              width: 96,
+              height: 96,
+              margin: const EdgeInsets.only(bottom: Gap.lg),
+              decoration: BoxDecoration(
+                color: cs.primaryContainer,
+                borderRadius: br(Radius_.lg),
+              ),
+              child: Icon(
+                Icons.cloud_outlined,
+                size: 64,
+                color: cs.onPrimaryContainer,
+              ),
+            ),
+          ),
+          Text(
+            tr('This message was sent by a webhook'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: Gap.md),
+          Text(
+            tr(
+              'Webhooks are automated integrations that can post messages into a channel. They are not user accounts, so there is no user profile to open.',
+            ),
+            textAlign: TextAlign.center,
+            style: TextStyle(color: cs.onSurfaceVariant),
+          ),
+          const SizedBox(height: Gap.xl),
+          FilledButton.icon(
+            onPressed: () => openUrl(
+              '$supportUrl/kb/server-management/integrations-and-bots/webhooks',
+            ),
+            icon: const Icon(Icons.open_in_new, size: 18),
+            label: Text(tr('Learn more')),
+          ),
+        ],
+      ),
+    );
+  }
+}

@@ -33,8 +33,13 @@ String userStatusText(ClientStore store, String userId) {
 
 /// Right sidebar listing a server's or group's members.
 class MemberSidebar extends StatefulWidget {
-  const MemberSidebar({super.key, required this.channel});
+  const MemberSidebar({
+    super.key,
+    required this.channel,
+    this.width = Layout.channelSidebarWidth,
+  });
   final Json channel;
+  final double width;
 
   @override
   State<MemberSidebar> createState() => _MemberSidebarState();
@@ -221,7 +226,7 @@ class _MemberSidebarState extends State<MemberSidebar> {
     }
 
     return SizedBox(
-      width: Layout.channelSidebarWidth,
+      width: widget.width,
       child: Padding(
         padding: const EdgeInsets.only(right: Gap.md),
         child: ListView(
@@ -242,6 +247,40 @@ class _MemberSidebarState extends State<MemberSidebar> {
       ),
     );
   }
+}
+
+/// Phone/tablet presentation of the member list, matching Android's
+/// MemberListSheet: tapping opens the user card and long-pressing a row keeps
+/// the existing member context actions.
+Future<void> showMemberListSheet(BuildContext context, Json channel) {
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (sheetContext) => SafeArea(
+      child: SizedBox(
+        height: MediaQuery.sizeOf(sheetContext).height * .78,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(Gap.xl, 0, Gap.xl, Gap.md),
+              child: Text(
+                tr('Members'),
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+              ),
+            ),
+            Expanded(
+              child: MemberSidebar(
+                channel: channel,
+                width: double.infinity,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
 }
 
 class _Dot extends StatelessWidget {
