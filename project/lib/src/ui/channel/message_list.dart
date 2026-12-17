@@ -216,8 +216,9 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
   }
 
   Future<void> _fetchUp() async {
-    if (atStart || fetchingUp || loading) return;
     final store = context.read<ClientStore>();
+    final cacheTrimmed = store.messageCacheTrimmed.contains(id);
+    if ((atStart && !cacheTrimmed) || fetchingUp || loading) return;
     if (!store.can(id, Perm.readMessageHistory)) return;
     final list = store.messages[id];
     if (list == null || list.isEmpty) return;
@@ -519,7 +520,9 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
       itemCount: itemCount,
       itemBuilder: (c, i) {
         if (i == _entries.length) {
-          if (atStart) return ConversationStart(channel: widget.channel);
+          if (atStart && !store.messageCacheTrimmed.contains(id)) {
+            return ConversationStart(channel: widget.channel);
+          }
           return const Padding(
             padding: EdgeInsets.all(16),
             child: Center(

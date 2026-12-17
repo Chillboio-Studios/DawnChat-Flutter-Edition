@@ -874,6 +874,7 @@ class ClientStore extends ChangeNotifier {
     fetchedMessages.clear();
     _fetching.clear();
     detached.clear();
+    messageCacheTrimmed.clear();
     slowmodeUntil.clear();
     policyChanges = null;
     dmCall.value = null;
@@ -1047,6 +1048,7 @@ class ClientStore extends ChangeNotifier {
             (x) => x['nonce'] != null && x['nonce'] == e['nonce'],
           );
           list.add(e);
+          _trimMessageCache(ch, list);
         }
         final mid = e['_id'] as String;
         final previousLast = channels[ch]?['last_message_id'] as String?;
@@ -1966,6 +1968,23 @@ class ClientStore extends ChangeNotifier {
   /// Channels whose loaded list does not reach the newest message.
   final Set<String> detached = {};
 
+  /// Live message lists are a cache window, not an unbounded transcript.
+  /// 250 leaves several 50-message pages around the viewport while bounding
+  /// memory and duplicate-scan cost for channels left open in busy servers.
+  static const messageCacheLimit = 250;
+
+  /// Channels whose oldest cached messages were dropped by the live-cache
+  /// bound. This is distinct from ordinary paging: a list that previously
+  /// reached the conversation start no longer does once these rows drop.
+  final Set<String> messageCacheTrimmed = {};
+
+  void _trimMessageCache(String channel, List<Json> list) {
+    final over = list.length - messageCacheLimit;
+    if (over <= 0) return;
+    list.removeRange(0, over);
+    messageCacheTrimmed.add(channel);
+  }
+
   Json? messageById(String channel, String id) {
     final list = messages[channel];
     if (list != null) {
@@ -2047,6 +2066,16 @@ class ClientStore extends ChangeNotifier {
     final ids = list.map((m) => m['_id']).toSet();
     list.addAll(msgs.where((m) => !ids.contains(m['_id'])));
     list.sort((a, b) => (a['_id'] as String).compareTo(b['_id'] as String));
+    // History paging deliberately does not trim here: when the user moves
+    // backwards, MessageList drops the newest end instead and marks the list
+    // detached. The live-message bound below only applies to rows appended at
+    // the newest end.
+    // A replace starts a fresh contiguous window, and a short backwards page
+    // proves the current oldest row is the conversation start. Either clears
+    // the dropped-oldest-cache marker.
+    if (replace || (before != null && msgs.length < limit)) {
+      messageCacheTrimmed.remove(channel);
+    }
     final last = channels[channel]?['last_message_id'];
     if (replace || nearby != null) {
       if (last == null || list.any((m) => m['_id'] == last)) {
@@ -2080,7 +2109,9 @@ class ClientStore extends ChangeNotifier {
       '_replies': replies,
       if (replies.isNotEmpty) 'replies': replies.map((r) => r['id']).toList(),
     };
-    (messages[channel] ??= []).add(pending);
+    final pendingList = messages[channel] ??= [];
+    pendingList.add(pending);
+    _trimMessageCache(channel, pendingList);
     notifyListeners();
     try {
       final res = await api.request(
@@ -2100,6 +2131,7 @@ class ClientStore extends ChangeNotifier {
         list[i] = (res).cast<String, dynamic>();
       } else if (!list.any((m) => m['_id'] == res['_id'])) {
         list.add(res.cast<String, dynamic>());
+        _trimMessageCache(channel, list);
       }
       final slow = (channels[channel]?['slowmode'] as num?)?.toInt() ?? 0;
       if (slow > 0 && !can(channel, Perm.bypassSlowmode)) {
