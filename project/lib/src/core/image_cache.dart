@@ -163,6 +163,43 @@ Future<void> prefetchImages(Iterable<String> urls) async {
   ]);
 }
 
+/// Snapshot of the download byte caches for the diagnostics settings page.
+class ImageByteCacheStats {
+  const ImageByteCacheStats({
+    required this.memoryBytes,
+    required this.memoryEntries,
+    required this.webBytes,
+    required this.webEntries,
+    required this.inFlight,
+  });
+
+  final int memoryBytes;
+  final int memoryEntries;
+  final int webBytes;
+  final int webEntries;
+  final int inFlight;
+}
+
+ImageByteCacheStats imageByteCacheStats() => ImageByteCacheStats(
+  memoryBytes: _bytesMemory.size,
+  memoryEntries: _bytesMemory.map.length,
+  webBytes: _webBytes.size,
+  webEntries: _webBytes.map.length,
+  inFlight: _bytesInFlight.length + _active,
+);
+
+/// Empties downloaded-byte caches and the disk cache. Decoded images are
+/// owned by Flutter's PaintingBinding and are cleared by the caller.
+Future<void> clearDownloadedImageCaches() async {
+  _bytesMemory.map.clear();
+  _bytesMemory.size = 0;
+  _webBytes.map.clear();
+  _webBytes.size = 0;
+  _webFutures.clear();
+  _webFailedAt.clear();
+  if (useDiskImageCache) await imageCacheManager.emptyCache();
+}
+
 /// Releases half of each byte cache's budget. Called periodically by
 /// [startImageJanitor] and safe to invoke manually under memory pressure.
 void collectGarbage() {

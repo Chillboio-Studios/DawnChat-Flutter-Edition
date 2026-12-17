@@ -1,5 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/painting.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 
@@ -12,6 +14,7 @@ import 'package:provider/provider.dart';
 import '../../api/client_store.dart';
 import '../../router.dart';
 import '../profile/profile.dart' show showAddBot;
+import '../../core/image_cache.dart';
 import '../../core/languages.dart';
 import '../../core/links.dart';
 import '../../push/push_service.dart';
@@ -2160,13 +2163,50 @@ class _NativePageState extends State<NativePage> {
   }
 }
 
-// ---------------- Advanced ----------------
+// ---------------- Advanced / diagnostics ----------------
+
+String _megabytes(int bytes) =>
+    '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MiB';
 
 class AdvancedPage extends StatelessWidget {
   const AdvancedPage({super.key});
+
+  Future<void> _copyDiagnostics(BuildContext context) async {
+    final store = context.read<ClientStore>();
+    final info = await PackageInfo.fromPlatform();
+    final image = imageByteCacheStats();
+    final decoded = PaintingBinding.instance.imageCache;
+    final session = store.settings.activeSessionFor(store.host);
+    final lines = <String>[
+      'DawnChat ${info.version}+${info.buildNumber}',
+      'platform: ${kIsWeb ? 'web' : defaultTargetPlatform.name}',
+      'instance: ${store.host}',
+      'user: ${store.me?['_id'] ?? 'not signed in'}',
+      'session: ${session?.sessionId.isNotEmpty == true ? session!.sessionId : 'unknown'}',
+      'auth: ${store.authState.name}, gateway ready: ${store.ready}',
+      'downloaded image bytes: ${image.memoryEntries + image.webEntries} entries, ${_megabytes(image.memoryBytes + image.webBytes)}',
+      'decoded images: ${decoded.currentSize} entries, ${_megabytes(decoded.currentSizeBytes)}',
+      'image downloads active/queued: ${image.inFlight}',
+    ];
+    await Clipboard.setData(ClipboardData(text: lines.join('\n')));
+    if (context.mounted) showSnack(context, 'Diagnostics copied');
+  }
+
+  Future<void> _clearImageCaches(BuildContext context) async {
+    PaintingBinding.instance.imageCache.clear();
+    await clearDownloadedImageCaches();
+    if (context.mounted) showSnack(context, 'Image caches cleared');
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = context.watch<SettingsStore>();
+    final store = context.watch<ClientStore>();
+    final cs = context.cs;
+    final image = imageByteCacheStats();
+    final decoded = PaintingBinding.instance.imageCache;
+    final session = store.settings.activeSessionFor(store.host);
+
     Widget cb(String t, bool v, ValueChanged<bool> set) => CheckboxListTile(
       contentPadding: EdgeInsets.zero,
       controlAffinity: ListTileControlAffinity.leading,
@@ -2174,25 +2214,115 @@ class AdvancedPage extends StatelessWidget {
       onChanged: (x) => set(x ?? false),
       title: Text(tr(t)),
     );
+
+    Widget diagnostic(String label, String value) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 150,
+            child: Text(
+              tr(label),
+              style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
+            ),
+          ),
+          Expanded(
+            child: SelectableText(value, style: const TextStyle(fontSize: 12)),
+          ),
+        ],
+      ),
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        SectionTitle(tr('Advanced behaviour'), small: true),
         cb('Compact mode', s.compactMode, (v) => s.compactMode = v),
         cb("Show 'copy ID' in context menus", s.copyId, (v) => s.copyId = v),
-        _gap(24),
+        Padding(
+          padding: const EdgeInsets.only(bottom: Gap.md),
+          child: Text(
+            tr(
+              'DawnChat Flutter does not currently have hidden experiment flags; only settings that gate real behaviour are shown.',
+            ),
+            style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+          ),
+        ),
+        _gap(12),
+        SectionTitle(tr('Diagnostics'), small: true),
         CategoryGroup(
           children: [
-            CategoryButton(
-              title: const Text('GIF Picker Placeholder'),
-              description: const Text('Not available yet.'),
-              action: const _Check(false),
+            Padding(
+              padding: const EdgeInsets.all(Gap.md),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  FutureBuilder<PackageInfo>(
+                    future: PackageInfo.fromPlatform(),
+                    builder: (context, snap) => diagnostic(
+                      'Client',
+                      snap.hasData
+                          ? '${snap.data!.version}+${snap.data!.buildNumber}'
+                          : appVersionLabel,
+                    ),
+                  ),
+                  diagnostic(
+                    'Platform',
+                    kIsWeb ? 'web' : defaultTargetPlatform.name,
+                  ),
+                  diagnostic('Instance', store.host ?? 'default'),
+                  diagnostic(
+                    'User',
+                    store.me?['_id'] as String? ?? 'not signed in',
+                  ),
+                  diagnostic(
+                    'Session',
+                    session?.sessionId.isNotEmpty == true
+                        ? session!.sessionId
+                        : 'unknown',
+                  ),
+                  diagnostic(
+                    'Connection',
+                    'auth ${store.authState.name}; gateway ready: ${store.ready}',
+                  ),
+                  diagnostic(
+                    'Downloaded images',
+                    '${image.memoryEntries + image.webEntries} entries, ${_megabytes(image.memoryBytes + image.webBytes)}; ${image.inFlight} active/queued',
+                  ),
+                  diagnostic(
+                    'Decoded images',
+                    '${decoded.currentSize} entries, ${_megabytes(decoded.currentSizeBytes)}',
+                  ),
+                ],
+              ),
             ),
             CategoryButton(
-              title: const Text('Plugins v2 Placeholder'),
-              description: const Text('Not available yet.'),
-              action: const _Check(false),
+              icon: const Icon(Icons.copy_all_outlined),
+              title: Text(tr('Copy diagnostics')),
+              description: Text(
+                tr('Copies non-secret client, session and cache details.'),
+              ),
+              onTap: () => _copyDiagnostics(context),
+            ),
+            CategoryButton(
+              icon: const Icon(Icons.cleaning_services_outlined),
+              title: Text(tr('Clear image caches')),
+              description: Text(
+                tr('Clears decoded, memory and disk image caches.'),
+              ),
+              onTap: () => _clearImageCaches(context),
             ),
           ],
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: Gap.sm),
+          child: Text(
+            tr(
+              'Runtime logs are reported through the configured crash/reporting backend; this build does not keep a persistent local log buffer.',
+            ),
+            style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+          ),
         ),
       ],
     );
