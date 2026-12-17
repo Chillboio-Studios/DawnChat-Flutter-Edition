@@ -51,6 +51,75 @@ class IncomingCallOverlay extends StatelessWidget {
 
         void decline() => push.clearIncomingCall();
 
+        // Android's IncomingActivity is a full-screen surface rather than a
+        // banner. Mirror that in pure Dart on phone-sized layouts; desktop and
+        // tablets keep the less disruptive floating card below. This cannot
+        // appear over the Android lockscreen without a native full-screen
+        // intent, but it does provide the in-app full incoming-call surface.
+        if (MediaQuery.sizeOf(context).width <= 640) {
+          return Positioned.fill(
+            child: Material(
+              color: cs.surface,
+              child: SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.all(Gap.xl),
+                  child: Column(
+                    children: [
+                      const Spacer(),
+                      Text(
+                        tr('Incoming call'),
+                        style: TextStyle(
+                          fontSize: 15,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: Gap.xl),
+                      UserAvatar(userId: callerId, size: 112),
+                      const SizedBox(height: Gap.lg),
+                      Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 28,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: Gap.sm),
+                      Text(
+                        channel?['channel_type'] == 'Group'
+                            ? tr('Group call')
+                            : tr('Direct call'),
+                        style: TextStyle(color: cs.onSurfaceVariant),
+                      ),
+                      const Spacer(flex: 2),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: [
+                          _CallButton(
+                            icon: Icons.call_end,
+                            color: cs.error,
+                            label: tr('Decline'),
+                            onTap: decline,
+                          ),
+                          _CallButton(
+                            icon: Icons.call,
+                            color: cs.primary,
+                            label: tr('Accept'),
+                            onTap: accept,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: Gap.xl),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+
         return Positioned(
           top: MediaQuery.paddingOf(context).top + Gap.md,
           left: 0,
