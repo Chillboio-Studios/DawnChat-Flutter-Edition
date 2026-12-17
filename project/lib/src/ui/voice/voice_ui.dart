@@ -1253,6 +1253,19 @@ class _VoiceOverlayState extends State<VoiceOverlay> {
 class _PipCard extends StatelessWidget {
   const _PipCard();
 
+  void _expand(BuildContext context, VoiceManager voice) {
+    final store = context.read<ClientStore>();
+    final channelId = voice.channelId;
+    if (channelId == null) return;
+    final serverId = store.channels[channelId]?['server'] as String?;
+    voice.resetLayout();
+    context.goPath(
+      serverId == null
+          ? '/channel/$channelId'
+          : '/server/$serverId/channel/$channelId',
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final v = context.watch<VoiceManager>();
@@ -1306,6 +1319,16 @@ class _PipCard extends StatelessWidget {
                 ),
               ),
             ),
+          // Tapping the non-interactive part of the floating card re-enters
+          // and expands the call, matching the floating-call PiP behaviour of
+          // the other clients. This layer intentionally sits below the status
+          // and action controls so those buttons keep their normal gestures.
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _expand(context, v),
+            ),
+          ),
           const Positioned(
             left: Gap.md,
             top: Gap.md,
