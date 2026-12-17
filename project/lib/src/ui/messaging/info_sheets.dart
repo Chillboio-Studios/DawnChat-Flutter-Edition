@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 import '../../api/client_store.dart';
 import '../../core/i18n.dart';
 import '../../core/links.dart';
+import '../../state/settings_store.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../profile/profile.dart';
@@ -73,33 +74,80 @@ class _ReactionInfoView extends StatefulWidget {
 }
 
 class _ReactionInfoViewState extends State<_ReactionInfoView> {
-  final _requested = <String>{};
-  bool _removing = false;
+  static final _customEmojiKeyRe = RegExp(r'^[0-9A-Z]{26}$');
 
-  List<String> _users(ClientStore store) {
-    final message = store.messageById(widget.channelId, widget.messageId);
-    final reactions = (message?['reactions'] as Map?)?.cast<String, dynamic>();
-    return ((reactions?[widget.emoji] as List?) ?? const [])
-        .cast<String>()
-        .toSet()
-        .toList();
+  final _requestedUsers = <String>{};
+  final _requestedEmoji = <String>{};
+  final _emojiInfo = <String, Json>{};
+  bool _removing = false;
+  late String _selected = widget.emoji;
+
+  bool _isCustom(String emoji) => _customEmojiKeyRe.hasMatch(emoji);
+
+  Json? _message(ClientStore store) =>
+      store.messageById(widget.channelId, widget.messageId);
+
+  Map<String, List<String>> _reactions(ClientStore store) {
+    final raw = (_message(store)?['reactions'] as Map?)
+        ?.cast<String, dynamic>();
+    return {
+      for (final entry in raw?.entries ?? const <MapEntry<String, dynamic>>[])
+        if (entry.value is List)
+          entry.key: (entry.value as List).cast<String>().toSet().toList(),
+    };
   }
 
-  void _fetchMissing(ClientStore store, List<String> ids) {
+  List<String> _reactionKeys(
+    ClientStore store,
+    Map<String, List<String>> reactions,
+  ) {
+    final interactions =
+        ((_message(store)?['interactions'] as Map?)?['reactions'] as List?)
+            ?.cast<String>() ??
+        const <String>[];
+    String sortKey(String emoji) {
+      if (!_isCustom(emoji)) return emoji;
+      final cached = store.emojis[emoji] ?? _emojiInfo[emoji];
+      return ((cached?['name'] as String?) ?? emoji).toLowerCase();
+    }
+
+    return <String>{...reactions.keys, ...interactions}
+        .where((e) => e.isNotEmpty)
+        .toList()
+      ..sort((a, b) => sortKey(a).compareTo(sortKey(b)));
+  }
+
+  void _fetchMissingUsers(ClientStore store, List<String> ids) {
     for (final id in ids) {
-      if (store.user(id) != null || !_requested.add(id)) continue;
+      if (store.user(id) != null || !_requestedUsers.add(id)) continue;
       store.fetchUser(id).catchError((_) => const <String, dynamic>{});
     }
   }
 
-  Future<void> _removeOwn(ClientStore store) async {
+  void _fetchMissingEmoji(ClientStore store, List<String> keys) {
+    for (final id in keys.where(_isCustom)) {
+      if (store.emojis[id] != null ||
+          _emojiInfo.containsKey(id) ||
+          !_requestedEmoji.add(id)) {
+        continue;
+      }
+      store.api.get('/custom/emoji/$id').then((value) {
+        if (!mounted) return;
+        setState(
+          () => _emojiInfo[id] = (value as Map).cast<String, dynamic>(),
+        );
+      }).catchError((_) {});
+    }
+  }
+
+  Future<void> _removeOwn(ClientStore store, String emoji) async {
     if (_removing) return;
     setState(() => _removing = true);
     try {
       await store.react(
         widget.channelId,
         widget.messageId,
-        widget.emoji,
+        emoji,
         false,
       );
     } catch (e) {
@@ -113,32 +161,89 @@ class _ReactionInfoViewState extends State<_ReactionInfoView> {
   Widget build(BuildContext context) {
     final store = context.watch<ClientStore>();
     final cs = context.cs;
-    final ids = _users(store);
-    _fetchMissing(store, ids);
+    final reactions = _reactions(store);
+    final keys = _reactionKeys(store, reactions);
+    final selected = keys.contains(_selected)
+        ? _selected
+        : keys.contains(widget.emoji)
+        ? widget.emoji
+        : keys.isNotEmpty
+        ? keys.first
+        : widget.emoji;
+    final ids = reactions[selected] ?? const <String>[];
+    _fetchMissingUsers(store, ids);
+    _fetchMissingEmoji(store, keys);
     final own = store.userId;
-    final emojiName = store.emojis[widget.emoji]?['name'] as String?;
+    final custom = _isCustom(selected);
+    final emoji = custom ? store.emojis[selected] ?? _emojiInfo[selected] : null;
+    final emojiName = emoji?['name'] as String?;
+    final parent = (emoji?['parent'] as Map?)?.cast<String, dynamic>();
+    final parentId = parent?['id'] as String?;
+    final server = parentId == null ? null : store.servers[parentId];
+    final origin = !custom
+        ? 'DawnChat unicode emoji pack'
+        : parent?['type'] == 'Server'
+        ? (server?['name'] as String?) ?? 'Unknown or unavailable server'
+        : parent?['type'] == 'Detached'
+        ? 'Detached emoji'
+        : emoji == null
+        ? 'Loading…'
+        : 'Unknown or unavailable server';
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (keys.isNotEmpty) ...[
+          SizedBox(
+            height: 52,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(
+                horizontal: Gap.xl,
+                vertical: Gap.sm,
+              ),
+              itemCount: keys.length,
+              separatorBuilder: (_, _) => const SizedBox(width: Gap.sm),
+              itemBuilder: (context, i) {
+                final key = keys[i];
+                return ChoiceChip(
+                  selected: key == selected,
+                  showCheckmark: false,
+                  avatar: EmojiView(key, size: 18),
+                  label: Text('${reactions[key]?.length ?? 0}'),
+                  onSelected: (_) => setState(() => _selected = key),
+                );
+              },
+            ),
+          ),
+          const Divider(height: 1),
+        ],
         Padding(
-          padding: const EdgeInsets.fromLTRB(Gap.xl, 0, Gap.xl, Gap.md),
+          padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.md, Gap.xl, Gap.md),
           child: Row(
             spacing: Gap.md,
             children: [
-              EmojiView(widget.emoji, size: 34),
+              EmojiView(selected, size: 34),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      emojiName != null ? ':$emojiName:' : widget.emoji,
+                      custom
+                          ? ':${emojiName ?? selected}:'
+                          : selected,
                       style: const TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w700,
                       ),
                       overflow: TextOverflow.ellipsis,
+                    ),
+                    Text(
+                      tr('From {origin}', {'origin': origin}),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
                     ),
                     Text(
                       ids.length == 1
@@ -183,7 +288,9 @@ class _ReactionInfoViewState extends State<_ReactionInfoView> {
                       : null,
                   trailing: isOwn
                       ? TextButton.icon(
-                          onPressed: _removing ? null : () => _removeOwn(store),
+                          onPressed: _removing
+                              ? null
+                              : () => _removeOwn(store, selected),
                           icon: const Icon(Icons.remove_circle_outline, size: 18),
                           label: Text(tr('Remove')),
                         )
@@ -276,6 +383,7 @@ class _EmojiInfoViewState extends State<_EmojiInfoView> {
   @override
   Widget build(BuildContext context) {
     final store = context.watch<ClientStore>();
+    final settings = context.watch<SettingsStore>();
     final cs = context.cs;
     final id = widget.customId;
     final emoji = widget.emoji ??
@@ -383,6 +491,25 @@ class _EmojiInfoViewState extends State<_EmojiInfoView> {
                   ':${(emoji?['name'] as String?)}:',
                 ),
               ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(
+                settings.isFavouriteEmoji(id)
+                    ? Icons.star
+                    : Icons.star_outline,
+              ),
+              title: Text(
+                tr(
+                  settings.isFavouriteEmoji(id)
+                      ? 'Unfavourite emoji'
+                      : 'Favourite emoji',
+                ),
+              ),
+              onTap: () {
+                settings.toggleFavouriteEmoji(id);
+                Navigator.of(context).pop();
+              },
+            ),
           ] else ...[
             ListTile(
               contentPadding: EdgeInsets.zero,
