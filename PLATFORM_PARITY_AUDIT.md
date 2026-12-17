@@ -368,6 +368,43 @@ uses a real mobile navigation model that the Flutter app lacks:
   contrasting foregrounds derived automatically. Regression coverage is in
   `project/test/theme_overrides_test.dart`.
 
+## Ported/verified (fifth pass — polish and diagnostics, Agent J)
+
+- **Advanced experiments/diagnostics** (`7a9771b`) — the web client's only
+  experiment definitions are `gif_picker` and `plugins`; Flutter already has
+  a GIF picker and has no plugin implementation or generic feature-flag
+  store, so exposing those as labs toggles would be dead UI. The dead
+  placeholders were replaced with the real advanced toggles plus a
+  diagnostics surface: non-secret client/session/connection state,
+  downloaded/decoded image-cache sizes, copyable diagnostics, and a real
+  cache-clearing action.
+- **Incoming-call polish** (`1c18d89`) — phone-sized layouts now use a
+  full-screen in-app incoming-call surface with large caller identity and
+  prominent accept/decline controls, while larger layouts keep the floating
+  card. Lockscreen full-screen intents and answer/decline actions on the OS
+  notification still require native Android work and SDK verification.
+- **PiP polish** (`e6c342b`) — the floating call PiP already dragged,
+  corner-snapped and exposed call controls/re-entry; tapping its
+  non-interactive video/avatar area now expands and navigates back to the
+  owning voice channel without stealing control gestures.
+- **macOS titlebar inset** (`4c81bce`) — the custom frame now reserves the
+  macOS traffic-light area and omits duplicate Windows/Linux caption buttons
+  on macOS. Compile-only verified on Windows; runtime macOS verification is
+  still required.
+- **Text edit context menus — verified present** — the composer routes
+  `EditableText` context-menu items through `ImagePasteRegion`, preserves
+  cut/copy/select-all, replaces only the paste action, and uses
+  `AdaptiveTextSelectionToolbar` (`composer.dart`, `image_paste_region.dart`).
+  Other inputs use Flutter's default adaptive text-selection menus.
+- **Composer markdown marks — verified present** — `MarkdownEditingController`
+  already styles headings, bold, italic, strikethrough, inline code, quotes
+  and links while editing and is the controller used by the composer, so the
+  requested high-value CodeMirror parity improvement was already implemented.
+- **Large-server cache bound** (`ea66326`) — live/pending message windows are
+  capped at 250 messages per open channel instead of growing without bound;
+  backwards history paging remains intact and falsely-retained conversation
+  start state is corrected when the oldest cached rows are dropped.
+
 ## Verification status
 
 - `flutter analyze` clean (0 errors, 0 warnings; info-level deprecation

@@ -127,6 +127,21 @@ message search, rich embeds, desktop shell (tray/updater/autostart),
 i18n+RTL, age/geo gate, embedded admin panel (20 pages — ahead of web),
 keymap permissions (com.dawnchat.permissions.* — Go-backend compatible).
 
+Polish/diagnostics parity batch (7a9771b, 1c18d89, e6c342b, 4c81bce,
+ea66326): Advanced settings no longer contain dead experiment placeholders —
+the Flutter codebase has no generic feature-flag store, its GIF picker is
+already real, and plugins do not exist to gate — so the surface now exposes
+only real toggles plus copyable non-secret diagnostics and image-cache
+inspection/clearing. Phone-sized incoming calls use a full-screen in-app
+accept/decline surface; the floating call PiP gains tap-to-expand/re-entry;
+macOS custom frames reserve native traffic-light space instead of duplicating
+caption controls; and live message windows are bounded at 250 messages per
+open channel without breaking backwards paging. Text-field edit menus and
+composer markdown syntax styling were existence-verified as already present
+(`ImagePasteRegion`'s adaptive edit menu and `MarkdownEditingController`).
+Remaining native Android call gaps are lockscreen full-screen intents and OS
+notification answer/decline actions, which require SDK-verified native work.
+
 ## Rules for agents
 
 - Update this file when a gap lands: move it to present with the commit ref.
