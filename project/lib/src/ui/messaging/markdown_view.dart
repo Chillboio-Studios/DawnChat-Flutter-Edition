@@ -204,7 +204,6 @@ Future<void> handleLink(
   String? display,
 }) async {
   final store = context.read<ClientStore>();
-  final settings = context.read<SettingsStore>();
   final u = Uri.tryParse(href);
   if (u == null) return;
   if (!{'http', 'https', 'mailto', 'tel'}.contains(u.scheme)) return;
@@ -224,9 +223,95 @@ Future<void> handleLink(
     if (inApp.server != null) return context.goPath('/server/${inApp.server}');
   }
 
-  if (u.scheme == 'mailto' || u.scheme == 'tel' || settings.isTrusted(u))
-    return openUrl(href);
-  await showLinkWarning(context, u, display ?? href);
+  if (screenClassOf(MediaQuery.sizeOf(context)) != ScreenClass.desktop) {
+    return showLinkInfoSheet(context, u, display ?? href);
+  }
+  return openExternalLink(context, u, display ?? href);
+}
+
+/// Opens an external destination after applying DawnChat's trusted-origin
+/// and deceptive-display safety rules.
+Future<void> openExternalLink(
+  BuildContext context,
+  Uri url,
+  String display,
+) async {
+  final settings = context.read<SettingsStore>();
+  if (url.scheme == 'mailto' || url.scheme == 'tel' || settings.isTrusted(url)) {
+    return openUrl(url.toString());
+  }
+  await showLinkWarning(context, url, display);
+}
+
+/// Android-style link confirmation sheet: the complete URL is visible before
+/// it is opened, with explicit open and copy actions.
+Future<void> showLinkInfoSheet(
+  BuildContext context,
+  Uri url,
+  String display,
+) {
+  final href = url.toString();
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (sheetContext) {
+      final cs = sheetContext.cs;
+      final deceptive = href != display;
+      return SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(Gap.xl, 0, Gap.xl, Gap.lg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                tr('Link'),
+                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: Gap.md),
+              Container(
+                padding: const EdgeInsets.all(Gap.md),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHighest,
+                  borderRadius: br(Radius_.md),
+                ),
+                child: SelectableText(
+                  href,
+                  style: TextStyle(color: cs.primary),
+                ),
+              ),
+              if (deceptive) ...[
+                const SizedBox(height: Gap.sm),
+                Text(
+                  tr('The visible text does not match this destination.'),
+                  style: TextStyle(color: cs.error, fontSize: 12),
+                ),
+              ],
+              const SizedBox(height: Gap.lg),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.open_in_new),
+                title: Text(tr('Open link')),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  openExternalLink(context, url, display);
+                },
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.copy_outlined),
+                title: Text(tr('Copy link')),
+                onTap: () {
+                  copyText(context, href);
+                  Navigator.pop(sheetContext);
+                },
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
 }
 
 Future<void> showLinkWarning(
