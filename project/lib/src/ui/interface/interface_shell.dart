@@ -390,9 +390,9 @@ class _InterfaceShellState extends State<InterfaceShell> {
     super.didUpdateWidget(old);
     if (old.location != widget.location) {
       _trackPath();
-      // On phones the drawer stays open while the user browses a server's
-      // channel list; it closes once a channel or another destination is
-      // chosen.
+      // On phone/tablet the drawer stays open while the user browses a
+      // server's channel list; it closes once a channel or another
+      // destination is chosen.
       final target = NavTarget.parse(widget.location, _store);
       if (target.channelId != null || target.serverId == null) {
         _scaffold.currentState?.closeDrawer();
@@ -487,14 +487,18 @@ class _InterfaceShellState extends State<InterfaceShell> {
       });
     }
 
-    if (sc == ScreenClass.phone) {
+    if (sc != ScreenClass.desktop) {
+      final isPhone = sc == ScreenClass.phone;
       final path = relPath(widget.location);
-      final showTabs = _showPhoneTabs(path, target);
+      final showTabs = isPhone && _showPhoneTabs(path, target);
       return Scaffold(
         key: _scaffold,
         backgroundColor: cs.surfaceContainerHigh,
         drawer: Drawer(
-          width: size.width * 0.92,
+          // Android's modal drawer sheet caps out at 360dp. Phones need the
+          // extra width fraction so the rail plus channel list remain usable
+          // on narrow screens; tablets use the standard drawer width.
+          width: isPhone ? size.width * 0.92 : 360,
           backgroundColor: cs.surfaceContainerHigh,
           child: SafeArea(
             child: Row(
@@ -579,7 +583,7 @@ class _InterfaceShellState extends State<InterfaceShell> {
                 ],
               )
             : null,
-        floatingActionButton: target.channelId == null
+        floatingActionButton: isPhone && target.channelId == null
             ? FloatingActionButton.small(
                 heroTag: 'quick-switcher',
                 tooltip: tr('Quick switch'),
@@ -588,7 +592,7 @@ class _InterfaceShellState extends State<InterfaceShell> {
               )
             : null,
         body: SafeArea(
-          child: _PhoneContent(scaffold: _scaffold, child: content),
+          child: _DrawerContent(scaffold: _scaffold, child: content),
         ),
       );
     }
@@ -645,8 +649,8 @@ class _InterfaceShellState extends State<InterfaceShell> {
   }
 }
 
-class _PhoneContent extends StatelessWidget {
-  const _PhoneContent({required this.scaffold, required this.child});
+class _DrawerContent extends StatelessWidget {
+  const _DrawerContent({required this.scaffold, required this.child});
   final GlobalKey<ScaffoldState> scaffold;
   final Widget child;
 

@@ -32,27 +32,28 @@ class PageHeader extends StatelessWidget {
   final Widget? subtitle;
   final List<Widget> actions;
 
-  /// Replaces the phone drawer button when set (e.g. a back button).
+  /// Replaces the drawer button when set (e.g. a back button).
   final Widget? leading;
 
   /// Shows [leading] on desktop/tablet widths too. Most in-app headers only
-  /// need phone back affordances, while pushed flows such as Catch up need one
+  /// need drawer-layout back affordances, while pushed flows such as Catch up need one
   /// at every width.
   final bool alwaysShowLeading;
 
   @override
   Widget build(BuildContext context) {
     final cs = context.cs;
-    final isPhone = MediaQuery.sizeOf(context).width <= 600;
+    final usesDrawer =
+        screenClassOf(MediaQuery.sizeOf(context)) != ScreenClass.desktop;
     return Container(
       height: 48,
       padding: const EdgeInsets.symmetric(horizontal: Gap.md),
       color: cs.surfaceContainerLow,
       child: Row(
         children: [
-          if ((isPhone || alwaysShowLeading) && leading != null)
+          if ((usesDrawer || alwaysShowLeading) && leading != null)
             leading!
-          else if (isPhone)
+          else if (usesDrawer)
             IconButton(
               icon: const Icon(Icons.menu),
               onPressed: () => Scaffold.maybeOf(context)?.openDrawer(),
