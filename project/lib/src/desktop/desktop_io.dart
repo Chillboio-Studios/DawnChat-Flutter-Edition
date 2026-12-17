@@ -165,6 +165,12 @@ class Titlebar extends StatelessWidget {
     final custom = context.select<SettingsStore, bool>((s) => s.customFrame);
     if (!custom) return child;
     final cs = Theme.of(context).colorScheme;
+    // macOS keeps the native traffic-light controls inside a hidden title
+    // bar (the same configuration Electron uses, with lights inset at 8,8).
+    // Reserve their width and do not draw the Windows/Linux caption buttons,
+    // otherwise close/minimise/zoom are duplicated and the title overlaps the
+    // native controls. This is compile-only verified on the Windows dev host.
+    final macLights = Platform.isMacOS;
     return Column(
       children: [
         Material(
@@ -176,7 +182,7 @@ class Titlebar extends StatelessWidget {
                 Expanded(
                   child: DragToMoveArea(
                     child: Padding(
-                      padding: const EdgeInsets.only(left: 12),
+                      padding: EdgeInsets.only(left: macLights ? 78 : 12),
                       child: Align(
                         alignment: Alignment.centerLeft,
                         child: Text(
@@ -191,14 +197,16 @@ class Titlebar extends StatelessWidget {
                     ),
                   ),
                 ),
-                _Btn(Icons.remove, () => windowManager.minimize()),
-                _Btn(
-                  Icons.crop_square,
-                  () async => (await windowManager.isMaximized())
-                      ? windowManager.unmaximize()
-                      : windowManager.maximize(),
-                ),
-                _Btn(Icons.close, () => windowManager.close(), danger: true),
+                if (!macLights) ...[
+                  _Btn(Icons.remove, () => windowManager.minimize()),
+                  _Btn(
+                    Icons.crop_square,
+                    () async => (await windowManager.isMaximized())
+                        ? windowManager.unmaximize()
+                        : windowManager.maximize(),
+                  ),
+                  _Btn(Icons.close, () => windowManager.close(), danger: true),
+                ],
               ],
             ),
           ),
