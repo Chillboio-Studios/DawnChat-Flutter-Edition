@@ -142,6 +142,20 @@ composer markdown syntax styling were existence-verified as already present
 Remaining native Android call gaps are lockscreen full-screen intents and OS
 notification answer/decline actions, which require SDK-verified native work.
 
+Android mobile parity batch (ca2093b, 9039f17, d2b27cd, 58c3eed, 392bd85,
+eef3e6b, 4a7a20a, b8da9e5): reaction chips expose Android-style per-emoji
+reaction sheets with counts, metadata, reactor resolution and own-reaction
+removal; custom/unicode emoji expose copy, attribution, origin and favourite
+controls; non-desktop external links use the URL info sheet with deceptive
+link warnings; profile mutual friends/servers/groups are fully fetched rather
+than partial-cache only; compact/tablet member buttons open a modal member
+list while webhook-authored messages open the correct webhook explanation
+sheet; self server-identity editing follows owner/RemoveNickname/RemoveAvatar
+capability rules and supports account-local discriminator/avatar display
+preferences; and tablet/compact-height layouts use a combined modal
+navigation drawer instead of either desktop split navigation or phone-only
+bottom navigation.
+
 ## Rules for agents
 
 - Update this file when a gap lands: move it to present with the commit ref.

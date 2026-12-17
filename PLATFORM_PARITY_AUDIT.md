@@ -405,6 +405,45 @@ uses a real mobile navigation model that the Flutter app lacks:
   backwards history paging remains intact and falsely-retained conversation
   start state is corrected when the oldest cached rows are dropped.
 
+## Ported/verified (sixth pass — Android mobile parity, Agent I)
+
+- **Reaction info sheet** (`ca2093b`, `b8da9e5`) — reaction chips now open an
+  adaptive sheet/dialog on long press or secondary tap. The implementation
+  follows Android's `ReactionInfoSheet`: horizontal per-emoji selectors with
+  reactor counts, combined active/historical reaction keys, custom-emoji
+  sorting/name metadata, server or detached origin attribution, lazily
+  resolved reactor rows, profile navigation, and own-reaction removal.
+- **Emote info sheet** (`9039f17`, `b8da9e5`) — custom emoji taps open an
+  info sheet with preview, `:name:`/ID copying, creator attribution, and
+  server/detached origin loaded through `/custom/emoji/{id}` when necessary.
+  The sheet also wires the existing favourite-emoji store/picker path, and
+  unicode inline emoji expose their metadata/copy surface when a name is
+  available.
+- **Link info sheet** (`d2b27cd`) — non-desktop external links route through
+  the Android-style bottom sheet showing the destination with open/copy
+  actions; visible-link/destination mismatches produce the stronger deceptive
+  link warning. Desktop layouts keep their pre-existing trusted-origin
+  warning dialog.
+- **Profile mutuals completion** (`58c3eed`) — profile pages now fetch and
+  render complete mutual-friend, mutual-server, and mutual-group lists rather
+  than relying on already cached/partial overlapping slices.
+- **Member list and webhook sheets** (`392bd85`) — the channel member button
+  on compact/tablet layouts opens a modal member list reusing the permission
+  filtered role/group list interactions (tap for user card, long press or
+  secondary tap for member actions). Webhook-authored message avatar/name
+  taps open the informational webhook sheet and no longer show misleading
+  user profile/actions.
+- **Server identity controls** (`eef3e6b`) — self identity editing is exposed
+  independently of nickname/avatar permissions and gates controls by the
+  server-owner/RemoveNickname/RemoveAvatar capability rules. Account-local
+  identity display preferences control username discriminators and whether
+  server avatars are ignored for that user in messages, matching Android's
+  server-identity options semantics.
+- **Tablet-aware navigation** (`4a7a20a`) — tablet and compact-height
+  non-desktop layouts use a modal 360dp navigation drawer combining rail and
+  sidebar content instead of the desktop split shell, while avoiding phone
+  bottom tabs/FAB behaviour. Phones retain the existing bottom navigation.
+
 ## Verification status
 
 - `flutter analyze` clean (0 errors, 0 warnings; info-level deprecation
@@ -427,6 +466,11 @@ uses a real mobile navigation model that the Flutter app lacks:
   remained clean (0 errors, 0 warnings; info noise only) and `flutter test`
   finished 81/84, with only the three known pre-existing Windows pasteboard
   failures in `image_paste_region_test.dart`.
+- Sixth-pass Agent I verification after `b8da9e5`: full `flutter analyze`
+  completed with 0 errors and 0 warnings (210 pre-existing/info-level lint
+  findings only); full `flutter test` finished 81/84, with the same three
+  known pre-existing Windows pasteboard failures in
+  `image_paste_region_test.dart`.
 - Kotlin service NOT compile-verified — no Android SDK on this machine
   (`ANDROID_HOME` unset). Needs `flutter build apk` on a machine with
   the SDK before release.
