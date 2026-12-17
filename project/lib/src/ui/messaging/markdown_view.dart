@@ -19,6 +19,7 @@ import '../menus/context_menu.dart';
 import '../menus/user_menu.dart';
 import '../profile/hover_user_card.dart';
 import '../widgets.dart';
+import 'info_sheets.dart';
 import 'time_utils.dart';
 import '../../core/i18n.dart';
 
@@ -718,6 +719,15 @@ Widget _customEmojiInline(_Ctx c, String id) {
     final favourite = settings.isFavouriteEmoji(id);
     showContextMenu(c.context, position, [
       MenuItem.button(
+        'Emoji info',
+        icon: Icons.info_outline,
+        onTap: () => showEmojiInfoSheet(
+          c.context,
+          customId: id,
+          emoji: c.store.emojis[id],
+        ),
+      ),
+      MenuItem.button(
         favourite ? 'Unfavourite emoji' : 'Favourite emoji',
         icon: favourite ? Icons.star : Icons.star_outline,
         onTap: () => settings.toggleFavouriteEmoji(id),
@@ -729,10 +739,15 @@ Widget _customEmojiInline(_Ctx c, String id) {
     message: ':$name:\n${tr('Alt+Click to favourite')}',
     child: GestureDetector(
       onTap: () {
-        if (HardwareKeyboard.instance.isAltPressed &&
-            !settings.isFavouriteEmoji(id)) {
-          settings.toggleFavouriteEmoji(id);
+        if (HardwareKeyboard.instance.isAltPressed) {
+          if (!settings.isFavouriteEmoji(id)) settings.toggleFavouriteEmoji(id);
+          return;
         }
+        showEmojiInfoSheet(
+          c.context,
+          customId: id,
+          emoji: c.store.emojis[id],
+        );
       },
       onSecondaryTapUp: (d) => menu(d.globalPosition),
       onLongPressStart: (d) => menu(d.globalPosition),

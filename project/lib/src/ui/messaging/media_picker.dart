@@ -21,6 +21,7 @@ import '../../theme/tokens.dart';
 import '../menus/context_menu.dart';
 import '../widgets.dart';
 import 'embeds.dart';
+import 'info_sheets.dart';
 import 'markdown_view.dart';
 import '../../core/i18n.dart';
 
@@ -357,6 +358,16 @@ class _EmojiPickerState extends State<_EmojiPicker> {
     if (id.isEmpty) return;
     final favourite = settings.isFavouriteEmoji(id);
     showContextMenu(context, position, [
+      if (item is _Custom)
+        MenuItem.button(
+          'Emoji info',
+          icon: Icons.info_outline,
+          onTap: () => showEmojiInfoSheet(
+            context,
+            customId: item.emoji['_id'] as String,
+            emoji: item.emoji,
+          ),
+        ),
       MenuItem.button(
         favourite ? 'Unfavourite emoji' : 'Favourite emoji',
         icon: favourite ? Icons.star : Icons.star_outline,

@@ -3,10 +3,11 @@ import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
 import '../../core/i18n.dart';
-import '../../core/json.dart';
+import '../../core/links.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../profile/profile.dart';
+import '../net_image.dart';
 import '../widgets.dart';
 import 'markdown_view.dart';
 
@@ -197,3 +198,210 @@ class _ReactionInfoViewState extends State<_ReactionInfoView> {
   }
 }
 
+/// Shows metadata for a custom or unicode emoji.
+///
+/// Custom emoji carry the server parent in the API payload when the emoji is
+/// attached to a server. Detached emoji (and entries fetched individually by
+/// id, whose Go response intentionally omits parent metadata) are labelled as
+/// such rather than inventing unavailable data.
+Future<void> showEmojiInfoSheet(
+  BuildContext context, {
+  String? customId,
+  Json? emoji,
+  String? unicode,
+  String? unicodeName,
+}) {
+  final content = _EmojiInfoView(
+    customId: customId,
+    emoji: emoji,
+    unicode: unicode,
+    unicodeName: unicodeName,
+  );
+  final sc = screenClassOf(MediaQuery.sizeOf(context));
+  if (sc == ScreenClass.desktop) {
+    return showDialog<void>(
+      context: context,
+      builder: (_) => Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 400),
+          child: content,
+        ),
+      ),
+    );
+  }
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (_) => SafeArea(child: content),
+  );
+}
+
+class _EmojiInfoView extends StatefulWidget {
+  const _EmojiInfoView({
+    this.customId,
+    this.emoji,
+    this.unicode,
+    this.unicodeName,
+  });
+  final String? customId;
+  final Json? emoji;
+  final String? unicode;
+  final String? unicodeName;
+
+  @override
+  State<_EmojiInfoView> createState() => _EmojiInfoViewState();
+}
+
+class _EmojiInfoViewState extends State<_EmojiInfoView> {
+  Json? _fetched;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final id = widget.customId;
+    if (id != null && widget.emoji == null) {
+      final store = context.read<ClientStore>();
+      if (store.emojis[id] == null) {
+        store.api.get('/custom/emoji/$id').then((value) {
+          if (!mounted) return;
+          setState(() => _fetched = (value as Map).cast<String, dynamic>());
+        }).catchError((_) {
+          if (mounted) setState(() => _failed = true);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final store = context.watch<ClientStore>();
+    final cs = context.cs;
+    final id = widget.customId;
+    final emoji = widget.emoji ??
+        (id == null ? null : store.emojis[id]) ??
+        _fetched;
+    final custom = id != null;
+    final name = custom
+        ? (emoji?['name'] as String?) ?? 'Unknown emoji'
+        : widget.unicodeName ?? 'Unicode emoji';
+    final parent = (emoji?['parent'] as Map?)?.cast<String, dynamic>();
+    final parentId = parent?['id'] as String?;
+    final server = parentId == null ? null : store.servers[parentId];
+    final origin = !custom
+        ? 'DawnChat unicode emoji pack'
+        : parent?['type'] == 'Server'
+        ? (server?['name'] as String?) ?? 'Unknown or unavailable server'
+        : parent?['type'] == 'Detached'
+        ? 'Detached emoji'
+        : _failed
+        ? 'Unavailable'
+        : 'Loading…';
+
+    Widget preview;
+    if (custom) {
+      preview = NetImage(
+        '$customEmojiBaseUrl/$id',
+        width: 72,
+        height: 72,
+        fit: BoxFit.contain,
+        errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined, size: 48),
+      );
+    } else {
+      preview = EmojiView(widget.unicode ?? '', size: 72);
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Gap.xl, 0, Gap.xl, Gap.xl),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            spacing: Gap.lg,
+            children: [
+              Container(
+                width: 88,
+                height: 88,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHighest,
+                  borderRadius: br(Radius_.lg),
+                ),
+                child: preview,
+              ),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 4,
+                  children: [
+                    Text(
+                      custom ? ':$name:' : name,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    Text(
+                      tr('From {origin}', {'origin': origin}),
+                      style: TextStyle(color: cs.onSurfaceVariant),
+                    ),
+                    if (emoji?['animated'] == true)
+                      Text(
+                        tr('Animated'),
+                        style: TextStyle(color: cs.primary, fontSize: 12),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: Gap.lg),
+          if (custom) ...[
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.tag),
+              title: Text(tr('Copy emoji ID')),
+              subtitle: Text(id, overflow: TextOverflow.ellipsis),
+              onTap: () => copyText(context, id),
+            ),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.short_text),
+              title: Text(tr('Copy emoji markdown')),
+              subtitle: Text(':$id:', overflow: TextOverflow.ellipsis),
+              onTap: () => copyText(context, ':$id:'),
+            ),
+            if ((emoji?['name'] as String?) != null)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.emoji_emotions_outlined),
+                title: Text(tr('Copy emoji name')),
+                subtitle: Text(':${(emoji?['name'] as String?)}:'),
+                onTap: () => copyText(
+                  context,
+                  ':${(emoji?['name'] as String?)}:',
+                ),
+              ),
+          ] else ...[
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.emoji_emotions_outlined),
+              title: Text(tr('Copy emoji')),
+              subtitle: Text(widget.unicode ?? ''),
+              onTap: () => copyText(context, widget.unicode ?? ''),
+            ),
+            if (widget.unicodeName != null)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.short_text),
+                title: Text(tr('Copy emoji name')),
+                subtitle: Text(':${widget.unicodeName}:'),
+                onTap: () => copyText(context, ':${widget.unicodeName}:'),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+}
