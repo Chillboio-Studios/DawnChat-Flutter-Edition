@@ -73,7 +73,8 @@ class ProfileData extends ChangeNotifier {
             if (store.servers[s] != null) store.servers[s]!,
         ];
         mutualGroups = [
-          for (final id in ((r['channels'] as List?) ?? const []).cast<String>())
+          for (final id
+              in ((r['channels'] as List?) ?? const []).cast<String>())
             if (store.channels[id]?['channel_type'] == 'Group')
               store.channels[id]!,
         ];
@@ -230,7 +231,11 @@ class _ProfileBannerState extends State<ProfileBanner> {
     final username = u['username'] as String? ?? '';
     final pr = member?['pronouns'] ?? u['pronouns'];
     final pronouns = pr is List ? pr.join('/') : pr as String?;
-    final avatarUrl = store.avatarUrl(widget.data.userId, size: 96);
+    final memberAvatarUrl = member?['avatar'] != null
+        ? store.api.fileUrl('avatars', member!['avatar'] as Map, width: 192)
+        : null;
+    final avatarUrl =
+        memberAvatarUrl ?? store.avatarUrl(widget.data.userId, size: 96);
 
     return Material(
       borderRadius: br(Radius_.xl),
@@ -377,7 +382,8 @@ class ProfileActions extends StatelessWidget {
             ? (store.canInServer(sid, Perm.changeNickname) ||
                   store.canInServer(sid, Perm.changeAvatar))
             : ((store.canInServer(sid, Perm.manageNicknames) ||
-                      store.canInServer(sid, Perm.removeAvatars)) &&
+                      (store.canInServer(sid, Perm.removeAvatars) &&
+                          store.members[sid]?[id]?['avatar'] != null)) &&
                   store.inferiorToMe(sid, id));
       }
       return self;
@@ -421,6 +427,12 @@ class ProfileActions extends StatelessWidget {
           FilledButton.tonal(
             onPressed: () => showAddBot(context, data.publicBot!),
             child: Text(tr('Add Bot')),
+          ),
+        if (data.user.isNotEmpty)
+          IconButton(
+            tooltip: tr('Identity options'),
+            icon: const Icon(Icons.badge_outlined, size: 16),
+            onPressed: () => showServerIdentityOptions(context, id),
           ),
         if (canEdit())
           IconButton(
@@ -841,13 +853,16 @@ class _ProfileModalState extends State<_ProfileModal> {
 
   @override
   Widget build(BuildContext context) {
-    context.watch<ClientStore>();
+    final store = context.watch<ClientStore>();
     return ListenableBuilder(
       listenable: data,
       builder: (c, _) {
         final u = data.user;
+        final member = widget.serverId == null
+            ? null
+            : store.members[widget.serverId]?[widget.userId];
         final bgFile = data.profile?['background'] as Map?;
-        final avatarFile = u['avatar'] as Map?;
+        final avatarFile = (member?['avatar'] as Map?) ?? u['avatar'] as Map?;
         final urls = ApiClientUrls.of(c);
         final cells = <ProfileCell>[
           ProfileCell(

@@ -143,7 +143,8 @@ List<MenuItem> userMenu(
         ? (store.canInServer(sid, Perm.changeNickname) ||
               store.canInServer(sid, Perm.changeAvatar))
         : ((store.canInServer(sid, Perm.manageNicknames) ||
-                  store.canInServer(sid, Perm.removeAvatars)) &&
+                  (store.canInServer(sid, Perm.removeAvatars) &&
+                      member['avatar'] != null)) &&
               store.inferiorToMe(sid, userId));
   }
 
@@ -174,9 +175,7 @@ List<MenuItem> userMenu(
   final voiceChannels = sid == null
       ? const <Json>[]
       : store.channels.values
-            .where(
-              (c) => c['server'] == sid && c['voice'] != null,
-            )
+            .where((c) => c['server'] == sid && c['voice'] != null)
             .toList();
   final canBanNonMember =
       !self &&

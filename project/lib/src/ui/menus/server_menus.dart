@@ -44,9 +44,6 @@ List<MenuItem> serverMenu(BuildContext context, String serverId) {
   final inviteChannel = channels
       .where((c) => store.can(c['_id'] as String, Perm.inviteOthers))
       .firstOrNull;
-  final canIdentity =
-      store.canInServer(serverId, Perm.changeNickname) ||
-      store.canInServer(serverId, Perm.changeAvatar);
   final canSettings =
       isOwner ||
       [
@@ -155,7 +152,7 @@ List<MenuItem> serverMenu(BuildContext context, String serverId) {
         icon: Icons.person_add_outlined,
         onTap: () => showCreateInvite(context, inviteChannel['_id'] as String),
       ),
-    if (canIdentity)
+    if (store.userId != null)
       MenuItem.button(
         tr('Edit your identity'),
         icon: Icons.face,
@@ -174,7 +171,7 @@ List<MenuItem> serverMenu(BuildContext context, String serverId) {
         onTap: () => showViewAsRoleModal(context, serverId),
       ),
     if (inviteChannel != null ||
-        canIdentity ||
+        store.userId != null ||
         canSettings ||
         store.canPreviewRole(serverId))
       const MenuItem.divider(),

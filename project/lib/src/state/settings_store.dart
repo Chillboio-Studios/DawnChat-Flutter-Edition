@@ -708,6 +708,24 @@ class SettingsStore extends ChangeNotifier {
   set compactMode(bool v) => _set('settings.appearance:compact_mode', v);
   bool get copyId => _get('settings.advanced:copy_id', false);
   set copyId(bool v) => _set('settings.advanced:copy_id', v);
+
+  /// Per-user server-identity display overrides (Android's experimental
+  /// ServerIdentityOptionsSheet). They are account-local preference state and
+  /// intentionally do not sync across devices.
+  bool serverIdentityShowUsernameDiscriminator(String userId) => _get(
+    'settings.serverIdentityOptions.$userId.showUsernameDiscriminator',
+    false,
+  );
+  void setServerIdentityShowUsernameDiscriminator(String userId, bool value) =>
+      _set(
+        'settings.serverIdentityOptions.$userId.showUsernameDiscriminator',
+        value,
+      );
+
+  bool serverIdentityIgnoreAvatar(String userId) =>
+      _get('settings.serverIdentityOptions.$userId.ignoreServerAvatar', false);
+  void setServerIdentityIgnoreAvatar(String userId, bool value) =>
+      _set('settings.serverIdentityOptions.$userId.ignoreServerAvatar', value);
   bool get autoplayGifOnHover =>
       _get('settings.accessibility:autoplay_gif_on_hover', false);
   set autoplayGifOnHover(bool v) =>

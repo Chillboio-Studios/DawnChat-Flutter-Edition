@@ -43,6 +43,38 @@ bool _isMobile(BuildContext context) =>
     defaultTargetPlatform == TargetPlatform.iOS ||
     MediaQuery.sizeOf(context).width <= 600;
 
+/// Avatar precedence used by Android messages: masquerade, webhook, member
+/// server avatar, then the account avatar. [ignoreServerAvatar] is the local
+/// per-user identity option and only suppresses the member-avatar tier.
+String? _messageAvatarUrl(
+  ClientStore store,
+  Json message,
+  String? serverId, {
+  bool ignoreServerAvatar = false,
+  double width = 72,
+}) {
+  final author = message['author'] as String?;
+  final masq = message['masquerade'] as Map?;
+  if (masq?['avatar'] != null) {
+    return '${store.api.config?.proxyUrl}/proxy?url=${Uri.encodeQueryComponent(masq!['avatar'] as String)}';
+  }
+  final webhook = message['webhook'] as Map?;
+  if (webhook?['avatar'] != null) {
+    return '${store.api.config?.filesUrl}/avatars/${webhook!['avatar']}';
+  }
+  if (!ignoreServerAvatar && serverId != null && author != null) {
+    final member = store.members[serverId]?[author];
+    if (member?['avatar'] != null) {
+      return store.api.fileUrl(
+        'avatars',
+        member!['avatar'] as Map,
+        width: width.round(),
+      );
+    }
+  }
+  return store.avatarUrl(author, size: width);
+}
+
 /// One message in a channel (`Message` + `MessageContainer` of the web client).
 class MessageTile extends StatefulWidget {
   const MessageTile({
@@ -131,13 +163,17 @@ class _MessageTileState extends State<MessageTile> {
         parseCssColour(masq?['colour'] as String?) ??
         store.roleColour(author, sid);
 
-    final avatarUrl = masq?['avatar'] != null
-        ? '${store.api.config?.proxyUrl}/proxy?url=${Uri.encodeQueryComponent(masq!['avatar'] as String)}'
-        : webhook?['avatar'] != null
-        ? '${store.api.config?.filesUrl}/avatars/${webhook!['avatar']}'
-        : member?['avatar'] != null
-        ? store.api.fileUrl('avatars', member!['avatar'] as Map, width: 72)
-        : store.avatarUrl(author, size: 72);
+    final showUsernameDiscriminator =
+        author != null &&
+        settings.serverIdentityShowUsernameDiscriminator(author);
+    final ignoreServerAvatar =
+        author != null && settings.serverIdentityIgnoreAvatar(author);
+    final avatarUrl = _messageAvatarUrl(
+      store,
+      m,
+      sid,
+      ignoreServerAvatar: ignoreServerAvatar,
+    );
 
     // Mentioned messages render on a primary-container background; text
     // inside must switch to its matching on-colour or high-contrast themes
@@ -162,6 +198,12 @@ class _MessageTileState extends State<MessageTile> {
     List<MenuItem> userItems() =>
         userMenu(context, author ?? '', serverId: sid, contextMessage: m);
 
+    final nameColour =
+        colour ?? (mentioned ? cs.onPrimaryContainer : cs.onSurface);
+    final identityTag = showUsernameDiscriminator && user != null
+        ? store.userTag(user)
+        : null;
+
     Widget usernameWidget() => HoverUserCard(
       userId: isLink || webhook != null ? null : author,
       serverId: sid,
@@ -172,16 +214,32 @@ class _MessageTileState extends State<MessageTile> {
           onSecondaryTapUp: author == null || webhook != null
               ? null
               : (d) => showContextMenu(context, d.globalPosition, userItems()),
-          child: Text(
-            name,
+          child: Text.rich(
+            TextSpan(
+              text: name,
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: identityTag == null
+                    ? nameColour
+                    : nameColour.withValues(alpha: .5),
+                decoration: identityTag == null
+                    ? TextDecoration.none
+                    : TextDecoration.lineThrough,
+                fontSize: settings.messageSize,
+              ),
+              children: [
+                if (identityTag != null)
+                  TextSpan(
+                    text: ' $identityTag',
+                    style: TextStyle(
+                      color: nameColour,
+                      decoration: TextDecoration.none,
+                    ),
+                  ),
+              ],
+            ),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontWeight: FontWeight.w600,
-              color:
-                  colour ?? (mentioned ? cs.onPrimaryContainer : cs.onSurface),
-              fontSize: settings.messageSize,
-            ),
           ),
         ),
       ),
@@ -915,7 +973,11 @@ class _MessageReplyState extends State<MessageReply> {
       body = Row(
         spacing: 4,
         children: [
-          UserAvatar(userId: author, size: 14),
+          UserAvatar(
+            userId: author,
+            size: 14,
+            url: _messageAvatarUrl(store, msg, widget.serverId, width: 32),
+          ),
           Text(
             name,
             maxLines: 1,
