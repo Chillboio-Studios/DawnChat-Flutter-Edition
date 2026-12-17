@@ -44,6 +44,7 @@ class ProfileData extends ChangeNotifier {
   final String userId;
   Json? profile;
   List<String> mutualUsers = const [];
+  List<Json> mutualServers = const [];
   List<Json> mutualGroups = const [];
   Json? publicBot;
   bool _disposed = false;
@@ -66,17 +67,31 @@ class ProfileData extends ChangeNotifier {
         final r = (await store.api.get('/users/$userId/mutual')) as Map;
         mutualUsers = ((r['users'] as List?) ?? const [])
             .cast<String>()
-            .where(store.users.containsKey)
             .toList();
-        mutualGroups = [
+        mutualServers = [
           for (final s in ((r['servers'] as List?) ?? const []).cast<String>())
-            if (store.servers[s] != null)
-              {...store.servers[s]!, '_kind': 'server'},
-          for (final c in store.channels.values)
-            if (c['channel_type'] == 'Group' &&
-                ((c['recipients'] as List?) ?? const []).contains(userId))
-              {...c, '_kind': 'group'},
+            if (store.servers[s] != null) store.servers[s]!,
         ];
+        mutualGroups = [
+          for (final id in ((r['channels'] as List?) ?? const []).cast<String>())
+            if (store.channels[id]?['channel_type'] == 'Group')
+              store.channels[id]!,
+        ];
+        // The wire returns ids only. Android renders entries that happen to
+        // be in its user cache; Flutter additionally fills missing users so
+        // mutual friends do not silently disappear on a cold cache.
+        final missing = mutualUsers
+            .where((id) => store.users[id] == null)
+            .toList();
+        if (missing.isNotEmpty) {
+          await Future.wait(
+            missing.map(
+              (id) => store
+                  .fetchUser(id)
+                  .catchError((_) => const <String, dynamic>{}),
+            ),
+          );
+        }
       } catch (_) {}
     }
     if (user['bot'] != null) {
@@ -655,7 +670,7 @@ List<ProfileCell> _mutuals(BuildContext context, ProfileData d, String? sid) {
         span: 1,
         aspect: 1.2,
         child: _Card(
-          title: 'Mutuals',
+          title: 'Mutual Friends',
           onTap: () => showMutualFriends(context, d.mutualUsers, serverId: sid),
           child: SingleChildScrollView(
             child: Wrap(
@@ -668,12 +683,40 @@ List<ProfileCell> _mutuals(BuildContext context, ProfileData d, String? sid) {
           ),
         ),
       ),
+    if (d.mutualServers.isNotEmpty)
+      ProfileCell(
+        span: 1,
+        aspect: 1.2,
+        child: _Card(
+          title: 'Mutual Servers',
+          onTap: () => showMutualServers(context, d.mutualServers),
+          child: SingleChildScrollView(
+            child: Wrap(
+              spacing: Gap.md,
+              runSpacing: Gap.md,
+              children: [
+                for (final server in d.mutualServers)
+                  IconAvatar(
+                    url: store.api.fileUrl(
+                      'icons',
+                      server['icon'] as Map?,
+                      width: 40,
+                    ),
+                    name: server['name'] as String? ?? '?',
+                    size: 20,
+                    square: false,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
     if (d.mutualGroups.isNotEmpty)
       ProfileCell(
         span: 1,
         aspect: 1.2,
         child: _Card(
-          title: 'Groups',
+          title: 'Mutual Groups',
           onTap: () => showMutualGroups(context, d.mutualGroups),
           child: SingleChildScrollView(
             child: Wrap(
@@ -689,7 +732,7 @@ List<ProfileCell> _mutuals(BuildContext context, ProfileData d, String? sid) {
                     ),
                     name: g['name'] as String? ?? '?',
                     size: 20,
-                    square: g['_kind'] != 'server',
+                    square: true,
                   ),
               ],
             ),
@@ -1039,10 +1082,55 @@ Future<void> showMutualFriends(
             ListTile(
               leading: UserAvatar(userId: u, size: 36),
               title: Text(
-                store.user(u)?['username'] as String? ?? '',
+                store.displayName(u, server: serverId),
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Text(
+                '@${store.user(u)?['username'] as String? ?? u}',
                 overflow: TextOverflow.ellipsis,
               ),
               onTap: () => showUserProfile(context, u, serverId: serverId),
+            ),
+        ],
+      ),
+    ),
+  );
+}
+
+Future<void> showMutualServers(BuildContext context, List<Json> servers) {
+  final store = context.read<ClientStore>();
+  return showAppDialog<void>(
+    context,
+    title: tr('Mutual Servers'),
+    maxWidth: 420,
+    content: SizedBox(
+      width: 420,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final server in servers)
+            ListTile(
+              leading: IconAvatar(
+                url: store.api.fileUrl(
+                  'icons',
+                  server['icon'] as Map?,
+                  width: 72,
+                ),
+                name: server['name'] as String? ?? '?',
+                size: 36,
+                square: false,
+              ),
+              title: Text(
+                server['name'] as String? ?? '',
+                overflow: TextOverflow.ellipsis,
+              ),
+              onTap: () {
+                Navigator.of(
+                  context,
+                  rootNavigator: true,
+                ).popUntil((r) => r.isFirst);
+                context.goPath('/server/${server['_id']}');
+              },
             ),
         ],
       ),
