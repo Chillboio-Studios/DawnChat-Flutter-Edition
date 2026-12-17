@@ -185,7 +185,7 @@ ImageByteCacheStats imageByteCacheStats() => ImageByteCacheStats(
   memoryEntries: _bytesMemory.map.length,
   webBytes: _webBytes.size,
   webEntries: _webBytes.map.length,
-  inFlight: _bytesInFlight.length + _active,
+  inFlight: _bytesInFlight.length,
 );
 
 /// Empties downloaded-byte caches and the disk cache. Decoded images are
