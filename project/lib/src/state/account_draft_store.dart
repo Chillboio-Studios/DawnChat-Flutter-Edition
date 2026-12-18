@@ -178,8 +178,10 @@ class AccountDraftStore extends DraftStore {
         final resolved = _resolveScope(entry.key);
         if (resolved != null) {
           _scopes[entry.key] = resolved;
-          _stores[entry.key]?.onMutated ??= () =>
-              _schedulePersist(entry.key);
+          final child = _stores[entry.key];
+          if (child != null && child.onMutated == null) {
+            child.onMutated = () => _schedulePersist(entry.key);
+          }
           _persistNow(entry.key);
         }
       }
