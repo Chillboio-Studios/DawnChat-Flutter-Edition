@@ -21,6 +21,26 @@ class DesktopIntegration with WindowListener, TrayListener {
   final SettingsStore settings;
   final DiscordRpcController _discordRpc = DiscordRpcController();
 
+  /// URIs forwarded by second-instance launches. Desktop deep links arrive
+  /// as plain process arguments; the primary instance re-emits them here so
+  /// the app root can route them exactly like app_links warm-start events.
+  /// Broadcast and never closed: it lives for the process lifetime either way.
+  static final StreamController<Uri> forwardedLinks =
+      StreamController<Uri>.broadcast();
+
+  /// Extracts link-looking arguments from a second instance's argv.
+  static Iterable<Uri> linksFromArguments(List<String> arguments) sync* {
+    for (final arg in arguments) {
+      final uri = Uri.tryParse(arg);
+      if (uri == null) continue;
+      final scheme = uri.scheme.toLowerCase();
+      if ((scheme == 'https' || scheme == 'http' || scheme == 'dawnchat') &&
+          uri.hasAuthority) {
+        yield uri;
+      }
+    }
+  }
+
   static Future<void> init(
     SettingsStore settings, {
     required bool launchedAtStartup,
@@ -42,6 +62,9 @@ class DesktopIntegration with WindowListener, TrayListener {
     nativeapi.Application.instance.addListener((event) async {
       if (event is nativeapi.ApplicationSecondInstanceEvent) {
         await d._show();
+        for (final uri in linksFromArguments(event.arguments)) {
+          forwardedLinks.add(uri);
+        }
       }
     });
 

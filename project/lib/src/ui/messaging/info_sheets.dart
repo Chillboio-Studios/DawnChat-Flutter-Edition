@@ -120,7 +120,12 @@ class _ReactionInfoViewState extends State<_ReactionInfoView> {
   void _fetchMissingUsers(ClientStore store, List<String> ids) {
     for (final id in ids) {
       if (store.user(id) != null || !_requestedUsers.add(id)) continue;
-      store.fetchUser(id).catchError((_) => const <String, dynamic>{});
+      store.fetchUser(id).catchError((_) {
+        // Release the in-flight marker so a later rebuild retries a failed
+        // fetch instead of leaving the row permanently unresolved.
+        _requestedUsers.remove(id);
+        return const <String, dynamic>{};
+      });
     }
   }
 
@@ -136,8 +141,25 @@ class _ReactionInfoViewState extends State<_ReactionInfoView> {
         setState(
           () => _emojiInfo[id] = (value as Map).cast<String, dynamic>(),
         );
-      }).catchError((_) {});
+      }).catchError((_) {
+        _requestedEmoji.remove(id);
+      });
     }
+  }
+
+  /// Build-time trigger for the fetch helpers above. Network side effects do
+  /// not belong inside build, so the actual work is deferred to after the
+  /// frame; the in-flight marker sets keep this cheap on repeat builds.
+  void _scheduleMissingFetches(
+    ClientStore store,
+    List<String> ids,
+    List<String> keys,
+  ) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _fetchMissingUsers(store, ids);
+      _fetchMissingEmoji(store, keys);
+    });
   }
 
   Future<void> _removeOwn(ClientStore store, String emoji) async {
@@ -171,8 +193,7 @@ class _ReactionInfoViewState extends State<_ReactionInfoView> {
         ? keys.first
         : widget.emoji;
     final ids = reactions[selected] ?? const <String>[];
-    _fetchMissingUsers(store, ids);
-    _fetchMissingEmoji(store, keys);
+    _scheduleMissingFetches(store, ids, keys);
     final own = store.userId;
     final custom = _isCustom(selected);
     final emoji = custom ? store.emojis[selected] ?? _emojiInfo[selected] : null;
