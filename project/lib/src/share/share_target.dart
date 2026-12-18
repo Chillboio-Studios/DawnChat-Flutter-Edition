@@ -38,7 +38,7 @@ class ShareTargetReceiver extends StatefulWidget {
 class _ShareTargetReceiverState extends State<ShareTargetReceiver> {
   StreamSubscription<SharedMedia>? _sub;
   ClientStore? _store;
-  SharedMedia? _pending;
+  final List<SharedMedia> _queue = [];
   String? _lastFingerprint;
   DateTime? _lastFingerprintAt;
   bool _handling = false;
@@ -80,7 +80,10 @@ class _ShareTargetReceiverState extends State<ShareTargetReceiver> {
     }
     _lastFingerprint = fingerprint;
     _lastFingerprintAt = now;
-    _pending = media;
+    // Shares queue instead of overwriting: rapid consecutive shares (the
+    // plugin can deliver several picks back to back) must not discard each
+    // other. They are handled strictly one at a time in arrival order.
+    _queue.add(media);
     _tryHandlePending();
   }
 
@@ -99,9 +102,8 @@ class _ShareTargetReceiverState extends State<ShareTargetReceiver> {
   }
 
   void _tryHandlePending() {
-    if (!mounted || _handling || _pending == null || !_ready) return;
-    final media = _pending!;
-    _pending = null;
+    if (!mounted || _handling || _queue.isEmpty || !_ready) return;
+    final media = _queue.removeAt(0);
     _handling = true;
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       try {
@@ -139,8 +141,25 @@ class _ShareTargetReceiverState extends State<ShareTargetReceiver> {
 
     final files = await _readAttachments(sharedAttachments);
     if (!mounted) return;
-    if (text.isEmpty && files.isEmpty) {
-      showSnack(context, tr('The shared files could not be read.'));
+    final oversized = files.oversized;
+    if (oversized.isNotEmpty) {
+      showSnack(
+        context,
+        oversized.length == 1
+            ? tr('{name} is too large to share (max {limit}).', {
+                'name': oversized.first,
+                'limit': _formatMb(files.limit),
+              })
+            : tr('{count} shared files are too large (max {limit}).', {
+                'count': oversized.length,
+                'limit': _formatMb(files.limit),
+              }),
+      );
+    }
+    if (text.isEmpty && files.items.isEmpty) {
+      if (oversized.isEmpty) {
+        showSnack(context, tr('The shared files could not be read.'));
+      }
       return;
     }
 
@@ -154,16 +173,19 @@ class _ShareTargetReceiverState extends State<ShareTargetReceiver> {
           isScrollControlled: true,
           useSafeArea: true,
           builder: (sheetContext) => ShareTargetPicker(
-            hasAttachments: files.isNotEmpty,
+            hasAttachments: files.items.isNotEmpty,
             sharedText: text,
-            attachmentCount: files.length,
+            attachmentCount: files.items.length,
           ),
         );
     if (!mounted || channel == null) return;
 
     final drafts = context.read<DraftStore>();
     final id = channel['_id'] as String;
-    final currentPath = _stripInstancePrefix(widget.location);
+    // Resolve the live route at handling time: the picker sheet can be open
+    // for arbitrarily long, so a location captured when the share arrived is
+    // stale by now and the current-channel test would misfire.
+    final currentPath = _stripInstancePrefix(_currentLocation());
     final currentChannel = RegExp(
       r'(?:^|/)channel/([^/]+)',
     ).firstMatch(currentPath)?.group(1);
@@ -178,8 +200,19 @@ class _ShareTargetReceiverState extends State<ShareTargetReceiver> {
         drafts.setText(id, existing.trim().isEmpty ? text : '$existing\n$text');
       }
     }
-    if (files.isNotEmpty) addDraftFiles(context, id, files);
+    if (files.items.isNotEmpty) addDraftFiles(context, id, files.items);
     _open(channel);
+  }
+
+  String _currentLocation() {
+    if (!mounted) return widget.location;
+    try {
+      final uri = GoRouter.of(
+        context,
+      ).routeInformationProvider.value.uri;
+      if (uri.path.isNotEmpty) return uri.path;
+    } catch (_) {}
+    return widget.location;
   }
 
   void _open(Json channel) {
@@ -200,22 +233,47 @@ class _ShareTargetReceiverState extends State<ShareTargetReceiver> {
     return server == null ? '/channel/$id' : '/server/$server/channel/$id';
   }
 
-  Future<List<({String name, Uint8List bytes, String? mime})>> _readAttachments(
-    List<SharedAttachment> attachments,
-  ) async {
+  static String _formatMb(int bytes) =>
+      '${(bytes / (1024 * 1024)).toStringAsFixed(0)} MB';
+
+  /// Reads shared files into memory with a hard size guard.
+  ///
+  /// The composer pipeline is byte-oriented end to end (draft persistence,
+  /// upload multipart body), so full streaming would need a deep rework of
+  /// the upload path; instead files larger than the server-enforced upload
+  /// cap are refused up front with a user-facing error. That cap (default
+  /// 20 MB, matching autumn's `file_upload_size_limit`) is exactly what the
+  /// backend would reject anyway, so nothing uploadable is lost — while a
+  /// multi-hundred-MB video no longer OOMs the process.
+  Future<
+    ({
+      List<({String name, Uint8List bytes, String? mime})> items,
+      List<String> oversized,
+      int limit,
+    })
+  >
+  _readAttachments(List<SharedAttachment> attachments) async {
+    final store = _store;
+    final limit = store?.api.config?.fileLimit('attachments') ?? 20000000;
     final out = <({String name, Uint8List bytes, String? mime})>[];
+    final oversized = <String>[];
     for (final attachment in attachments) {
+      var name = attachment.path.split(RegExp(r'[\\/]')).last;
+      if (name.isEmpty) name = 'shared-file';
       try {
         final file = File(attachment.path);
+        final length = await file.length();
+        if (length > limit) {
+          oversized.add(name);
+          continue;
+        }
         final bytes = await file.readAsBytes();
-        var name = attachment.path.split(RegExp(r'[\\/]')).last;
-        if (name.isEmpty) name = 'shared-file';
         out.add((name: name, bytes: bytes, mime: null));
       } catch (e) {
         debugPrint('Could not read shared attachment ${attachment.path}: $e');
       }
     }
-    return out;
+    return (items: out, oversized: oversized, limit: limit);
   }
 
   @override
