@@ -13,6 +13,7 @@ class DiscordRpcController {
   static const _retryDelay = Duration(seconds: 10);
 
   DiscordRPC? _rpc;
+  StreamSubscription<dynamic>? _disconnectSub;
   Timer? _retry;
   bool _connecting = false;
   bool _enabled = false;
@@ -62,8 +63,12 @@ class DiscordRpcController {
       }
       final old = _rpc;
       _rpc = rpc;
+      unawaited(_disconnectSub?.cancel());
+      _disconnectSub = null;
       if (old != null) unawaited(old.dispose());
-      rpc.onDisconnected.listen((_) {
+      // The subscription handle is retained so a controller dispose does
+      // not leak it on the stream for the lifetime of the process.
+      _disconnectSub = rpc.onDisconnected.listen((_) {
         if (identical(_rpc, rpc)) _rpc = null;
         unawaited(rpc.dispose());
       });
@@ -93,6 +98,8 @@ class DiscordRpcController {
     _generation++;
     _retry?.cancel();
     _retry = null;
+    await _disconnectSub?.cancel();
+    _disconnectSub = null;
     await _disposeCurrent();
   }
 }
