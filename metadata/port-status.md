@@ -156,6 +156,23 @@ preferences; and tablet/compact-height layouts use a combined modal
 navigation drawer instead of either desktop split navigation or phone-only
 bottom navigation.
 
+Production-blocking correctness batch (ad98148, 59c74a8, 1c005eb, bd7f238,
+195c10e, f8f9ffb, c013170, 2293594, b4fd31d, bd955e6): conversation-start is
+now positive proof tracked by the store instead of a length heuristic, so
+catch-up deck preview windows can no longer dead-end history paging; newest-end
+window trimming exempts pending/failed rows so sent messages cannot vanish;
+Android shares queue instead of discarding each other and oversized files are
+refused up front against the server upload cap instead of OOMing; owners can
+manage legacy unranked roles again; drafts typed during the account-switch
+null-scope window are adopted instead of silently dropped; deceptive-link
+warnings normalize both sides so honest autolinks no longer cry wolf; the
+incoming-call overlay is suppressed when already in that call (any device);
+individual session revocation collects the required MFA ticket (matches
+canonical Rust); GET /auth/mfa and GET /auth/account drop trailing slashes and
+discover submission uses the canonical PUT, aligning the client with the Go
+backend's exact paths; and desktop second-instance launches forward deep-link
+arguments into the running primary instance.
+
 ## Rules for agents
 
 - Update this file when a gap lands: move it to present with the commit ref.
