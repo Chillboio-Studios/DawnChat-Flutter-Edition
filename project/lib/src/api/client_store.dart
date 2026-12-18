@@ -875,6 +875,7 @@ class ClientStore extends ChangeNotifier {
     _fetching.clear();
     detached.clear();
     messageCacheTrimmed.clear();
+    reachedConversationStart.clear();
     slowmodeUntil.clear();
     policyChanges = null;
     dmCall.value = null;
@@ -1714,9 +1715,22 @@ class ClientStore extends ChangeNotifier {
   bool canManageServerRole(String serverId, String roleId) {
     final role = ((servers[serverId]?['roles'] as Map?)
         ?.cast<String, dynamic>())?[roleId];
+    // The owner outranks every role — including legacy/imported roles whose
+    // rank is missing or non-numeric. The type guard below must not lock the
+    // owner out of managing their own unranked roles. memberRank yields
+    // negative infinity for the owner only outside an active role preview,
+    // so previewed hierarchy behaviour is preserved.
+    final uid = userId;
+    final myRank = memberRank(serverId, uid);
+    if (myRank == double.negativeInfinity) return true;
     final rank = (role as Map?)?['rank'];
-    if (rank is! num) return false;
-    return rank.toDouble() > memberRank(serverId, userId);
+    final numeric = rank is num
+        ? rank.toDouble()
+        : rank is String
+        ? double.tryParse(rank)
+        : null;
+    if (numeric == null) return false;
+    return numeric > myRank;
   }
 
   /// Server-level permission keys held by the current user.
@@ -1978,11 +1992,22 @@ class ClientStore extends ChangeNotifier {
   /// reached the conversation start no longer does once these rows drop.
   final Set<String> messageCacheTrimmed = {};
 
+  /// Channels whose cache verifiably begins at the first message of the
+  /// conversation — the inverse of [messageCacheTrimmed]. Set only on
+  /// positive proof (a backwards or newest-first page returning fewer
+  /// messages than requested) and cleared whenever the oldest cached rows
+  /// are dropped or a fresh window replaces the list. List length is never
+  /// a substitute: a small merged preview window (e.g. the catch-up deck's
+  /// 5-message prefetch) must not read as a complete history.
+  final Set<String> reachedConversationStart = {};
+
   void _trimMessageCache(String channel, List<Json> list) {
     final over = list.length - messageCacheLimit;
     if (over <= 0) return;
     list.removeRange(0, over);
     messageCacheTrimmed.add(channel);
+    // The proof of conversation start dies with the rows it was about.
+    reachedConversationStart.remove(channel);
   }
 
   Json? messageById(String channel, String id) {
@@ -2075,6 +2100,20 @@ class ClientStore extends ChangeNotifier {
     // the dropped-oldest-cache marker.
     if (replace || (before != null && msgs.length < limit)) {
       messageCacheTrimmed.remove(channel);
+    }
+    if (replace) {
+      // A fresh window re-proves everything; a stale start proof from a
+      // previous viewing session must not leak into it.
+      reachedConversationStart.remove(channel);
+    }
+    // Positive proof of conversation start: a backwards page returning fewer
+    // messages than requested means nothing older exists, and a short
+    // newest-first page means the whole history fits inside the window. A
+    // full page proves nothing either way, so partial windows merged by
+    // small preview fetches (catch-up deck) can never masquerade as complete.
+    if (msgs.length < limit &&
+        (before != null || (after == null && nearby == null))) {
+      reachedConversationStart.add(channel);
     }
     final last = channels[channel]?['last_message_id'];
     if (replace || nearby != null) {

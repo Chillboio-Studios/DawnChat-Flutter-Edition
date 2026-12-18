@@ -18,6 +18,21 @@ class MessageListController {
   void jumpToBottom() => _jumpToBottom?.call();
 }
 
+/// Drops up to [over] rows from the newest end of [list], skipping
+/// pending/failed outgoing rows. Those sit at the newest end awaiting send;
+/// trimming them (combined with detached-channel event dropping in the
+/// store) would make a sent message vanish entirely. Fewer than [over] rows
+/// are removed when unsent rows make up part of the tail.
+void trimNewestEndExcludingUnsent(List<Json> list, int over) {
+  var toRemove = over;
+  for (var i = list.length - 1; i >= 0 && toRemove > 0; i--) {
+    final m = list[i];
+    if (m['pending'] == true || m['failed'] == true) continue;
+    list.removeAt(i);
+    toRemove--;
+  }
+}
+
 sealed class _Entry {}
 
 class _Msg extends _Entry {
@@ -148,7 +163,20 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
           !refresh &&
           existing != null &&
           existing.isNotEmpty) {
-        atStart = !canRead || existing.length < _initialLimit;
+        // Conversation start is positive proof tracked by the store, never a
+        // length heuristic: a small merged preview window (catch-up deck)
+        // otherwise dead-ends history paging permanently.
+        atStart = !canRead || store.reachedConversationStart.contains(id);
+        if (canRead &&
+            !atStart &&
+            !store.detached.contains(id) &&
+            existing.length < _initialLimit) {
+          // The cached window is contiguous at the newest end but smaller
+          // than a full initial page (preview merge). Top it up; the merge
+          // is gapless because both ends anchor at the newest message.
+          final got = await store.loadMessages(id, limit: _initialLimit);
+          atStart = got.length < _initialLimit;
+        }
       } else if (!canRead) {
         atStart = true;
         store.detached.remove(id);
@@ -238,10 +266,10 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
       final over = (store.messages[id]?.length ?? 0) - _displayLimit;
       if (over > 0) {
         // Trim from the newest end; we are no longer attached to the present.
-        store.messages[id]!.removeRange(
-          store.messages[id]!.length - over,
-          store.messages[id]!.length,
-        );
+        // Pending/failed outgoing rows are exempt: they sit at the newest end
+        // awaiting send, and dropping them (combined with detached-channel
+        // event dropping in the store) would make a sent message vanish.
+        trimNewestEndExcludingUnsent(store.messages[id]!, over);
         store.detached.add(id);
         widget.onAtEndChanged?.call(false);
       }
