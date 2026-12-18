@@ -94,4 +94,35 @@ void main() {
     await settings.activateSession(null, 'user-b');
     expect(drafts.textFor('channel-a'), 'draft for b');
   });
+
+  test('drafts typed during the transient null scope are adopted on resolve', () async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = await SettingsStore.load();
+    await settings.addSession(null, 'token-a', 'session-a', 'user-a');
+    final scopeA = settings.accountScope!;
+    final drafts = AccountDraftStore(settings);
+    addTearDown(drafts.dispose);
+
+    drafts.setText('channel-a', 'before the switch');
+    // The account switch transiently leaves no active scope; the composer
+    // is still on screen and the user keeps typing.
+    settings.holdActiveSession(null);
+    expect(settings.accountScope, isNull);
+    drafts.setText('channel-a', 'typed mid-switch');
+    drafts.setText('channel-new', 'new channel mid-switch');
+
+    await settings.activateSession(null, 'user-a');
+    // Nothing was dropped: both the overwritten channel and the new channel
+    // are visible again under the resolved account.
+    expect(drafts.textFor('channel-a'), 'typed mid-switch');
+    expect(drafts.textFor('channel-new'), 'new channel mid-switch');
+
+    await settings.flushStorage();
+    // Defer the debounced write.
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    await settings.flushStorage();
+    final persisted = settings.accountValueFor<Map>(scopeA, 'draft.channels');
+    expect((persisted?['channel-a'] as Map?)?['t'], 'typed mid-switch');
+    expect((persisted?['channel-new'] as Map?)?['t'], 'new channel mid-switch');
+  });
 }

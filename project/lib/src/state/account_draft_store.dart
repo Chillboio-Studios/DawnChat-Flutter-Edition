@@ -76,10 +76,22 @@ class AccountDraftStore extends DraftStore {
 
   /// Serialises the child store for [scopeKey] and writes it under the scope
   /// captured when that store was created — never the currently-active scope.
+  ///
+  /// A store created during the transient logged-out window of an account
+  /// switch captured a null scope. Rather than dropping the write (silent
+  /// draft loss), the scope is re-resolved at write time from the known
+  /// account sessions; if it is still unresolvable the write defers until
+  /// the next settings change, when [_onSettingsChanged] retries it.
   void _persistNow(String scopeKey) {
     final store = _stores[scopeKey];
-    final scope = _scopes[scopeKey];
-    if (store == null || scope == null) return;
+    if (store == null) return;
+    var scope = _scopes[scopeKey];
+    if (scope == null) {
+      scope = _resolveScope(scopeKey);
+      if (scope == null) return;
+      _scopes[scopeKey] = scope;
+      store.onMutated ??= () => _schedulePersist(scopeKey);
+    }
     final doc = store.exportDrafts();
     unawaited(
       _settings.setAccountValueFor(
@@ -88,6 +100,30 @@ class AccountDraftStore extends DraftStore {
         doc.isEmpty ? null : doc,
       ),
     );
+  }
+
+  /// Finds the account session matching [scopeKey], if one is still present.
+  AccountScope? _resolveScope(String scopeKey) {
+    for (final session in _settings.accountSessions) {
+      if (session.scope.stableKey == scopeKey) return session.scope;
+    }
+    return null;
+  }
+
+  /// Moves drafts out of a child store created in the transient logged-out
+  /// window into the now-active account store. The orphan text was typed by
+  /// this user moments ago on this device; adopting it (orphan wins on a
+  /// per-channel conflict because it is the most recently typed) is strictly
+  /// better than the silent loss the window used to cause.
+  void _adoptOrphanedDrafts(String orphanKey, DraftStore target) {
+    final orphan = _stores[orphanKey];
+    if (orphan == null || orphan.draftChannels.isEmpty) return;
+    target.importDrafts(orphan.exportDrafts());
+    for (final channel in orphan.draftChannels.toList()) {
+      orphan.dropChannel(channel);
+    }
+    final targetKey = _currentScopeKey;
+    if (_scopes[targetKey] != null) _schedulePersist(targetKey);
   }
 
   void _flushAll() {
@@ -131,6 +167,23 @@ class AccountDraftStore extends DraftStore {
   void _onSettingsChanged() {
     _pruneRemovedAccounts();
     final next = _currentScopeKey;
+    if (next != 'device:anonymous') {
+      // The transient logged-out window of an account switch has resolved.
+      // Adopt anything typed into the anonymous child during that window
+      // into the now-active account and retry deferred persistence writes.
+      _adoptOrphanedDrafts('device:anonymous', _current);
+      for (final entry in _scopes.entries.toList()) {
+        if (entry.value != null) continue;
+        if (entry.key == 'device:anonymous') continue;
+        final resolved = _resolveScope(entry.key);
+        if (resolved != null) {
+          _scopes[entry.key] = resolved;
+          _stores[entry.key]?.onMutated ??= () =>
+              _schedulePersist(entry.key);
+          _persistNow(entry.key);
+        }
+      }
+    }
     if (next == _scopeKey) return;
     // The outgoing scope may hold a debounced write; flushing now keeps the
     // write inside the account that produced it even though the SharedPrefs
