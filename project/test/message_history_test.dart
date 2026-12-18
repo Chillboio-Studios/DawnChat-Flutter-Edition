@@ -124,13 +124,16 @@ void main() {
     expect(list.any((m) => m['_id'] == '7'.padLeft(26, '0')), isFalse);
   });
 
-  test('newest-end trim of only unsent rows removes nothing', () {
+  test('newest-end trim skips unsent rows but still trims regular ones', () {
     final list = <Json>[
       _msg('c', 1),
       {'_id': 'nonce-1', 'pending': true, 'content': 'sending'},
       {'_id': 'nonce-2', 'failed': true, 'content': 'failed'},
     ];
     trimNewestEndExcludingUnsent(list, 2);
-    expect(list, hasLength(3));
+    // Only one regular row exists to trim; both unsent rows survive.
+    expect(list, hasLength(2));
+    expect(list.every((m) => m['pending'] == true || m['failed'] == true),
+        isTrue);
   });
 }
