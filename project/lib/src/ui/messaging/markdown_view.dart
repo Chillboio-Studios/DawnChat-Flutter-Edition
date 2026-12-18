@@ -243,6 +243,26 @@ Future<void> openExternalLink(
   await showLinkWarning(context, url, display);
 }
 
+/// Normalizes a URL-ish string for deceptive-display comparison. Scheme and
+/// host case, explicit default ports, and the empty-vs-root path difference
+/// are all semantically insignificant — without this, honest autolinks whose
+/// display text differs from the canonical [Uri.toString] form only by such
+/// normalization cry wolf.
+String normalizedLinkForm(String raw) {
+  final trimmed = raw.trim();
+  final u = Uri.tryParse(trimmed);
+  if (u == null || !u.hasAuthority) return trimmed;
+  return Uri(
+    scheme: u.scheme.toLowerCase(),
+    userInfo: u.userInfo,
+    host: u.host.toLowerCase(),
+    port: u.hasPort ? u.port : null,
+    path: u.path == '/' ? '' : u.path,
+    query: u.hasQuery ? u.query : null,
+    fragment: u.hasFragment ? u.fragment : null,
+  ).toString();
+}
+
 /// Android-style link confirmation sheet: the complete URL is visible before
 /// it is opened, with explicit open and copy actions.
 Future<void> showLinkInfoSheet(
@@ -256,7 +276,8 @@ Future<void> showLinkInfoSheet(
     showDragHandle: true,
     builder: (sheetContext) {
       final cs = sheetContext.cs;
-      final deceptive = href != display;
+      final deceptive =
+          normalizedLinkForm(href) != normalizedLinkForm(display);
       return SafeArea(
         child: Padding(
           padding: const EdgeInsets.fromLTRB(Gap.xl, 0, Gap.xl, Gap.lg),
@@ -294,7 +315,11 @@ Future<void> showLinkInfoSheet(
                 title: Text(tr('Open link')),
                 onTap: () {
                   Navigator.pop(sheetContext);
-                  openExternalLink(context, url, display);
+                  // The originating widget may have unmounted while the
+                  // sheet was open (message list paging, navigation).
+                  if (context.mounted) {
+                    openExternalLink(context, url, display);
+                  }
                 },
               ),
               ListTile(
@@ -321,9 +346,13 @@ Future<void> showLinkWarning(
 ) async {
   final settings = context.read<SettingsStore>();
   var scrutiny = 0;
-  if (url.toString() != display) {
+  final normUrl = normalizedLinkForm(url.toString());
+  if (normUrl != normalizedLinkForm(display)) {
     final d = Uri.tryParse(display);
-    scrutiny = (d != null && d.hasAuthority && d.toString() != url.toString())
+    scrutiny =
+        (d != null &&
+            d.hasAuthority &&
+            normalizedLinkForm(d.toString()) != normUrl)
         ? 2
         : 1;
   }
