@@ -40,6 +40,7 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
   late final _push = PushService(widget.store, widget.settings);
   late final _drafts = AccountDraftStore(widget.settings);
   StreamSubscription<Uri>? _linkSub;
+  StreamSubscription<Uri>? _forwardedLinkSub;
   int? _lastClientGeneration;
   bool _launchAccountIdentityHandled = false;
 
@@ -56,6 +57,7 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
     widget.store.addListener(_handleClientLifecycleChange);
     widget.store.init();
     _push.sounds = _sounds;
+    _push.voice = _voice;
     _push.init();
     _listenForLinks();
   }
@@ -64,13 +66,19 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
   /// Cold-start links are delivered by the engine as the initial route.
   void _listenForLinks() {
     if (kIsWeb) return;
-    _linkSub = AppLinks().uriLinkStream.listen((uri) {
+    void route(Uri uri) {
       var path = uri.path;
       if (path.isEmpty) path = '/';
       final target = '$path${uri.hasQuery ? '?${uri.query}' : ''}';
       // Only in-app paths; external URLs are ignored.
       if (target.startsWith('/')) _router.go(target);
-    });
+    }
+
+    _linkSub = AppLinks().uriLinkStream.listen(route);
+    // Desktop single-instance forwarding: a second process launched through
+    // a deep link hands its argv to the primary instance, which re-emits any
+    // link-looking arguments here.
+    _forwardedLinkSub = DesktopIntegration.forwardedLinks.stream.listen(route);
   }
 
   @override
@@ -150,6 +158,7 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
   @override
   void dispose() {
     _linkSub?.cancel();
+    _forwardedLinkSub?.cancel();
     widget.store.removeListener(_handleClientLifecycleChange);
     widget.settings.removeListener(_syncLanguage);
     WidgetsBinding.instance.removeObserver(this);

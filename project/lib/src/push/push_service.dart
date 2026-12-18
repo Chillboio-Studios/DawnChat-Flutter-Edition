@@ -116,6 +116,10 @@ class PushService extends ChangeNotifier {
   bool _started = false;
   bool appInForeground = true;
   SoundService? sounds;
+
+  /// Wired by the app root after construction; used to suppress the
+  /// incoming-call overlay for a call this device is already in.
+  VoiceManager? voice;
   String? activeChannel;
   int _nid = 1;
 
@@ -698,6 +702,17 @@ class PushService extends ChangeNotifier {
       if (channel == null) return;
       final type = channel['channel_type'] as String?;
       if (type != 'DirectMessage' && type != 'Group') return;
+      // Already participating in this call — on this device (including a
+      // join still connecting, before the echo lands) or joined from
+      // another device, which the synced voice state covers. Ringing the
+      // overlay then would offer an answer to a call already answered.
+      final voiceManager = voice;
+      if ((voiceManager != null &&
+              voiceManager.inCall &&
+              voiceManager.channelId == callChannel) ||
+          store.voiceStates[callChannel]?[store.userId] != null) {
+        return;
+      }
       if (store.isMuted(callChannel)) return;
       final recipients =
           (channel['recipients'] as List?)?.cast<String>() ?? const [];
