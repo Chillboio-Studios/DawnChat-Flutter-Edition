@@ -95,7 +95,7 @@ class _AnnounceViewState extends State<AnnounceView> {
   Future<void> _loadHistory() async {
     try {
       final r = await context.read<ClientStore>().api.get(
-        '/admin/audit-logs',
+        '/admin/audit',
         query: {'limit': '300'},
       ) as List;
       if (mounted) {

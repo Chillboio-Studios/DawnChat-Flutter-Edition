@@ -31,7 +31,7 @@ class _OverviewViewState extends State<OverviewView> {
     try {
       final stats = await api.get('/admin/overview') as Map;
       final audit = await api.get(
-        '/admin/audit-logs',
+        '/admin/audit',
         query: {'limit': '10'},
       ) as List;
       if (mounted) {
