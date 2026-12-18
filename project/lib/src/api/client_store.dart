@@ -287,6 +287,7 @@ class ClientStore extends ChangeNotifier {
 
   void _setHost(String? h) {
     host = h;
+    currentInstanceHost = h;
     final url = h == null || h == dawnchatHost ? dawnchatApiUrl : 'https://$h';
     api = PreviewGuardedApiClient(url, _blockedWhilePreviewing);
     final client = api;
