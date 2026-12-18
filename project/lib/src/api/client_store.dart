@@ -2398,8 +2398,14 @@ class ClientStore extends ChangeNotifier {
           .map((e) => (e as Map).cast<String, dynamic>())
           .toList();
 
-  Future<void> revokeSession(String id) async {
-    await api.delete('/auth/session/$id');
+  /// Revokes an individual session. The backend requires a validated MFA
+  /// ticket for this (same as revoke-all), passed as the x-mfa-ticket header.
+  Future<void> revokeSession(String id, {String? mfaTicket}) async {
+    await api.request(
+      'DELETE',
+      '/auth/session/$id',
+      headers: {'x-mfa-ticket': ?mfaTicket},
+    );
   }
 
   Future<void> revokeAllSessions() async {

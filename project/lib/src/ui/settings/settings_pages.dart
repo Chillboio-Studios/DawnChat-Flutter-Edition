@@ -159,7 +159,7 @@ class _AccountPageState extends State<AccountPage> {
   Future<void> _loadMfa() async {
     try {
       final r = ((await context.read<ClientStore>().api.get(
-        '/auth/mfa/',
+        '/auth/mfa',
       )) as Map).cast<String, dynamic>();
       if (mounted) setState(() => _mfa = r);
     } catch (_) {}
@@ -301,7 +301,7 @@ class _AccountPageState extends State<AccountPage> {
                       child: InkWell(
                         onTap: () async {
                           final r =
-                              await store.api.get('/auth/account/') as Map;
+                              await store.api.get('/auth/account') as Map;
                           if (mounted) {
                             setState(() => _email = r['email'] as String);
                           }
@@ -706,9 +706,22 @@ class _SessionsPageState extends State<SessionsPage> {
                     if (s['_id'] != current)
                       IconButton(
                         icon: Icon(Icons.logout, color: cs.error),
+                        tooltip: tr('Revoke session'),
                         onPressed: () async {
-                          await store.revokeSession(s['_id'] as String);
-                          _load();
+                          // Individual revocation requires a validated MFA
+                          // ticket, exactly like revoke-all (matches the
+                          // canonical Rust backend behaviour).
+                          try {
+                            final ticket = await mfaTicket();
+                            if (ticket == null || !mounted) return;
+                            await store.revokeSession(
+                              s['_id'] as String,
+                              mfaTicket: ticket,
+                            );
+                            _load();
+                          } catch (e) {
+                            if (mounted) showSnack(context, errorText(e));
+                          }
                         },
                       ),
                   ],
