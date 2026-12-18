@@ -1456,7 +1456,9 @@ class _DiscoverableState extends State<_Discoverable> {
       final api = context.read<ClientStore>().api;
       switch (method) {
         case 'request':
-          await api.post('/servers/${widget.serverId}/discover', {});
+          // Canonical Rust route is PUT /servers/<id>/discover
+          // (discover_add.rs); the Go backend matches it.
+          await api.put('/servers/${widget.serverId}/discover', {});
         case 'cancel':
           await api.delete('/servers/${widget.serverId}/discover');
       }
