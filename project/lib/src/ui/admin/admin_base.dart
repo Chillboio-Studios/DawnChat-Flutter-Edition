@@ -249,7 +249,10 @@ class AdminPermEditor extends StatelessWidget {
             if (v) {
               next[key] = true;
             } else {
-              next.remove(key);
+              // Explicit false, never removal: the backend only writes keys
+              // present in the payload, so dropping the key would silently
+              // leave the value untouched instead of clearing it.
+              next[key] = false;
             }
             onChanged(next);
           },
@@ -301,7 +304,10 @@ class AdminBadgeEditor extends StatelessWidget {
               if (v) {
                 next[key] = true;
               } else {
-                next.remove(key);
+                // Explicit false, never removal: the backend only writes
+                // keys present in the payload, so dropping the key would
+                // silently leave the value untouched instead of clearing it.
+                next[key] = false;
               }
               onChanged(next);
             },
