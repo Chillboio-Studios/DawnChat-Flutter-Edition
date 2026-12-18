@@ -280,6 +280,9 @@ Future<void> showCreateChannel(
         tr('Create'),
         onPressed: () async {
           if (name.text.trim().isEmpty) return false;
+          // The wire values are Pascal-case ('Text'/'Voice'): the canonical
+          // Rust model serialises LegacyServerChannelType variants verbatim
+          // with no serde rename, and the Go backend matches that.
           final ch = ((await store.api.post('/servers/$serverId/channels', {
             'type': type,
             'name': name.text.trim(),
