@@ -1087,7 +1087,27 @@ class ClientStore extends ChangeNotifier {
       case 'ChannelUpdate':
         final c = channels[e['id']];
         if (c != null) {
-          c.addAll((e['data'] as Map).cast<String, dynamic>());
+          final data = Map<String, dynamic>.of(
+            (e['data'] as Map).cast<String, dynamic>(),
+          );
+          // role_permissions events carry only the edited role's entry, so a
+          // shallow addAll would wipe every sibling role's cached overrides.
+          // Merge one level deep: the per-role object is replaced wholesale
+          // (it is the complete new sparse override map for that role), but
+          // sibling roles survive. An empty object clears the role's entry.
+          final rp = data.remove('role_permissions');
+          if (rp is Map) {
+            final existing =
+                (c['role_permissions'] ??= <String, dynamic>{}) as Map;
+            rp.forEach((roleId, overrides) {
+              if (overrides is Map && overrides.isEmpty) {
+                existing.remove(roleId);
+              } else {
+                existing[roleId] = overrides;
+              }
+            });
+          }
+          c.addAll(data);
           for (final k in (e['clear'] as List? ?? [])) {
             c.remove(_clearKey(k as String));
           }
