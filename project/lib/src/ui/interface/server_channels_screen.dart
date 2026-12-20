@@ -205,7 +205,21 @@ class _ServerChannelsScreenState extends State<ServerChannelsScreen> {
                 : context.goPath('/communities'),
           ),
           icon: const Icon(Icons.dns_outlined),
-          title: Text(server['name'] as String? ?? ''),
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (serverBadgeKind(server['flags']) != null) ...[
+                ServerBadge(flags: server['flags'], size: 16),
+                const SizedBox(width: 6),
+              ],
+              Flexible(
+                child: Text(
+                  server['name'] as String? ?? '',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
           actions: [
             if (store.canInServer(serverId, Perm.manageChannel))
               IconButton(

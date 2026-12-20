@@ -553,3 +553,58 @@ Future<String?> promptText(
     ),
   );
 }
+
+enum ServerBadgeKind { official, verified }
+
+/// Parses a server's `flags` field into a [ServerBadgeKind], supporting both
+/// the Go backend named-map format (`com.dawnchat.flags.Official` /
+/// `com.dawnchat.flags.Verified`) and the legacy integer bitmask (`1` =
+/// Official, `2` = Verified).
+ServerBadgeKind? serverBadgeKind(dynamic flags) {
+  if (flags is Map) {
+    if (flags['com.dawnchat.flags.Official'] == true) {
+      return ServerBadgeKind.official;
+    }
+    if (flags['com.dawnchat.flags.Verified'] == true) {
+      return ServerBadgeKind.verified;
+    }
+    return null;
+  }
+  if (flags is num) {
+    final bits = flags.toInt();
+    if (bits == 0) return null;
+    if ((bits & 1) != 0) return ServerBadgeKind.official;
+    return ServerBadgeKind.verified;
+  }
+  return null;
+}
+
+/// Official / Verified server badge shown next to server names (mirrors the
+/// legacy web client's `ServerBadge`).
+class ServerBadge extends StatelessWidget {
+  const ServerBadge({
+    super.key,
+    required this.flags,
+    this.size = 16,
+    this.color,
+  });
+
+  final dynamic flags;
+  final double size;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final kind = serverBadgeKind(flags);
+    if (kind == null) return const SizedBox.shrink();
+    final isOfficial = kind == ServerBadgeKind.official;
+    return Tooltip(
+      message: tr(isOfficial ? 'Official Server' : 'Verified'),
+      child: Icon(
+        isOfficial ? Icons.verified : Icons.verified_outlined,
+        size: size,
+        color: color ?? context.cs.primary,
+      ),
+    );
+  }
+}

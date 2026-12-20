@@ -494,6 +494,14 @@ class ServerSidebar extends StatelessWidget {
             ),
             child: Row(
               children: [
+                if (serverBadgeKind(server['flags']) != null) ...[
+                  ServerBadge(
+                    flags: server['flags'],
+                    size: 16,
+                    color: banner != null ? Colors.white : cs.primary,
+                  ),
+                  const SizedBox(width: 6),
+                ],
                 Expanded(
                   child: Text(
                     server['name'] as String? ?? '',
