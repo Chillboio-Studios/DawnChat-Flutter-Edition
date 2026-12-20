@@ -192,6 +192,7 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
+  final _contentKey = GlobalKey();
   String? _page;
   bool _phoneDetail = false;
 
@@ -232,6 +233,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final content = current == null
         ? const SizedBox.shrink()
         : _Content(
+            key: _contentKey,
             title: pageTitle(list, current),
             page: current,
             onBack: phone ? () => setState(() => _phoneDetail = false) : null,
@@ -501,6 +503,7 @@ class _AccountCard extends StatelessWidget {
 
 class _Content extends StatelessWidget {
   const _Content({
+    super.key,
     required this.title,
     required this.page,
     required this.onClose,

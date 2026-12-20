@@ -53,4 +53,24 @@ void main() {
       expect(find.text('External links can be dangerous!'), findsOneWidget);
     });
   }
+
+  test('parseInApp preserves /discover/bots route', () {
+    final bots = parseInApp(
+      'https://csinvite.net/discover/bots',
+      'https://api.dawn-chat.com',
+    );
+    expect(bots?.discoverPath, '/discover/bots');
+
+    final chatBots = parseInApp(
+      'https://chat.dawn-chat.com/discover/bots',
+      'https://api.dawn-chat.com',
+    );
+    expect(chatBots?.discoverPath, '/discover/bots');
+
+    final servers = parseInApp(
+      'https://csinvite.net/discover/servers',
+      'https://api.dawn-chat.com',
+    );
+    expect(servers?.discoverPath, '/discover');
+  });
 }

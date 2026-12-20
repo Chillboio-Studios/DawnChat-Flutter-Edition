@@ -130,12 +130,16 @@ void main() {
     expect(images, isEmpty);
   });
 
-  testWidgets('clipboard read errors are reported', (tester) async {
+  testWidgets('clipboard read errors are reported and fall back to text paste', (
+    tester,
+  ) async {
     clipboardImage = PlatformException(code: 'clipboard-denied');
+    clipboardText = 'fallback text';
     await mount(tester);
     await paste(tester);
     expect(images, isEmpty);
     expect(errors.single, isA<PlatformException>());
+    expect(controller.text, 'fallback text');
   });
 
   testWidgets('pending clipboard read is ignored after disposal', (

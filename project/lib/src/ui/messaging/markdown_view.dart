@@ -135,11 +135,18 @@ class _InApp {
     this.message,
     this.invite,
     this.bot,
-    this.discover,
+    this.discoverPath,
   );
   final String host;
-  final String? server, channel, message, invite, bot;
-  final bool discover;
+  final String? server, channel, message, invite, bot, discoverPath;
+}
+
+String? _discoverPathFrom(String path) {
+  if (!path.startsWith('/discover')) return null;
+  if (path == '/discover/bots' || path.startsWith('/discover/bots/')) {
+    return '/discover/bots';
+  }
+  return '/discover';
 }
 
 _InApp? parseInApp(String href, String instanceOrigin) {
@@ -151,10 +158,12 @@ _InApp? parseInApp(String href, String instanceOrigin) {
       u.origin == inviteShortenerUrl.replaceFirst(RegExp(r'/dc/$'), '')) {
     final m = RegExp(r'^/(?:dc/+)?([\w\d]+)/?$').firstMatch(path);
     if (m != null && !path.startsWith('/discover')) {
-      return _InApp(dawnchatHost, null, null, null, m.group(1), null, false);
+      return _InApp(dawnchatHost, null, null, null, m.group(1), null, null);
     }
-    if (path.startsWith('/discover'))
-      return _InApp(dawnchatHost, null, null, null, null, null, true);
+    final dp = _discoverPathFrom(path);
+    if (dp != null) {
+      return _InApp(dawnchatHost, null, null, null, null, null, dp);
+    }
     return null;
   }
   const inApp = [
@@ -165,7 +174,7 @@ _InApp? parseInApp(String href, String instanceOrigin) {
     dawnchatAppUrl,
   ];
   if (![instanceOrigin, ...inApp].contains(u.origin)) return null;
-  if (!RegExp(r'/(i|app|home|pwa|dev|invite|bot|friends|server|channel)/?')
+  if (!RegExp(r'/(i|app|home|pwa|dev|invite|bot|friends|server|channel|discover)/?')
       .hasMatch(path))
     return null;
   final im = RegExp(r'^/i/([^/]+)').firstMatch(path);
@@ -176,7 +185,7 @@ _InApp? parseInApp(String href, String instanceOrigin) {
     host = dawnchatHost;
   }
   final seg = path.split('/').where((e) => e.isNotEmpty).toList();
-  String? server, channel, message, invite, bot;
+  String? server, channel, message, invite, bot, discoverPath;
   for (var i = 0; i < seg.length; i++) {
     if (seg[i] == 'server' && i + 1 < seg.length) server = seg[i + 1];
     if (seg[i] == 'channel' && i + 1 < seg.length) {
@@ -185,6 +194,11 @@ _InApp? parseInApp(String href, String instanceOrigin) {
     }
     if (seg[i] == 'invite' && i + 1 < seg.length) invite = seg[i + 1];
     if (seg[i] == 'bot' && i + 1 < seg.length) bot = seg[i + 1];
+    if (seg[i] == 'discover') {
+      discoverPath = (i + 1 < seg.length && seg[i + 1] == 'bots')
+          ? '/discover/bots'
+          : '/discover';
+    }
   }
   return _InApp(
     host,
@@ -193,7 +207,7 @@ _InApp? parseInApp(String href, String instanceOrigin) {
     message,
     invite,
     bot,
-    seg.contains('discover'),
+    discoverPath,
   );
 }
 
@@ -213,7 +227,7 @@ Future<void> handleLink(
   if (inApp != null && inApp.host == (store.host ?? dawnchatHost)) {
     if (inApp.invite != null) return context.goPath('/invite/${inApp.invite}');
     if (inApp.bot != null) return context.goPath('/bot/${inApp.bot}');
-    if (inApp.discover) return context.goPath('/discover');
+    if (inApp.discoverPath != null) return context.goPath(inApp.discoverPath!);
     if (inApp.channel != null) {
       final sid = inApp.server ?? store.channels[inApp.channel]?['server'];
       return context.goPath(

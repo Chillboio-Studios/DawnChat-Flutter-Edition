@@ -109,4 +109,51 @@ void main() {
       }
     },
   );
+
+  testWidgets(
+    'ServerSettingsPage preserves unsaved edits across 760px resize and keeps Delete Server in compact menu',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final settings = await SettingsStore.load();
+      final store = ClientStore(settings);
+      store.userId = '01USER00000000000000000001';
+      store.servers['srv1'] = {
+        '_id': 'srv1',
+        'name': 'Original Name',
+        'owner': store.userId,
+        'channels': <String>[],
+        'roles': <String, dynamic>{},
+      };
+
+      tester.view.physicalSize = const Size(800, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MultiProvider(
+          providers: [
+            ChangeNotifierProvider.value(value: settings),
+            ChangeNotifierProvider.value(value: store),
+          ],
+          child: const MaterialApp(home: ServerSettingsPage(serverId: 'srv1')),
+        ),
+      );
+      await tester.pump();
+
+      await tester.enterText(find.byType(TextField).first, 'Unsaved Draft');
+      await tester.pump();
+
+      // Resize across the 760px breakpoint into compact mode.
+      tester.view.physicalSize = const Size(700, 800);
+      await tester.pumpAndSettle();
+
+      // Draft survives resize without remounting the editor.
+      expect(find.text('Unsaved Draft'), findsOneWidget);
+
+      // Compact menu includes Delete Server for authorized owners.
+      await tester.tap(find.byType(PopupMenuButton<String>));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete Server'), findsOneWidget);
+    },
+  );
 }

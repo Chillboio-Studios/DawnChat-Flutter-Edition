@@ -37,6 +37,7 @@ class ChannelSettingsPage extends StatefulWidget {
 }
 
 class _ChannelSettingsPageState extends State<ChannelSettingsPage> {
+  final _bodyKey = GlobalKey();
   String _page = 'overview';
 
   @override
@@ -67,6 +68,24 @@ class _ChannelSettingsPageState extends State<ChannelSettingsPage> {
     ];
     // Web only offers delete for non-Group channels with ManageChannel.
     final showDelete = !isGroup && canManageChannel;
+
+    Future<void> deleteChannel() async {
+      if (await confirm(
+        context,
+        'Delete channel?',
+        'This cannot be undone.',
+        action: tr('Delete'),
+      )) {
+        try {
+          await store.api.delete('/channels/${widget.channelId}');
+          store.channels.remove(widget.channelId);
+          store.refresh();
+          if (context.mounted) Navigator.pop(context);
+        } catch (e) {
+          if (context.mounted) showSnack(context, errorText(e));
+        }
+      }
+    }
 
     final nav = ListView(
       padding: const EdgeInsets.all(8),
@@ -104,29 +123,14 @@ class _ChannelSettingsPageState extends State<ChannelSettingsPage> {
               title: tr('Delete Channel'),
               selected: false,
               destructive: true,
-              onTap: () async {
-                if (await confirm(
-                  context,
-                  'Delete channel?',
-                  'This cannot be undone.',
-                  action: tr('Delete'),
-                )) {
-                  try {
-                    await store.api.delete('/channels/${widget.channelId}');
-                    store.channels.remove(widget.channelId);
-                    store.refresh();
-                    if (context.mounted) Navigator.pop(context);
-                  } catch (e) {
-                    if (context.mounted) showSnack(context, errorText(e));
-                  }
-                }
-              },
+              onTap: deleteChannel,
             ),
           ),
       ],
     );
 
     final body = Material(
+      key: _bodyKey,
       clipBehavior: Clip.antiAlias,
       color: cs.surfaceContainerLow,
       borderRadius: phone
@@ -167,30 +171,45 @@ class _ChannelSettingsPageState extends State<ChannelSettingsPage> {
                 onPressed: () => Navigator.pop(context),
               ),
               actions: [
-                if (pages.length > 1)
+                if (pages.length > 1 || showDelete)
                   PopupMenuButton<String>(
-                    onSelected: (v) => setState(() => _page = v),
+                    onSelected: (v) {
+                      if (v == '__delete__') {
+                        deleteChannel();
+                      } else {
+                        setState(() => _page = v);
+                      }
+                    },
                     itemBuilder: (_) => [
                       for (final p in pages)
                         PopupMenuItem(value: p.$1, child: Text(tr(p.$2))),
+                      if (showDelete) ...[
+                        const PopupMenuDivider(),
+                        PopupMenuItem(
+                          value: '__delete__',
+                          child: Text(
+                            tr('Delete Channel'),
+                            style: TextStyle(color: cs.error),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
               ],
             )
           : null,
       body: SafeArea(
-        child: phone
-            ? body
-            : Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SizedBox(
-                    width: settingsSidebarWidth(size),
-                    child: nav,
-                  ),
-                  Expanded(child: body),
-                ],
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!phone)
+              SizedBox(
+                width: settingsSidebarWidth(size),
+                child: nav,
               ),
+            Expanded(child: body),
+          ],
+        ),
       ),
     );
   }
