@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
@@ -52,7 +52,7 @@ class ViewAsBanner extends StatelessWidget {
       padding: EdgeInsets.symmetric(horizontal: Gap.md, vertical: vertical),
       decoration: BoxDecoration(
         color: cs.surfaceContainerHighest,
-        borderRadius: br(Radius_.md),
+        borderRadius: br(Radii.md),
         border: Border.all(color: cs.outlineVariant),
       ),
       child: Column(
@@ -245,7 +245,7 @@ class RolePreviewComposerLock extends StatelessWidget {
         ),
         decoration: BoxDecoration(
           color: cs.surfaceContainerHigh,
-          borderRadius: br(Radius_.xl),
+          borderRadius: br(Radii.xl),
         ),
         child: Row(
           children: [

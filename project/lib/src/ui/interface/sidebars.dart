@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../net_image.dart';
 
@@ -219,7 +219,7 @@ class HomeSidebar extends StatelessWidget {
                   ),
                   decoration: BoxDecoration(
                     color: context.cs.error,
-                    borderRadius: br(Radius_.md),
+                    borderRadius: br(Radii.md),
                   ),
                   child: Text(
                     '$pending requests',
@@ -260,7 +260,7 @@ class HomeSidebar extends StatelessWidget {
                   ),
                   decoration: BoxDecoration(
                     color: context.cs.surfaceContainerHighest,
-                    borderRadius: br(Radius_.md),
+                    borderRadius: br(Radii.md),
                   ),
                   child: Text(
                     '$draftCount',

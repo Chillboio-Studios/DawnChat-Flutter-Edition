@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../net_image.dart';
 
@@ -134,7 +134,7 @@ class SizedContent extends StatelessWidget {
             width: ww,
             child: AspectRatio(
               aspectRatio: w / h,
-              child: ClipRRect(borderRadius: br(Radius_.md), child: child),
+              child: ClipRRect(borderRadius: br(Radii.md), child: child),
             ),
           );
         },
@@ -189,7 +189,7 @@ class _SpoilerBoxState extends State<_SpoilerBox> {
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
                             color: cs.inverseSurface,
-                            borderRadius: br(Radius_.lg),
+                            borderRadius: br(Radii.lg),
                             boxShadow: const [
                               BoxShadow(
                                 color: Color(0x44000000),
@@ -327,7 +327,7 @@ class _AudioPlayerBarState extends State<AudioPlayerBar> {
       height: 48,
       decoration: BoxDecoration(
         color: cs.surfaceContainerHighest,
-        borderRadius: br(Radius_.xl),
+        borderRadius: br(Radii.xl),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Row(
@@ -378,14 +378,14 @@ Future<void> showImageViewer(
         final m = controller.value.clone();
         final cur = m.getMaxScaleOnAxis();
         final next = (cur * f).clamp(0.1, 5.0);
-        controller.value = Matrix4.identity()..scale(next);
+        controller.value = Matrix4.identity()..scaleByDouble(next, next, next, 1.0);
       }
 
       Widget card(List<Widget> children) => Container(
         padding: const EdgeInsets.all(Gap.md),
         decoration: BoxDecoration(
           color: cs.surface,
-          borderRadius: br(Radius_.lg),
+          borderRadius: br(Radii.lg),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: children),
       );
@@ -454,7 +454,7 @@ Future<void> showImageViewer(
                           padding: const EdgeInsets.all(Gap.md),
                           decoration: BoxDecoration(
                             color: cs.surface,
-                            borderRadius: br(Radius_.lg),
+                            borderRadius: br(Radii.lg),
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -605,7 +605,7 @@ class _InfoRow extends StatelessWidget {
           height: 40,
           decoration: BoxDecoration(
             color: cs.secondaryContainer,
-            borderRadius: br(Radius_.md),
+            borderRadius: br(Radii.md),
           ),
           child: Icon(icon, size: 22, color: cs.onSecondaryContainer),
         ),
@@ -651,7 +651,7 @@ class _AttachmentContainer extends StatelessWidget {
     padding: const EdgeInsets.all(Gap.l),
     decoration: BoxDecoration(
       color: context.cs.surfaceContainerHigh,
-      borderRadius: br(Radius_.lg),
+      borderRadius: br(Radii.lg),
       border: Border.all(
         color: context.cs.outlineVariant.withValues(alpha: .5),
       ),
@@ -688,10 +688,11 @@ class _TextFileState extends State<_TextFile> {
     setState(() => loading = true);
     try {
       final res = await http.get(Uri.parse(widget.url));
-      if (mounted)
+      if (mounted) {
         setState(
           () => contents = utf8.decode(res.bodyBytes, allowMalformed: true),
         );
+      }
     } catch (_) {
       if (mounted) setState(() => contents = 'Failed to load file');
     }
@@ -1141,7 +1142,7 @@ class TextEmbedView extends StatelessWidget {
                   children: [
                     Expanded(child: headColumn),
                     ClipRRect(
-                      borderRadius: br(Radius_.md),
+                      borderRadius: br(Radii.md),
                       child: NetImage(
                         urls.proxied(image['url'] as String),
                         width: 80,
@@ -1161,12 +1162,12 @@ class TextEmbedView extends StatelessWidget {
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 440),
       child: ClipRRect(
-        borderRadius: br(Radius_.lg),
+        borderRadius: br(Radii.lg),
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: cs.surfaceContainerHigh,
             border: Border.all(color: cs.outlineVariant.withValues(alpha: .5)),
-            borderRadius: br(Radius_.lg),
+            borderRadius: br(Radii.lg),
           ),
           child: Stack(
             children: [
@@ -1259,7 +1260,7 @@ class _GifEmbedShellState extends State<_GifEmbedShell> {
                   ignoring: !showStar,
                   child: Material(
                     color: cs.surfaceContainerHigh.withValues(alpha: .92),
-                    borderRadius: br(Radius_.sm),
+                    borderRadius: br(Radii.sm),
                     clipBehavior: Clip.antiAlias,
                     child: InkWell(
                       onTap: () => _toggle(settings),

@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../net_image.dart';
 
@@ -406,9 +406,9 @@ class SettingsNavRow extends StatelessWidget {
         : (selected ? cs.onSecondaryContainer : cs.onSurfaceVariant);
     return Material(
       color: selected ? cs.secondaryContainer : Colors.transparent,
-      borderRadius: br(Radius_.xl),
+      borderRadius: br(Radii.xl),
       child: InkWell(
-        borderRadius: br(Radius_.xl),
+        borderRadius: br(Radii.xl),
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -447,7 +447,7 @@ class _AccountCard extends StatelessWidget {
     );
     return Material(
       color: selected ? cs.secondaryContainer : cs.surfaceContainerHighest,
-      borderRadius: br(Radius_.xl),
+      borderRadius: br(Radii.xl),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,

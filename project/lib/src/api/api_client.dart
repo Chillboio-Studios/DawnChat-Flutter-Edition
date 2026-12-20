@@ -48,7 +48,7 @@ class InstanceConfig {
       ((features['captcha'] as Map?)?['site_key'] as String?) ?? '';
   bool get emailVerification =>
       (features['email_verification'] as bool?) ?? false;
-  bool get invite_only => (features['invite_only'] as bool?) ?? false;
+  bool get inviteOnly => (features['invite_only'] as bool?) ?? false;
   Map<String, dynamic> get legalLinks =>
       (features['legal_links'] as Map?)?.cast<String, dynamic>() ?? {};
   Map<String, dynamic> get limits =>

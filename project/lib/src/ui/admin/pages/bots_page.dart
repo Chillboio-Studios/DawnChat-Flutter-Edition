@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
@@ -166,11 +166,9 @@ class _BotsViewState extends State<BotsView> {
       try {
         final res = await api.post('/admin/bots/${b['id']}/reset-token', {})
             as Map;
-        if (mounted) {
-          final token = '${res['token'] ?? ''}';
-          await Clipboard.setData(ClipboardData(text: token));
-          showSnack(context, tr('New token copied to clipboard.'));
-        }
+        final token = '${res['token'] ?? ''}';
+        await Clipboard.setData(ClipboardData(text: token));
+        if (mounted) showSnack(context, tr('New token copied to clipboard.'));
       } catch (e) {
         if (mounted) showSnack(context, errorText(e));
       }

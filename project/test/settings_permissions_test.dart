@@ -6,7 +6,7 @@ import 'package:dawnchat/src/ui/settings/role_editor.dart';
 import 'package:dawnchat/src/ui/settings/server_settings.dart';
 import 'package:dawnchat/src/ui/settings/channel_settings.dart';
 import 'package:dawnchat/src/ui/settings/settings_pages.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -22,11 +22,12 @@ class _Api extends ApiClient {
       'display_name': 'Helper',
       'bot': {'owner': 'owner'},
     };
-    if (path == '/bots/bot')
+    if (path == '/bots/bot') {
       return {
         'bot': {'token': 'test-token', 'public': true},
         'user': user,
       };
+    }
     if (path == '/users/bot/profile') return {'content': 'Existing bot bio'};
     if (path == '/users/bot') return user;
     throw StateError('Unexpected GET $path');

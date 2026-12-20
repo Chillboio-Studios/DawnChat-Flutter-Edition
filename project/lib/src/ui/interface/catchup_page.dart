@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
@@ -141,7 +141,7 @@ class _CatchUpPageState extends State<CatchUpPage> {
               ),
               child: LinearProgressIndicator(
                 value: total == 0 ? 0 : _completed / total,
-                borderRadius: br(Radius_.md),
+                borderRadius: br(Radii.md),
               ),
             ),
           Expanded(
@@ -227,7 +227,7 @@ class _SwipeBackground extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: Gap.xl),
       decoration: BoxDecoration(
         color: color.withValues(alpha: .24),
-        borderRadius: br(Radius_.xl),
+        borderRadius: br(Radii.xl),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -316,7 +316,7 @@ class _CatchUpCard extends StatelessWidget {
     return Material(
       color: cs.surfaceContainerHigh,
       elevation: 6,
-      borderRadius: br(Radius_.xl),
+      borderRadius: br(Radii.xl),
       clipBehavior: Clip.antiAlias,
       child: Padding(
         padding: const EdgeInsets.all(Gap.xl),
@@ -368,7 +368,7 @@ class _CatchUpCard extends StatelessWidget {
               padding: const EdgeInsets.all(Gap.lg),
               decoration: BoxDecoration(
                 color: cs.surfaceContainerHighest,
-                borderRadius: br(Radius_.lg),
+                borderRadius: br(Radii.lg),
               ),
               child: Text(
                 preview,

@@ -1,6 +1,6 @@
 import 'package:dawnchat/src/state/settings_store.dart';
 import 'package:dawnchat/src/theme/app_theme.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';

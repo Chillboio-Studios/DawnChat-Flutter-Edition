@@ -2,7 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:provider/provider.dart';
 
@@ -172,7 +172,7 @@ class VoiceChannelPreview extends StatelessWidget {
     }) {
       final name = store.displayName(userId, server: serverId);
       return InkWell(
-        borderRadius: br(Radius_.md),
+        borderRadius: br(Radii.md),
         onTap: () => showUserProfile(context, userId, serverId: serverId),
         child: Padding(
           padding: const EdgeInsets.all(Gap.sm),
@@ -327,6 +327,7 @@ Future<void> toggleScreenshareUi(
     audio = res.$2;
   }
   // Clamp the chosen quality to what this account's limits allow.
+  if (!context.mounted) return;
   final vr = context.read<ClientStore>().api.config?.videoResolution ?? [0, 0];
   bool allows(int w, int h) =>
       (vr[0] == 0 || vr[0] >= w) && (vr[1] == 0 || vr[1] >= h);
@@ -592,13 +593,13 @@ class VoiceCallPreviewCard extends StatelessWidget {
         margin: const EdgeInsets.all(Gap.md),
         decoration: BoxDecoration(
           color: cs.secondaryContainer,
-          borderRadius: br(Radius_.lg),
+          borderRadius: br(Radii.lg),
         ),
         child: Material(
           type: MaterialType.transparency,
-          borderRadius: br(Radius_.lg),
+          borderRadius: br(Radii.lg),
           child: InkWell(
-            borderRadius: br(Radius_.lg),
+            borderRadius: br(Radii.lg),
             onTap: store.can(id, Perm.connect) ? () => voice.connect(id) : null,
             child: Padding(
               padding: const EdgeInsets.all(Gap.lg),
@@ -735,8 +736,9 @@ class _ParticipantTileWidgetState extends State<ParticipantTileWidget> {
       _zoomController.value = Matrix4.identity();
     }
 
-    if (isScreen && (t.publication?.muted ?? true))
+    if (isScreen && (t.publication?.muted ?? true)) {
       return const SizedBox.shrink();
+    }
 
     Widget? videoChild;
     if (hasVideo) {
@@ -789,7 +791,7 @@ class _ParticipantTileWidgetState extends State<ParticipantTileWidget> {
             : const Duration(milliseconds: 300),
         decoration: BoxDecoration(
           color: const Color(0x22000000),
-          borderRadius: br(Radius_.lg),
+          borderRadius: br(Radii.lg),
           border: Border.all(
             color: speaking ? cs.primary : Colors.transparent,
             width: 3,
@@ -1198,13 +1200,13 @@ class VoiceCallCardSlot extends StatelessWidget {
       child: SizedBox(
         height: height,
         child: ClipRRect(
-          borderRadius: br(Radius_.lg),
+          borderRadius: br(Radii.lg),
           child: DecoratedBox(
             decoration: BoxDecoration(
               color: v.layout == VoiceLayout.collapsed
                   ? Colors.transparent
                   : cs.secondaryContainer,
-              borderRadius: br(Radius_.lg),
+              borderRadius: br(Radii.lg),
             ),
             child: const VoiceActiveRoom(),
           ),
@@ -1317,7 +1319,7 @@ class _PipCard extends StatelessWidget {
     final store = context.watch<ClientStore>();
     return Material(
       color: cs.secondaryContainer,
-      borderRadius: br(Radius_.lg),
+      borderRadius: br(Radii.lg),
       elevation: 6,
       clipBehavior: Clip.antiAlias,
       child: Stack(

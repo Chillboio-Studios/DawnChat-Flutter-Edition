@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
@@ -455,7 +455,7 @@ class _EmojiInfoViewState extends State<_EmojiInfoView> {
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
                   color: cs.surfaceContainerHighest,
-                  borderRadius: br(Radius_.lg),
+                  borderRadius: br(Radii.lg),
                 ),
                 child: preview,
               ),
@@ -596,7 +596,7 @@ class _WebhookInfoView extends StatelessWidget {
               margin: const EdgeInsets.only(bottom: Gap.lg),
               decoration: BoxDecoration(
                 color: cs.primaryContainer,
-                borderRadius: br(Radius_.lg),
+                borderRadius: br(Radii.lg),
               ),
               child: Icon(
                 Icons.cloud_outlined,

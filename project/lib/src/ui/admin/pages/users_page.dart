@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../../api/client_store.dart';
@@ -249,7 +249,7 @@ class UsersViewState extends State<UsersView> {
                 await _load();
                 return null;
               } catch (e) {
-                if (context.mounted) showSnack(context, errorText(e));
+                if (mounted) showSnack(context, errorText(e));
                 return false;
               }
             },
@@ -268,7 +268,7 @@ class UsersViewState extends State<UsersView> {
                 await _load();
                 return null;
               } catch (e) {
-                if (context.mounted) showSnack(context, errorText(e));
+                if (mounted) showSnack(context, errorText(e));
                 return false;
               }
             },
@@ -470,7 +470,7 @@ class _UserStandingState extends State<UserStanding> {
       }
       durationSecs = h == null ? null : h * 3600;
       final r = await promptText(context, tr('Reason'), label: tr('Reason'));
-      if (r == null) return;
+      if (r == null || !mounted) return;
       reason = r.trim();
     }
     try {

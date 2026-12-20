@@ -5,7 +5,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../net_image.dart';
 import '../image_paste_region.dart';
@@ -76,8 +76,9 @@ void addDraftFiles(
   final store = context.read<ClientStore>();
   final drafts = context.read<DraftStore>();
   if (!store.can(channelId, Perm.sendMessage) ||
-      !store.can(channelId, Perm.uploadFiles))
+      !store.can(channelId, Perm.uploadFiles)) {
     return;
+  }
   final max = store.api.config?.fileLimit('attachments') ?? 20000000;
   final rejected = <({String name, int size})>[];
   for (final f in files) {
@@ -111,11 +112,13 @@ void addDraftFiles(
 
 Future<void> pickFilesInto(BuildContext context, String channelId) async {
   final files = await FilePicker.pickFiles();
-  if (files.isEmpty || !context.mounted) return;
-  addDraftFiles(context, channelId, [
+  if (files.isEmpty) return;
+  final list = <({String name, Uint8List bytes, String? mime})>[
     for (final f in files)
       (name: f.name, bytes: await f.readAsBytes(), mime: null),
-  ]);
+  ];
+  if (!context.mounted) return;
+  addDraftFiles(context, channelId, list);
 }
 
 /// Text controller that styles Markdown while typing (CodeMirror marks of the web client).
@@ -417,9 +420,9 @@ class _MessageComposerState extends State<MessageComposer> {
       decoration: BoxDecoration(
         color: cs.surfaceContainerHigh,
         borderRadius: const BorderRadius.only(
-          topLeft: Radius.circular(Radius_.xl),
-          bottomLeft: Radius.circular(Radius_.xl),
-          bottomRight: Radius.circular(Radius_.md),
+          topLeft: Radius.circular(Radii.xl),
+          bottomLeft: Radius.circular(Radii.xl),
+          bottomRight: Radius.circular(Radii.md),
         ),
       ),
       child: Row(
@@ -558,7 +561,7 @@ class _MessageComposerState extends State<MessageComposer> {
         }
         if (sid != null) {
           for (final special in ['everyone', 'online']) {
-            if (special.contains(q))
+            if (special.contains(q)) {
               out.add(
                 _Suggestion(
                   label: '@$special',
@@ -566,6 +569,7 @@ class _MessageComposerState extends State<MessageComposer> {
                   icon: Icons.alternate_email,
                 ),
               );
+            }
           }
         }
         for (final uid in ids) {
@@ -606,7 +610,7 @@ class _MessageComposerState extends State<MessageComposer> {
             : store.channels.values.toList();
         for (final c in chans) {
           final name = c['name'] as String? ?? '';
-          if (name.toLowerCase().contains(q))
+          if (name.toLowerCase().contains(q)) {
             out.add(
               _Suggestion(
                 label: '#$name',
@@ -614,6 +618,7 @@ class _MessageComposerState extends State<MessageComposer> {
                 icon: Icons.tag,
               ),
             );
+          }
         }
     }
     out.sort((a, b) {
@@ -643,8 +648,9 @@ class _MessageComposerState extends State<MessageComposer> {
   }
 
   KeyEventResult _onKey(FocusNode node, KeyEvent e) {
-    if (e is! KeyDownEvent && e is! KeyRepeatEvent)
+    if (e is! KeyDownEvent && e is! KeyRepeatEvent) {
       return KeyEventResult.ignored;
+    }
     final k = e.logicalKey;
     if (suggestions.isNotEmpty) {
       if (k == LogicalKeyboardKey.arrowDown) {
@@ -710,8 +716,9 @@ class _MessageComposerState extends State<MessageComposer> {
               m['pending'] != true,
         )
         .firstOrNull;
-    if (mine != null)
+    if (mine != null) {
       context.read<DraftStore>().setEditing(id, mine['_id'] as String);
+    }
   }
 
   // ----- sending -----
@@ -855,8 +862,8 @@ class _MessageComposerState extends State<MessageComposer> {
       decoration: BoxDecoration(
         color: cs.surfaceContainerHigh,
         borderRadius: BorderRadius.horizontal(
-          left: Radius.circular(Radius_.xl),
-          right: Radius.circular(sendButtonEnabled ? Radius_.md : Radius_.xl),
+          left: Radius.circular(Radii.xl),
+          right: Radius.circular(sendButtonEnabled ? Radii.md : Radii.xl),
         ),
       ),
       child: Row(
@@ -1004,7 +1011,7 @@ class _MessageComposerState extends State<MessageComposer> {
                   foregroundColor: canSend
                       ? cs.onPrimary
                       : cs.onSecondaryContainer,
-                  shape: RoundedRectangleBorder(borderRadius: br(Radius_.md)),
+                  shape: RoundedRectangleBorder(borderRadius: br(Radii.md)),
                 ),
                 onPressed: canSend ? _send : null,
                 icon: sending
@@ -1067,7 +1074,7 @@ class _MessageComposerState extends State<MessageComposer> {
                   mime: f.mimeType,
                 ));
               }
-              if (mounted) addDraftFiles(context, id, list);
+              if (context.mounted) addDraftFiles(context, id, list);
             },
             child: column,
           )
@@ -1093,7 +1100,7 @@ class _SuggestionList extends StatelessWidget {
       constraints: const BoxConstraints(maxHeight: 240),
       decoration: BoxDecoration(
         color: cs.surfaceContainer,
-        borderRadius: br(Radius_.md),
+        borderRadius: br(Radii.md),
         boxShadow: [BoxShadow(color: cs.shadow, blurRadius: 3)],
       ),
       clipBehavior: Clip.antiAlias,
@@ -1177,7 +1184,7 @@ class _ReplyPreview extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: Gap.lg, vertical: Gap.md),
       decoration: BoxDecoration(
         color: cs.primaryContainer,
-        borderRadius: br(Radius_.lg),
+        borderRadius: br(Radii.lg),
       ),
       child: DefaultTextStyle.merge(
         style: TextStyle(fontSize: 12.8, color: cs.onPrimaryContainer),
@@ -1253,7 +1260,7 @@ class FileCarousel extends StatelessWidget {
       bool danger = false,
     }) => InkWell(
       onTap: onTap,
-      borderRadius: br(Radius_.sm),
+      borderRadius: br(Radii.sm),
       child: SizedBox(
         width: 22,
         height: 22,
@@ -1303,7 +1310,7 @@ class FileCarousel extends StatelessWidget {
                             ),
                             decoration: BoxDecoration(
                               color: cs.surface,
-                              borderRadius: br(Radius_.lg),
+                              borderRadius: br(Radii.lg),
                             ),
                             child: Text(
                               'SPOILER',
@@ -1323,7 +1330,7 @@ class FileCarousel extends StatelessWidget {
                         padding: const EdgeInsets.all(3),
                         decoration: BoxDecoration(
                           color: cs.surface,
-                          borderRadius: br(Radius_.md),
+                          borderRadius: br(Radii.md),
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
@@ -1386,7 +1393,7 @@ class FileCarousel extends StatelessWidget {
       padding: const EdgeInsets.all(Gap.md),
       decoration: BoxDecoration(
         color: cs.primaryContainer,
-        borderRadius: br(Radius_.lg),
+        borderRadius: br(Radii.lg),
       ),
       child: DefaultTextStyle.merge(
         style: TextStyle(color: cs.onPrimaryContainer),
@@ -1403,7 +1410,7 @@ class FileCarousel extends StatelessWidget {
                     width: Gap.sm,
                     decoration: BoxDecoration(
                       color: cs.outline,
-                      borderRadius: br(Radius_.md),
+                      borderRadius: br(Radii.md),
                     ),
                   ),
                 entry(i, files[i]),

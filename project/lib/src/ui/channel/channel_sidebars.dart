@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../net_image.dart';
 
@@ -196,7 +196,7 @@ class _MemberSidebarState extends State<MemberSidebar> {
                 children: [
                   if (s.$3 != null)
                     ClipRRect(
-                      borderRadius: br(Radius_.sm),
+                      borderRadius: br(Radii.sm),
                       child: NetImage(
                         s.$3!,
                         width: 16,
@@ -447,23 +447,26 @@ class _SearchSidebarState extends State<SearchSidebar> {
           child: FutureBuilder<List<Json>>(
             future: _future,
             builder: (c, snap) {
-              if (snap.connectionState != ConnectionState.done)
+              if (snap.connectionState != ConnectionState.done) {
                 return const Center(child: CircularProgressIndicator());
-              if (snap.hasError)
+              }
+              if (snap.hasError) {
                 return Center(
                   child: Text(
                     errorText(snap.error!),
                     style: TextStyle(color: cs.error),
                   ),
                 );
+              }
               final msgs = snap.data ?? const [];
-              if (msgs.isEmpty)
+              if (msgs.isEmpty) {
                 return Center(
                   child: Text(
                     widget.pinned ? 'No pinned messages' : 'No results',
                     style: TextStyle(color: cs.outline),
                   ),
                 );
+              }
               return ListView(
                 children: [
                   for (final m in msgs)

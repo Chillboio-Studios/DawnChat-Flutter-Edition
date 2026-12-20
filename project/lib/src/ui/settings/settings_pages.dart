@@ -1,8 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
-import 'package:flutter/painting.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
@@ -189,7 +188,7 @@ class _AccountPageState extends State<AccountPage> {
       try {
         await fn();
       } catch (e) {
-        if (mounted) showSnack(context, errorText(e));
+        if (context.mounted) showSnack(context, errorText(e));
       }
     }
 
@@ -200,7 +199,7 @@ class _AccountPageState extends State<AccountPage> {
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: cs.surfaceContainerHigh,
-            borderRadius: br(Radius_.lg),
+            borderRadius: br(Radii.lg),
           ),
           child: Row(
             children: [
@@ -389,7 +388,7 @@ class _AccountPageState extends State<AccountPage> {
                           '/auth/mfa/recovery',
                           headers: {'x-mfa-ticket': ticket},
                         );
-                  if (!mounted) return;
+                  if (!context.mounted) return;
                   final list = (codes as List).cast<String>();
                   await showAppDialog<void>(
                     context,
@@ -425,7 +424,7 @@ class _AccountPageState extends State<AccountPage> {
                             '/auth/mfa/recovery',
                             headers: {'x-mfa-ticket': t2},
                           );
-                          if (!mounted) return false;
+                          if (!context.mounted) return false;
                           await showAppDialog<void>(
                             context,
                             title: tr('Your recovery codes'),
@@ -477,7 +476,7 @@ class _AccountPageState extends State<AccountPage> {
                               headers: hdr,
                             )) as Map)['secret']
                             as String;
-                    if (!mounted) return;
+                    if (!context.mounted) return;
                     final code = await promptText(
                       context,
                       'Enable authenticator',
@@ -663,7 +662,7 @@ class _SessionsPageState extends State<SessionsPage> {
               try {
                 await signOutAll();
               } catch (e) {
-                if (mounted) showSnack(context, errorText(e));
+                if (context.mounted) showSnack(context, errorText(e));
               }
             }
           },
@@ -701,7 +700,7 @@ class _SessionsPageState extends State<SessionsPage> {
                           });
                           _load();
                         } catch (e) {
-                          if (mounted) showSnack(context, errorText(e));
+                          if (context.mounted) showSnack(context, errorText(e));
                         }
                       },
                     ),
@@ -722,7 +721,7 @@ class _SessionsPageState extends State<SessionsPage> {
                             );
                             _load();
                           } catch (e) {
-                            if (mounted) showSnack(context, errorText(e));
+                            if (context.mounted) showSnack(context, errorText(e));
                           }
                         },
                       ),
@@ -782,7 +781,7 @@ class _BotsPageState extends State<BotsPage> {
               await store.api.post('/bots/create', {'name': name});
               _load();
             } catch (e) {
-              if (mounted) showSnack(context, errorText(e));
+              if (context.mounted) showSnack(context, errorText(e));
             }
           },
         ),
@@ -845,11 +844,12 @@ class _BotViewState extends State<BotView> {
         });
       }
     } catch (error) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _loading = false;
           _error = errorText(error);
         });
+      }
     }
   }
 
@@ -873,13 +873,14 @@ class _BotViewState extends State<BotView> {
     final store = context.read<ClientStore>();
     final cs = context.cs;
     if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null)
+    if (_error != null) {
       return Column(
         children: [
           Text(_error!),
           TextButton(onPressed: _load, child: Text(tr('Try again'))),
         ],
       );
+    }
     if (_editingPermissions) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -955,8 +956,9 @@ class _BotViewState extends State<BotView> {
                   label: tr('Username'),
                   initial: store.user(widget.id)?['username'] as String?,
                 );
-                if (name != null && name.trim().isNotEmpty)
+                if (name != null && name.trim().isNotEmpty) {
                   await _update({'name': name.trim()});
+                }
               },
             ),
             CategoryButton(
@@ -996,8 +998,9 @@ class _BotViewState extends State<BotView> {
                 try {
                   final invite =
                       await store.api.get('/bots/${widget.id}/invite') as Map;
-                  if (context.mounted)
+                  if (context.mounted) {
                     await showAddBot(context, invite.cast<String, dynamic>());
+                  }
                 } catch (error) {
                   if (context.mounted) showSnack(context, errorText(error));
                 }
@@ -1502,7 +1505,7 @@ class AppearancePage extends StatelessWidget {
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             color: cs.surfaceContainerLowest,
-            borderRadius: br(Radius_.lg),
+            borderRadius: br(Radii.lg),
           ),
           padding: const EdgeInsets.all(Gap.md),
           child: Column(
@@ -1741,7 +1744,7 @@ class _ThemeOverrideEditor extends StatelessWidget {
                   height: 34,
                   decoration: BoxDecoration(
                     color: effective,
-                    borderRadius: br(Radius_.md),
+                    borderRadius: br(Radii.md),
                     border: Border.all(color: cs.outlineVariant),
                   ),
                 ),

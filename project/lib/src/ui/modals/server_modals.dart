@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
@@ -198,7 +198,7 @@ class _CreateInviteDialogState extends State<_CreateInviteDialog> {
       canPop: !_busy,
       child: AlertDialog(
         backgroundColor: cs.surfaceContainerHigh,
-        shape: RoundedRectangleBorder(borderRadius: br(Radius_.xl)),
+        shape: RoundedRectangleBorder(borderRadius: br(Radii.xl)),
         title: Text(tr('Create Invite')),
         titleTextStyle: Theme.of(context).textTheme.headlineSmall
             ?.copyWith(color: cs.onSurface),

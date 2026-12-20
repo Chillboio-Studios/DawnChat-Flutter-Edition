@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/i18n.dart';
@@ -1084,7 +1084,7 @@ class SettingsStore extends ChangeNotifier {
         'image': image,
         if (width != null && width > 0) 'width': width,
         if (height != null && height > 0) 'height': height,
-        if (gifboxId != null) 'id': gifboxId,
+        'id': ?gifboxId,
       });
     }
     _saveFavourites(gifs: gifs);

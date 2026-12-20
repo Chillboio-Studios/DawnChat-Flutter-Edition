@@ -38,8 +38,9 @@ class ServerFolder {
   };
 
   static ServerFolder? fromJson(Object? j) {
-    if (j is! Map || j['id'] is! String || (j['id'] as String).isEmpty)
+    if (j is! Map || j['id'] is! String || (j['id'] as String).isEmpty) {
       return null;
+    }
     return ServerFolder(
       id: j['id'] as String,
       name: j['name'] as String? ?? '',

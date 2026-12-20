@@ -1,8 +1,7 @@
 import 'dart:async';
 import 'dart:io' show exit;
 
-import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
@@ -516,9 +515,9 @@ class _InterfaceShellState extends State<InterfaceShell> {
                         ),
                         child: Material(
                           color: cs.surfaceContainerHighest,
-                          borderRadius: br(Radius_.xxl),
+                          borderRadius: br(Radii.xxl),
                           child: InkWell(
-                            borderRadius: br(Radius_.xxl),
+                            borderRadius: br(Radii.xxl),
                             onTap: () {
                               _scaffold.currentState?.closeDrawer();
                               _openQuickSwitcher();
@@ -632,7 +631,7 @@ class _InterfaceShellState extends State<InterfaceShell> {
                       decoration: BoxDecoration(
                         color: cs.surfaceContainerLow,
                         borderRadius: const BorderRadius.horizontal(
-                          left: Radius.circular(Radius_.lg),
+                          left: Radius.circular(Radii.lg),
                         ),
                       ),
                       clipBehavior: Clip.antiAlias,

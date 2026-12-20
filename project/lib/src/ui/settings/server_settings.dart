@@ -1,5 +1,5 @@
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../net_image.dart';
 
@@ -418,7 +418,7 @@ class _OverviewState extends State<_Overview> {
           Padding(
             padding: const EdgeInsets.only(top: 12),
             child: ClipRRect(
-              borderRadius: br(Radius_.sm),
+              borderRadius: br(Radii.sm),
               child: AspectRatio(
                 aspectRatio: 2.32,
                 child: _bannerFile != null
@@ -528,11 +528,12 @@ class _OverviewState extends State<_Overview> {
                     });
                     if (_removeIcon) s.remove('icon');
                     if (_removeBanner) s.remove('banner');
-                    if (response is Map)
+                    if (response is Map) {
                       s.addAll(response.cast<String, dynamic>());
+                    }
                     store.refresh();
                     if (mounted) _reset();
-                    if (mounted) showSnack(context, 'Saved');
+                    if (context.mounted) showSnack(context, 'Saved');
                   } finally {
                     if (mounted) setState(() => _busy = false);
                   }
@@ -642,8 +643,9 @@ class _EmojisState extends State<_Emojis> {
                   );
                   if (name == null ||
                       !RegExp(r'^[a-z0-9_]{1,32}$').hasMatch(name) ||
-                      !context.mounted)
+                      !context.mounted) {
                     return;
+                  }
                   await _guard(context, () async {
                     await store.api.patch('/custom/emoji/${e['_id']}', {
                       'name': name,
@@ -1316,7 +1318,7 @@ class _ChannelOrderState extends State<_ChannelOrder> {
                     ),
                     decoration: BoxDecoration(
                       color: cs.surfaceContainerHigh,
-                      borderRadius: br(Radius_.md),
+                      borderRadius: br(Radii.md),
                     ),
                     child: Row(
                       children: [

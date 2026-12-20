@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/i18n.dart';
 import '../../theme/tokens.dart';
@@ -338,7 +338,7 @@ Future<bool> confirmYesNo(
     context: context,
     builder: (c) => AlertDialog(
       backgroundColor: cs.surfaceContainerHigh,
-      shape: RoundedRectangleBorder(borderRadius: br(Radius_.xl)),
+      shape: RoundedRectangleBorder(borderRadius: br(Radii.xl)),
       title: Text(tr(title)),
       content: body == null
           ? null

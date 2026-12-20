@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
@@ -727,9 +727,9 @@ class _Indicator extends StatelessWidget {
         cs.primary.withValues(alpha: .55),
         Colors.transparent,
       ).withValues(alpha: .55),
-      borderRadius: br(Radius_.lg),
+      borderRadius: br(Radii.lg),
       child: InkWell(
-        borderRadius: br(Radius_.lg),
+        borderRadius: br(Radii.lg),
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.all(Gap.md),

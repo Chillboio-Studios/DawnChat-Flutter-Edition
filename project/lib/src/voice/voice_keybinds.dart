@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../keybinds/keybinds.dart';
@@ -80,22 +80,15 @@ List<VoiceKeybindAction> voiceKeybindConflicts(
 class VoiceKeybindController {
   VoiceKeybindController(
     this.settings, {
-    required bool Function() inCall,
-    required bool Function() pushToTalkMode,
-    required bool Function() canSpeak,
-    required bool Function() canListen,
-    required void Function(bool held) setPushToTalk,
-    required void Function(bool held) setPushToMute,
-    required Future<void> Function() toggleMute,
-    required Future<void> Function() toggleDeafen,
-  }) : _inCall = inCall,
-       _pushToTalkMode = pushToTalkMode,
-       _canSpeak = canSpeak,
-       _canListen = canListen,
-       _setPushToTalk = setPushToTalk,
-       _setPushToMute = setPushToMute,
-       _toggleMute = toggleMute,
-       _toggleDeafen = toggleDeafen {
+    required this._inCall,
+    required this._pushToTalkMode,
+    required this._canSpeak,
+    required this._canListen,
+    required this._setPushToTalk,
+    required this._setPushToMute,
+    required this._toggleMute,
+    required this._toggleDeafen,
+  }) {
     if (!voiceKeybindsSupported) return;
     HardwareKeyboard.instance.addHandler(_handleKey);
     registerVoiceWindowBlur(releaseAll);

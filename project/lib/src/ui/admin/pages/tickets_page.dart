@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../../api/client_store.dart';
@@ -149,7 +149,7 @@ class TicketsViewState extends State<TicketsView> {
                   _chip(context, 'By: ${full['created_by']}'),
                   _chip(
                     context,
-                    '${(full['created_at'] as String? ?? '').split('T').first}',
+                    (full['created_at'] as String? ?? '').split('T').first,
                   ),
                 ],
               ),
@@ -363,6 +363,7 @@ class TicketsViewState extends State<TicketsView> {
       label: 'Duration',
     );
     if (duration == null) return;
+    if (!context.mounted) return;
     final reason = await promptText(
       context,
       suspend ? 'Suspend reason' : 'Ban reason',
@@ -374,7 +375,7 @@ class TicketsViewState extends State<TicketsView> {
     if (d.isNotEmpty) {
       final m = RegExp(r'^(\d+)\s*([smhd]?)$').firstMatch(d.toLowerCase());
       if (m == null) {
-        if (mounted) showSnack(context, 'Unrecognised duration — use e.g. 24h or 7d');
+        if (context.mounted) showSnack(context, 'Unrecognised duration — use e.g. 24h or 7d');
         return;
       }
       final n = int.parse(m.group(1)!);
@@ -399,9 +400,9 @@ class TicketsViewState extends State<TicketsView> {
           if (secs > 0) 'duration_secs': secs,
         });
       }
-      if (mounted) showSnack(context, '${suspend ? 'Suspended' : 'Banned'} $userId');
+      if (context.mounted) showSnack(context, '${suspend ? 'Suspended' : 'Banned'} $userId');
     } catch (e) {
-      if (mounted) showSnack(context, errorText(e));
+      if (context.mounted) showSnack(context, errorText(e));
     }
   }
 
@@ -426,9 +427,9 @@ class TicketsViewState extends State<TicketsView> {
       if (choice != 'Unsuspend account') {
         await store.api.delete('/admin/users/$userId/ban');
       }
-      if (mounted) showSnack(context, 'Moderation lifted for $userId');
+      if (context.mounted) showSnack(context, 'Moderation lifted for $userId');
     } catch (e) {
-      if (mounted) showSnack(context, errorText(e));
+      if (context.mounted) showSnack(context, errorText(e));
     }
   }
 

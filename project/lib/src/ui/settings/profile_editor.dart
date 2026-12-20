@@ -1,6 +1,6 @@
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
@@ -149,8 +149,9 @@ class _ProfilePageState extends State<ProfilePage> {
       }
       if (profile.isNotEmpty) body['profile'] = profile;
       if (remove.isNotEmpty) body['remove'] = remove;
-      if (body.isNotEmpty)
+      if (body.isNotEmpty) {
         await _store.api.patch('/users/${widget.userId ?? '@me'}', body);
+      }
       await _store.fetchUser(_userId);
       _resetFromUser();
       await _loadProfile();
@@ -254,7 +255,7 @@ class _ProfilePageState extends State<ProfilePage> {
               title: tr('Banner'),
               hint: '232 : 100',
               preview: ClipRRect(
-                borderRadius: br(Radius_.sm),
+                borderRadius: br(Radii.sm),
                 child: SizedBox(
                   width: 112,
                   height: 48,
@@ -386,7 +387,7 @@ class _Preview extends StatelessWidget {
             fit: BoxFit.cover,
           );
     return ClipRRect(
-      borderRadius: br(Radius_.xl),
+      borderRadius: br(Radii.xl),
       child: Container(
         height: 144,
         color: cs.primaryContainer,
@@ -502,7 +503,7 @@ class _ImageField extends StatelessWidget {
       padding: const EdgeInsets.all(Gap.l),
       decoration: BoxDecoration(
         color: cs.surfaceContainerHigh,
-        borderRadius: br(Radius_.lg),
+        borderRadius: br(Radii.lg),
       ),
       child: LayoutBuilder(
         builder: (context, box) {

@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
@@ -117,7 +117,7 @@ class _PickerHostState extends State<_PickerHost> {
       padding: const EdgeInsets.symmetric(vertical: Gap.md),
       decoration: BoxDecoration(
         color: cs.surfaceContainer,
-        borderRadius: br(Radius_.lg),
+        borderRadius: br(Radii.lg),
         boxShadow: [BoxShadow(color: cs.shadow, blurRadius: 3)],
       ),
       child: Column(
@@ -450,7 +450,7 @@ class _EmojiPickerState extends State<_EmojiPicker> {
         child: MouseRegion(
           onEnter: (_) => setState(() => hovered = it),
           child: InkWell(
-            borderRadius: br(Radius_.sm),
+            borderRadius: br(Radii.sm),
             onTap: () {
               if (HardwareKeyboard.instance.isAltPressed) {
                 _toggle(settings, it);
@@ -618,7 +618,7 @@ class _EmojiPickerState extends State<_EmojiPicker> {
             decoration: InputDecoration(
               hintText: 'Search for emojis...',
               isDense: true,
-              border: OutlineInputBorder(borderRadius: br(Radius_.xl)),
+              border: OutlineInputBorder(borderRadius: br(Radii.xl)),
             ),
             onChanged: (_) => setState(() {}),
           ),
@@ -893,7 +893,7 @@ class _GifboxApi {
     ).replace(queryParameters: query.isEmpty ? null : query);
     final headers = {
       'Accept': 'application/json',
-      if (sessionToken != null) 'X-Session-Token': sessionToken!,
+      'X-Session-Token': ?sessionToken,
     };
     final res = method == 'POST'
         ? await http.post(uri, headers: headers)
@@ -946,9 +946,9 @@ class _GifboxApi {
           _CategoryTileData(
             title: row['name'] as String? ?? row['title'] as String? ?? '',
             query: row['query'] as String? ?? row['name'] as String? ?? '',
-            preview: gifboxPreviewMedia(_gifboxMediaMap(row['preview'])),
+            preview: _gifboxPreviewMedia(_gifboxMediaMap(row['preview'])),
           ),
-    ], gifboxPreviewMedia(_gifboxMediaMap(featured?['preview'])));
+    ], _gifboxPreviewMedia(_gifboxMediaMap(featured?['preview'])));
   }
 
   Future<void> share(String id) => _request(
@@ -958,14 +958,14 @@ class _GifboxApi {
 }
 
 /// Pick the lightest animated preview, falling back to a GIF or still image.
-_PreviewMedia? gifboxPreviewMedia(Map<String, _GifboxMedia> media) {
+_PreviewMedia? _gifboxPreviewMedia(Map<String, _GifboxMedia> media) {
   for (final key in ['mp4', 'webm']) {
     final item = media[key];
     if (item != null) {
       return _PreviewMedia(
         _GifPreviewType.video,
         item.url,
-        poster: gifboxPosterUrl(media),
+        poster: _gifboxPosterUrl(media),
         width: item.width,
         height: item.height,
       );
@@ -985,7 +985,7 @@ _PreviewMedia? gifboxPreviewMedia(Map<String, _GifboxMedia> media) {
   return null;
 }
 
-String? gifboxPosterUrl(Map<String, _GifboxMedia> media) =>
+String? _gifboxPosterUrl(Map<String, _GifboxMedia> media) =>
     (media['poster'] ?? media['thumbnail'])?.url;
 
 String? gifboxIdFromUrl(String? url) {
@@ -1182,12 +1182,12 @@ class _GifPickerState extends State<_GifPicker> {
           : await api.search(query, cursor: _nextCursor);
       return _ResultPage([
         for (final gif in page.results)
-          if (gifboxPreviewMedia(gif.media) case final preview?)
+          if (_gifboxPreviewMedia(gif.media) case final preview?)
             _PickerGif(
               url: gif.url,
               id: gif.id,
               title: gif.title,
-              poster: gifboxPosterUrl(gif.media),
+              poster: _gifboxPosterUrl(gif.media),
               preview: preview,
               source: _Provider.gifbox,
             ),
@@ -1357,7 +1357,7 @@ class _GifPickerState extends State<_GifPicker> {
     final cs = context.cs;
     return Material(
       color: cs.surfaceContainerHighest,
-      borderRadius: br(Radius_.md),
+      borderRadius: br(Radii.md),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
@@ -1415,7 +1415,7 @@ class _GifPickerState extends State<_GifPicker> {
     if (_categoriesError != null && _categories.isEmpty) {
       return _Centered(
         title: tr('Could not load GIF categories'),
-        body: '${_categoriesError is Exception ? _categoriesError.toString() : tr('Unknown error')}',
+        body: _categoriesError is Exception ? _categoriesError.toString() : tr('Unknown error'),
         action: FilledButton(
           onPressed: _loadCategories,
           child: Text(tr('Retry')),
@@ -1617,7 +1617,7 @@ class _GifPickerState extends State<_GifPicker> {
             padding: const EdgeInsets.all(Gap.l),
             decoration: BoxDecoration(
               color: cs.surfaceContainerHigh,
-              borderRadius: br(Radius_.md),
+              borderRadius: br(Radii.md),
             ),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -1718,7 +1718,7 @@ class _GifPickerState extends State<_GifPicker> {
                               : 'Search for GIFs...',
                           isDense: true,
                           border: OutlineInputBorder(
-                            borderRadius: br(Radius_.xl),
+                            borderRadius: br(Radii.xl),
                           ),
                         ),
                         onChanged: _onChanged,
@@ -1770,7 +1770,7 @@ class _GifTileState extends State<_GifTile> {
         onLongPressStart: (d) => widget.onMenu(d.globalPosition),
         child: Material(
           color: cs.surfaceContainerHighest,
-          borderRadius: br(Radius_.md),
+          borderRadius: br(Radii.md),
           clipBehavior: Clip.antiAlias,
           child: FocusableActionDetector(
             onFocusChange: (v) => setState(() => _focused = v),
@@ -1807,7 +1807,7 @@ class _GifTileState extends State<_GifTile> {
                         ignoring: !showStar,
                         child: Material(
                           color: cs.surfaceContainerHigh.withValues(alpha: .92),
-                          borderRadius: br(Radius_.sm),
+                          borderRadius: br(Radii.sm),
                           clipBehavior: Clip.antiAlias,
                           child: InkWell(
                             onTap: widget.onToggleFavourite,

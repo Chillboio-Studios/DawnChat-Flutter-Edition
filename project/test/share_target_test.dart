@@ -1,7 +1,7 @@
 import 'package:dawnchat/src/api/client_store.dart';
 import 'package:dawnchat/src/share/share_target.dart';
 import 'package:dawnchat/src/state/settings_store.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
@@ -312,11 +312,12 @@ class _RoleEditorState extends State<RoleEditor> {
                         shape: CropShape.rect,
                         name: 'icon',
                       );
-                      if (mounted && picked != null)
+                      if (mounted && picked != null) {
                         setState(() {
                           icon = picked;
                           removeIcon = false;
                         });
+                      }
                     }
                   : null,
               icon: const Icon(Icons.upload),
@@ -402,8 +403,9 @@ class _RoleEditorState extends State<RoleEditor> {
                           tr('Delete Role'),
                           name.text,
                           action: tr('Delete'),
-                        ))
+                        )) {
                           return;
+                        }
                         try {
                           await store.api.delete(
                             '/servers/${widget.serverId}/roles/${widget.roleId}',
@@ -413,8 +415,9 @@ class _RoleEditorState extends State<RoleEditor> {
                           store.refresh();
                           widget.onBack();
                         } catch (error) {
-                          if (context.mounted)
+                          if (context.mounted) {
                             showSnack(context, errorText(error));
+                          }
                         }
                       }
                     : null,

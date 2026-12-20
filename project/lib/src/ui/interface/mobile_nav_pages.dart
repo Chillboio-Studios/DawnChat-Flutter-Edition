@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
@@ -103,9 +103,9 @@ class _CommunityTile extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: Gap.sm),
       child: Material(
         color: cs.surfaceContainerHigh,
-        borderRadius: br(Radius_.lg),
+        borderRadius: br(Radii.lg),
         child: InkWell(
-          borderRadius: br(Radius_.lg),
+          borderRadius: br(Radii.lg),
           onTap: () => context.goPath('/server/$id'),
           child: Padding(
             padding: const EdgeInsets.all(Gap.md),

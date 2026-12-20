@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../net_image.dart';
 
@@ -165,7 +165,7 @@ class _Card extends StatelessWidget {
     final cs = context.cs;
     return Material(
       color: cs.surfaceContainerHighest.withValues(alpha: .6),
-      borderRadius: br(Radius_.lg),
+      borderRadius: br(Radii.lg),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
@@ -238,7 +238,7 @@ class _ProfileBannerState extends State<ProfileBanner> {
         memberAvatarUrl ?? store.avatarUrl(widget.data.userId, size: 96);
 
     return Material(
-      borderRadius: br(Radius_.xl),
+      borderRadius: br(Radii.xl),
       clipBehavior: Clip.antiAlias,
       color: context.cs.primaryContainer,
       child: InkWell(
@@ -642,8 +642,9 @@ class _OwnerCardState extends State<_OwnerCard> {
   void initState() {
     super.initState();
     final store = context.read<ClientStore>();
-    if (store.users[widget.ownerId] == null)
+    if (store.users[widget.ownerId] == null) {
       store.fetchUser(widget.ownerId).catchError((_) => <String, dynamic>{});
+    }
   }
 
   @override
@@ -774,7 +775,7 @@ ProfileCell? _bio(
         );
         return Material(
           color: c.cs.surfaceContainerHighest.withValues(alpha: .6),
-          borderRadius: br(Radius_.lg),
+          borderRadius: br(Radii.lg),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onTap,
@@ -909,7 +910,7 @@ class _ProfileModalState extends State<_ProfileModal> {
         ];
         return Dialog(
           backgroundColor: c.cs.surfaceContainerHigh,
-          shape: RoundedRectangleBorder(borderRadius: br(Radius_.xl)),
+          shape: RoundedRectangleBorder(borderRadius: br(Radii.xl)),
           insetPadding: const EdgeInsets.all(16),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 560),
@@ -930,8 +931,9 @@ Future<void> showUserCard(
   String? serverId,
 }) {
   final size = MediaQuery.sizeOf(context);
-  if (screenClassOf(size) == ScreenClass.phone)
+  if (screenClassOf(size) == ScreenClass.phone) {
     return showUserProfile(context, userId, serverId: serverId);
+  }
   final store = context.read<ClientStore>();
   final settings = context.read<SettingsStore>();
   final box = context.findRenderObject();
@@ -999,7 +1001,7 @@ class UserCardView extends StatelessWidget {
       color: context.cs.surfaceContainerHigh,
       elevation: 3,
       shadowColor: context.cs.shadow,
-      borderRadius: br(Radius_.xl),
+      borderRadius: br(Radii.xl),
       clipBehavior: Clip.antiAlias,
       child: SingleChildScrollView(child: ProfileGrid(cols: 2, cells: cells)),
     );
@@ -1387,7 +1389,7 @@ Future<void> showAddBot(BuildContext context, Json bot) {
                 padding: const EdgeInsets.all(Gap.md),
                 decoration: BoxDecoration(
                   color: c.cs.secondaryContainer,
-                  borderRadius: br(Radius_.lg),
+                  borderRadius: br(Radii.lg),
                 ),
                 child: SingleChildScrollView(
                   child: RichContent(bot['description'] as String),

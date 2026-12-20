@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
 import '../../theme/tokens.dart';
@@ -81,7 +81,7 @@ class _VoiceMessageViewState extends State<VoiceMessageView> {
       padding: const EdgeInsets.symmetric(horizontal: Gap.sm, vertical: Gap.xs),
       decoration: BoxDecoration(
         color: cs.surfaceContainerHigh,
-        borderRadius: br(Radius_.lg),
+        borderRadius: br(Radii.lg),
       ),
       child: Row(
         children: [

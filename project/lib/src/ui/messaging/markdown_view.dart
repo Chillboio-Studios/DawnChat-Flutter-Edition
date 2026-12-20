@@ -1,5 +1,5 @@
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../net_image.dart';
@@ -82,8 +82,9 @@ class _Syn extends md.InlineSyntax {
   bool onMatch(md.InlineParser parser, Match match) {
     final el = md.Element.text(tag, match.group(group) ?? match.group(0)!);
     el.attributes['raw'] = match.group(0)!;
-    if (match.groupCount >= 2 && match.group(2) != null)
+    if (match.groupCount >= 2 && match.group(2) != null) {
       el.attributes['arg'] = match.group(2)!;
+    }
     parser.addNode(el);
     return true;
   }
@@ -127,8 +128,8 @@ final _document = md.Document(
 );
 
 /// Internal route extracted from a URL pointing at an in-app origin.
-class _InApp {
-  _InApp(
+class InApp {
+  InApp(
     this.host,
     this.server,
     this.channel,
@@ -149,7 +150,7 @@ String? _discoverPathFrom(String path) {
   return '/discover';
 }
 
-_InApp? parseInApp(String href, String instanceOrigin) {
+InApp? parseInApp(String href, String instanceOrigin) {
   final u = Uri.tryParse(href);
   if (u == null || !u.hasAuthority) return null;
   var path = u.path;
@@ -158,11 +159,11 @@ _InApp? parseInApp(String href, String instanceOrigin) {
       u.origin == inviteShortenerUrl.replaceFirst(RegExp(r'/dc/$'), '')) {
     final m = RegExp(r'^/(?:dc/+)?([\w\d]+)/?$').firstMatch(path);
     if (m != null && !path.startsWith('/discover')) {
-      return _InApp(dawnchatHost, null, null, null, m.group(1), null, null);
+      return InApp(dawnchatHost, null, null, null, m.group(1), null, null);
     }
     final dp = _discoverPathFrom(path);
     if (dp != null) {
-      return _InApp(dawnchatHost, null, null, null, null, null, dp);
+      return InApp(dawnchatHost, null, null, null, null, null, dp);
     }
     return null;
   }
@@ -175,8 +176,9 @@ _InApp? parseInApp(String href, String instanceOrigin) {
   ];
   if (![instanceOrigin, ...inApp].contains(u.origin)) return null;
   if (!RegExp(r'/(i|app|home|pwa|dev|invite|bot|friends|server|channel|discover)/?')
-      .hasMatch(path))
+      .hasMatch(path)) {
     return null;
+  }
   final im = RegExp(r'^/i/([^/]+)').firstMatch(path);
   if (im != null) {
     host = im.group(1)!;
@@ -200,7 +202,7 @@ _InApp? parseInApp(String href, String instanceOrigin) {
           : '/discover';
     }
   }
-  return _InApp(
+  return InApp(
     host,
     server,
     channel,
@@ -308,7 +310,7 @@ Future<void> showLinkInfoSheet(
                 padding: const EdgeInsets.all(Gap.md),
                 decoration: BoxDecoration(
                   color: cs.surfaceContainerHighest,
-                  borderRadius: br(Radius_.md),
+                  borderRadius: br(Radii.md),
                 ),
                 child: SelectableText(
                   href,
@@ -981,7 +983,7 @@ List<InlineSpan> _inlineElement(md.Element e, _Ctx c, TextStyle base) {
         WidgetSpan(
           alignment: PlaceholderAlignment.middle,
           child: InkWell(
-            borderRadius: br(Radius_.lg),
+            borderRadius: br(Radii.lg),
             onTap: ch == null
                 ? null
                 : () => handleLink(
@@ -1026,8 +1028,9 @@ List<InlineSpan> _anchor(
   final cs = c.cs;
   final u = Uri.tryParse(href);
   if (href.isEmpty || u == null) return [TextSpan(text: text)];
-  if (!{'http', 'https', 'mailto', 'tel'}.contains(u.scheme))
+  if (!{'http', 'https', 'mailto', 'tel'}.contains(u.scheme)) {
     return [TextSpan(text: text)];
+  }
 
   final origin = 'https://${c.store.host ?? dawnchatHost}';
   final inApp = parseInApp(href, origin);
@@ -1035,7 +1038,7 @@ List<InlineSpan> _anchor(
     final remote = inApp.host != (c.store.host ?? dawnchatHost);
     if (inApp.channel != null) {
       final ch = c.store.channels[inApp.channel];
-      if (!remote && ch == null)
+      if (!remote && ch == null) {
         return [
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
@@ -1046,11 +1049,12 @@ List<InlineSpan> _anchor(
             ),
           ),
         ];
+      }
       return [
         WidgetSpan(
           alignment: PlaceholderAlignment.middle,
           child: InkWell(
-            borderRadius: br(Radius_.lg),
+            borderRadius: br(Radii.lg),
             onTap: () => remote ? openUrl(href) : handleLink(c.context, href),
             child: _Pill(
               icon: remote ? Icons.tag : channelIcon(ch, mention: true),
@@ -1069,7 +1073,7 @@ List<InlineSpan> _anchor(
     }
     if (inApp.server != null) {
       final s = c.store.servers[inApp.server];
-      if (!remote && s == null)
+      if (!remote && s == null) {
         return [
           WidgetSpan(
             alignment: PlaceholderAlignment.middle,
@@ -1080,11 +1084,12 @@ List<InlineSpan> _anchor(
             ),
           ),
         ];
+      }
       return [
         WidgetSpan(
           alignment: PlaceholderAlignment.middle,
           child: InkWell(
-            borderRadius: br(Radius_.lg),
+            borderRadius: br(Radii.lg),
             onTap: () => remote ? openUrl(href) : handleLink(c.context, href),
             child: _Pill(
               icon: Icons.people,
@@ -1162,7 +1167,7 @@ class _Pill extends StatelessWidget {
     final fg = cs.onPrimaryFixed;
     return Container(
       padding: const EdgeInsets.only(left: 4, right: 6),
-      decoration: BoxDecoration(color: bg, borderRadius: br(Radius_.lg)),
+      decoration: BoxDecoration(color: bg, borderRadius: br(Radii.lg)),
       child: IconTheme(
         data: IconThemeData(color: fg, size: 14),
         child: DefaultTextStyle.merge(
@@ -1196,7 +1201,7 @@ class UserMention extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 6),
         decoration: BoxDecoration(
           color: cs.primaryFixedDim,
-          borderRadius: br(Radius_.lg),
+          borderRadius: br(Radii.lg),
         ),
         child: Text(
           'Unknown User',
@@ -1222,13 +1227,13 @@ class UserMention extends StatelessWidget {
         userId: userId,
         serverId: serverId,
         child: InkWell(
-          borderRadius: br(Radius_.lg),
+          borderRadius: br(Radii.lg),
           onTap: () => openUserCard(context, userId, serverId: serverId),
           child: Container(
             padding: const EdgeInsets.only(left: 2, right: 6),
             decoration: BoxDecoration(
               color: cs.primaryFixedDim,
-              borderRadius: br(Radius_.lg),
+              borderRadius: br(Radii.lg),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -1265,15 +1270,16 @@ class _RoleMention extends StatelessWidget {
     final store = context.watch<ClientStore>();
     final cs = context.cs;
     final role = ((store.servers[serverId]?['roles'] as Map?)?[roleId]) as Map?;
-    if (role == null)
+    if (role == null) {
       return const _Pill(icon: Icons.circle, label: 'Unknown Role');
+    }
     final colour =
         parseCssColour(role['colour'] as String?) ?? cs.outlineVariant;
     return Container(
       padding: const EdgeInsets.only(left: 2, right: 6),
       decoration: BoxDecoration(
         color: cs.primaryFixedDim,
-        borderRadius: br(Radius_.lg),
+        borderRadius: br(Radii.lg),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1352,7 +1358,7 @@ class _Timestamp extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 4),
         decoration: BoxDecoration(
           color: cs.surfaceContainerHighest,
-          borderRadius: br(Radius_.sm),
+          borderRadius: br(Radii.sm),
         ),
         child: Text(text, style: style),
       ),
@@ -1379,7 +1385,7 @@ class _SpoilerState extends State<_Spoiler> {
         padding: const EdgeInsets.symmetric(horizontal: 2),
         decoration: BoxDecoration(
           color: _shown ? cs.surfaceContainerHighest : cs.onSurface,
-          borderRadius: br(Radius_.xs),
+          borderRadius: br(Radii.xs),
         ),
         child: Text(
           widget.text,
@@ -1408,7 +1414,7 @@ class _CodeBlock extends StatelessWidget {
       margin: const EdgeInsets.symmetric(vertical: 4),
       decoration: BoxDecoration(
         color: const Color(0xFF0D1117),
-        borderRadius: br(Radius_.sm),
+        borderRadius: br(Radii.sm),
       ),
       child: Stack(
         children: [
@@ -1473,8 +1479,9 @@ class _InviteEmbedState extends State<InviteEmbed> {
     final store = context.watch<ClientStore>();
     final cs = context.cs;
     final inv = _invite;
-    if (_failed)
+    if (_failed) {
       return const _Pill(icon: Icons.link_off, label: 'Invalid invite');
+    }
     final joined = inv != null && store.servers.containsKey(inv['server_id']);
     return Container(
       constraints: const BoxConstraints(maxWidth: 320),
@@ -1482,7 +1489,7 @@ class _InviteEmbedState extends State<InviteEmbed> {
       padding: const EdgeInsets.all(Gap.md),
       decoration: BoxDecoration(
         color: cs.secondaryContainer,
-        borderRadius: br(Radius_.md),
+        borderRadius: br(Radii.md),
       ),
       child: inv == null
           ? const Center(child: CircularProgressIndicator())
@@ -1539,12 +1546,14 @@ class _InviteEmbedState extends State<InviteEmbed> {
                                     .cast<String, dynamic>();
                               }
                               store.refresh();
-                              if (context.mounted)
+                              if (context.mounted) {
                                 context.goPath('/server/${server['_id']}');
+                              }
                             }
                           } catch (e) {
-                            if (context.mounted)
+                            if (context.mounted) {
                               showSnack(context, errorText(e));
+                            }
                           } finally {
                             if (mounted) setState(() => _busy = false);
                           }

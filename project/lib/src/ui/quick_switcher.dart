@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
@@ -119,7 +119,7 @@ class _QuickSwitcherHost extends StatelessWidget {
             color: cs.surfaceContainerHigh,
             elevation: 6,
             shadowColor: cs.shadow,
-            borderRadius: br(Radius_.xl),
+            borderRadius: br(Radii.xl),
             clipBehavior: Clip.antiAlias,
             child: panel,
           ),
@@ -446,7 +446,7 @@ class _SearchBar extends StatelessWidget {
       height: 56,
       decoration: BoxDecoration(
         color: cs.surfaceContainerHighest,
-        borderRadius: br(Radius_.xxl),
+        borderRadius: br(Radii.xxl),
       ),
       child: Row(
         children: [
@@ -537,11 +537,11 @@ class _ResultRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 1),
         child: Material(
           color: selected ? cs.surfaceContainerHighest : Colors.transparent,
-          borderRadius: br(Radius_.md),
+          borderRadius: br(Radii.md),
           child: MouseRegion(
             onEnter: (_) => onHover(),
             child: InkWell(
-              borderRadius: br(Radius_.md),
+              borderRadius: br(Radii.md),
               onTap: enabled ? onTap : null,
               child: Padding(
                 padding: const EdgeInsets.symmetric(
@@ -677,7 +677,7 @@ class _Protip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
       decoration: BoxDecoration(
         color: cs.surfaceContainerHighest,
-        borderRadius: br(Radius_.sm),
+        borderRadius: br(Radii.sm),
       ),
       child: Text(
         text,

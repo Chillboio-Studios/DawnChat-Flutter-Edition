@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'net_image.dart';
 
@@ -322,9 +322,9 @@ class MenuButton extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: Gap.md),
       child: Material(
         color: selected ? cs.secondaryContainer : Colors.transparent,
-        borderRadius: br(Radius_.xl),
+        borderRadius: br(Radii.xl),
         child: InkWell(
-          borderRadius: br(Radius_.xl),
+          borderRadius: br(Radii.xl),
           onTap: onTap,
           onLongPress: onLongPress,
           child: ConstrainedBox(
@@ -419,7 +419,7 @@ class CategoryButton extends StatelessWidget {
                 height: 36,
                 decoration: BoxDecoration(
                   color: cs.primaryContainer,
-                  borderRadius: br(Radius_.md),
+                  borderRadius: br(Radii.md),
                 ),
                 child: IconTheme(
                   data: IconThemeData(color: cs.onPrimaryContainer, size: 20),
@@ -466,7 +466,7 @@ class CategoryGroup extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = context.cs;
     return ClipRRect(
-      borderRadius: br(Radius_.lg),
+      borderRadius: br(Radii.lg),
       child: Column(
         spacing: 2,
         children: [
@@ -505,7 +505,7 @@ class UnreadDot extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
         decoration: BoxDecoration(
           color: cs.error,
-          borderRadius: br(Radius_.md),
+          borderRadius: br(Radii.md),
         ),
         child: Text(
           '$count',

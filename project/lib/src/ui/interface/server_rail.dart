@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'dart:ui' show PointerDeviceKind;
 
@@ -534,7 +534,7 @@ class _ServerRailState extends State<ServerRail> {
                 color: colour != null
                     ? _tint(f.colour!, .18)
                     : cs.onSurface.withValues(alpha: .1),
-                borderRadius: br(Radius_.lg),
+                borderRadius: br(Radii.lg),
               ),
         padding: collapsed
             ? EdgeInsets.zero

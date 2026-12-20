@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
@@ -114,9 +114,9 @@ class HomePage extends StatelessWidget {
     Widget tile(IconData icon, String title, String desc, VoidCallback onTap) =>
         Material(
           color: cs.surfaceContainerHigh,
-          borderRadius: br(Radius_.md),
+          borderRadius: br(Radii.md),
           child: InkWell(
-            borderRadius: br(Radius_.md),
+            borderRadius: br(Radii.md),
             onTap: onTap,
             child: Padding(
               padding: const EdgeInsets.all(14),
@@ -127,7 +127,7 @@ class HomePage extends StatelessWidget {
                     height: 40,
                     decoration: BoxDecoration(
                       color: cs.primaryContainer,
-                      borderRadius: br(Radius_.md),
+                      borderRadius: br(Radii.md),
                     ),
                     child: Icon(icon, color: cs.onPrimaryContainer),
                   ),
@@ -235,7 +235,7 @@ class HomePage extends StatelessWidget {
                       Colors.white.withValues(alpha: .12),
                       cs.surface,
                     ),
-                    borderRadius: br(Radius_.xl),
+                    borderRadius: br(Radii.xl),
                     border: Border.all(color: cs.outlineVariant),
                   ),
                   child: Wordmark(width: w * .78 < 480 ? w * .78 : 480),
@@ -250,7 +250,7 @@ class HomePage extends StatelessWidget {
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
                     color: cs.surfaceContainerLow,
-                    borderRadius: br(Radius_.md),
+                    borderRadius: br(Radii.md),
                     border: Border.all(color: cs.outlineVariant),
                   ),
                   child: w <= 640
@@ -325,7 +325,7 @@ class NotFoundPage extends StatelessWidget {
               decoration: BoxDecoration(
                 color: cs.errorContainer,
                 border: Border.all(color: cs.error),
-                borderRadius: br(Radius_.md),
+                borderRadius: br(Radii.md),
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -575,9 +575,9 @@ class _RailChip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 6),
       child: Material(
         color: selected ? cs.secondaryContainer : cs.surfaceContainerHighest,
-        borderRadius: br(Radius_.xl),
+        borderRadius: br(Radii.xl),
         child: InkWell(
-          borderRadius: br(Radius_.xl),
+          borderRadius: br(Radii.xl),
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -603,7 +603,7 @@ class _RailChip extends StatelessWidget {
                     ),
                     decoration: BoxDecoration(
                       color: cs.primary,
-                      borderRadius: br(Radius_.md),
+                      borderRadius: br(Radii.md),
                     ),
                     child: Text(
                       '$badge',
@@ -646,9 +646,9 @@ class _RailItem extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 1),
       child: Material(
         color: selected ? cs.secondaryContainer : Colors.transparent,
-        borderRadius: br(Radius_.xl),
+        borderRadius: br(Radii.xl),
         child: InkWell(
-          borderRadius: br(Radius_.xl),
+          borderRadius: br(Radii.xl),
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -671,7 +671,7 @@ class _RailItem extends StatelessWidget {
                     ),
                     decoration: BoxDecoration(
                       color: cs.primary,
-                      borderRadius: br(Radius_.md),
+                      borderRadius: br(Radii.md),
                     ),
                     child: Text(
                       '$badge',

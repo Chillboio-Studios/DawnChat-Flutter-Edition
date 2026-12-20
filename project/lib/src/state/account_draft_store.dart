@@ -144,6 +144,7 @@ class AccountDraftStore extends DraftStore {
   }
 
   /// Drops drafts for channels failing [isAlive] in the active scope.
+  @override
   void pruneChannels(bool Function(String channelId) isAlive) =>
       _current.pruneChannels(isAlive);
 

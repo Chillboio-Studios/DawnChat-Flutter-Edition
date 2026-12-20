@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
@@ -455,7 +455,7 @@ class FlowCreate extends StatelessWidget {
     final store = context.read<ClientStore>();
     final cfg = store.api.config;
     final cs = context.cs;
-    final inviteOnly = cfg?.invite_only ?? false;
+    final inviteOnly = cfg?.inviteOnly ?? false;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -473,7 +473,7 @@ class FlowCreate extends StatelessWidget {
               padding: const EdgeInsets.all(14),
               decoration: BoxDecoration(
                 color: cs.surfaceContainerHigh,
-                borderRadius: br(Radius_.md),
+                borderRadius: br(Radii.md),
               ),
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.start,

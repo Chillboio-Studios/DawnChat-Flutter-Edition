@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 
 import '../api/api_client.dart';
@@ -529,11 +529,15 @@ class PushService extends ChangeNotifier {
     }
 
     if (_isAndroid) {
+      // The register()/onRegistered FID model requires manifest/plist
+      // opt-ins and a coordinated backend pushd migration - out of scope.
+      // ignore: deprecated_member_use
       final token = await fm.getToken();
       if (!current()) return;
       if (token == null) throw 'No FCM token available';
       await registerLocked(token, 'fcm');
       await _tokenSub?.cancel();
+      // ignore: deprecated_member_use - paired with getToken above.
       _tokenSub = fm.onTokenRefresh.listen((t) {
         if (!current() || settings.pushNotifications != 'allowed') return;
         // Refresh callbacks are outside the activation critical section, so

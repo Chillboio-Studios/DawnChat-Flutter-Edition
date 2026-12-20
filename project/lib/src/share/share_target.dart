@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 import 'package:share_handler/share_handler.dart';
@@ -363,7 +363,7 @@ class _ShareTargetPickerState extends State<ShareTargetPicker> {
               padding: const EdgeInsets.all(Gap.md),
               decoration: BoxDecoration(
                 color: cs.surfaceContainerHighest,
-                borderRadius: br(Radius_.lg),
+                borderRadius: br(Radii.lg),
               ),
               child: Row(
                 children: [
@@ -408,7 +408,7 @@ class _ShareTargetPickerState extends State<ShareTargetPicker> {
                 filled: true,
                 fillColor: cs.surfaceContainerHighest,
                 border: OutlineInputBorder(
-                  borderRadius: br(Radius_.xl),
+                  borderRadius: br(Radii.xl),
                   borderSide: BorderSide.none,
                 ),
               ),

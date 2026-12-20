@@ -87,6 +87,7 @@ dependencies:
 # cli_util override: flutter_launcher_icons (dev-time icon generator) pins
 # cli_util ^0.4.1, which blocks flutter_svg 2.6.0's vector_graphics_compiler
 # chain. The override risk is confined to the rarely-run icon tool.
+  material_ui: ^1.14.0
 dependency_overrides:
   cli_util: ^0.6.2
 

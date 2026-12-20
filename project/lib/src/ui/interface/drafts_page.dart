@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
@@ -156,9 +156,9 @@ class _DraftTile extends StatelessWidget {
       padding: const EdgeInsets.only(bottom: Gap.sm),
       child: Material(
         color: cs.surfaceContainerHigh,
-        borderRadius: br(Radius_.lg),
+        borderRadius: br(Radii.lg),
         child: InkWell(
-          borderRadius: br(Radius_.lg),
+          borderRadius: br(Radii.lg),
           onTap: destination == null ? null : () => context.goPath(destination),
           child: Padding(
             padding: const EdgeInsets.all(Gap.md),
@@ -260,7 +260,7 @@ class _MetaChip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
         color: cs.surfaceContainerHighest,
-        borderRadius: br(Radius_.sm),
+        borderRadius: br(Radii.sm),
       ),
       child: Text(
         label,

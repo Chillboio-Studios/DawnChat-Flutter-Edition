@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../net_image.dart';
 
@@ -569,7 +569,7 @@ class _MessageTileState extends State<MessageTile> {
           : EdgeInsets.zero,
       padding: const EdgeInsets.symmetric(vertical: 2),
       decoration: BoxDecoration(
-        borderRadius: br(Radius_.md),
+        borderRadius: br(Radii.md),
         color: mentioned
             ? cs.primaryContainer
             : (hover && widget.isLink == MessageLink.none && !editing
@@ -590,7 +590,7 @@ class _MessageTileState extends State<MessageTile> {
         ),
         duration: const Duration(seconds: 3),
         builder: (c, v, child) => DecoratedBox(
-          decoration: BoxDecoration(color: v, borderRadius: br(Radius_.md)),
+          decoration: BoxDecoration(color: v, borderRadius: br(Radii.md)),
           child: child,
         ),
         child: tile,
@@ -599,7 +599,7 @@ class _MessageTileState extends State<MessageTile> {
 
     if (isLink) {
       return InkWell(
-        borderRadius: br(Radius_.md),
+        borderRadius: br(Radii.md),
         onTap: widget.onTapLink,
         child: IgnorePointer(child: tile),
       );
@@ -662,7 +662,7 @@ class _MessageTileState extends State<MessageTile> {
           padding: const EdgeInsets.only(left: Gap.xl),
           decoration: BoxDecoration(
             color: cs.primaryContainer,
-            borderRadius: br(Radius_.md),
+            borderRadius: br(Radii.md),
           ),
           child: Icon(Icons.reply, color: cs.primary),
         ),
@@ -747,7 +747,7 @@ class MessageToolbar extends StatelessWidget {
       color: cs.secondaryContainer,
       elevation: 1,
       shadowColor: cs.shadow,
-      borderRadius: br(Radius_.xs),
+      borderRadius: br(Radii.xs),
       clipBehavior: Clip.antiAlias,
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -847,7 +847,7 @@ class _InlineEditorState extends State<InlineEditor> {
           padding: const EdgeInsets.all(Gap.md),
           decoration: BoxDecoration(
             color: cs.surfaceContainerHighest,
-            borderRadius: br(Radius_.sm),
+            borderRadius: br(Radii.sm),
           ),
           child: CallbackShortcuts(
             bindings: {
@@ -1118,7 +1118,7 @@ class ReactionsBar extends StatelessWidget {
         ),
         child: Material(
           color: active ? cs.secondaryContainer : cs.surfaceContainerLow,
-          borderRadius: br(Radius_.md),
+          borderRadius: br(Radii.md),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: () => store.react(ch, id, key, !active),
@@ -1171,7 +1171,7 @@ class ReactionsBar extends StatelessWidget {
             opacity: hovering ? 1 : 0,
             child: Material(
               color: cs.surfaceBright,
-              borderRadius: br(Radius_.md),
+              borderRadius: br(Radii.md),
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 onTap: store.can(ch, Perm.react)
@@ -1371,7 +1371,7 @@ class SystemMessageView extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   decoration: BoxDecoration(
                     color: cs.surfaceContainerHighest,
-                    borderRadius: br(Radius_.sm),
+                    borderRadius: br(Radii.sm),
                   ),
                   child: Text(
                     formatRelative(
@@ -1435,7 +1435,7 @@ class MessageDivider extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 5),
               decoration: BoxDecoration(
                 color: cs.surfaceContainerLowest,
-                borderRadius: br(Radius_.md),
+                borderRadius: br(Radii.md),
               ),
               child: Text(
                 date!,

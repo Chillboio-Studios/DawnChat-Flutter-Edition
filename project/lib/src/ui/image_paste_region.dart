@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'clipboard_image_web.dart'
     if (dart.library.io) 'clipboard_image_io.dart'

@@ -2,10 +2,19 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:nativeapi/nativeapi.dart' as nativeapi;
 import 'package:provider/provider.dart';
-import 'package:tray_manager/legacy.dart';
+import 'package:tray_manager/tray_manager.dart'
+    show
+        ContextMenuTrigger,
+        ImageAsset,
+        Menu,
+        MenuItem,
+        MenuItemClickedEvent,
+        MenuItemType,
+        TrayIcon,
+        TrayIconClickedEvent;
 import 'package:window_manager/window_manager.dart';
 
 import '../api/client_store.dart';
@@ -16,10 +25,14 @@ bool get isDesktop =>
     !kIsWeb && (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
 
 /// Window frame, tray and close-to-tray behaviour for the desktop apps.
-class DesktopIntegration with WindowListener, TrayListener {
+class DesktopIntegration with WindowListener {
   DesktopIntegration._(this.settings);
   final SettingsStore settings;
   final DiscordRpcController _discordRpc = DiscordRpcController();
+
+  /// Kept for the process lifetime: a garbage-collected wrapper releases
+  /// the native handle and the icon disappears with it.
+  TrayIcon? _trayIcon;
 
   /// URIs forwarded by second-instance launches. Desktop deep links arrive
   /// as plain process arguments; the primary instance re-emits them here so
@@ -88,22 +101,47 @@ class DesktopIntegration with WindowListener, TrayListener {
     windowManager.addListener(d);
 
     try {
-      trayManager.addListener(d);
-      await trayManager.setIcon(
-        Platform.isWindows
-            ? 'assets/branding/icon.ico'
-            : 'assets/branding/android-chrome-192x192.png',
-      );
-      if (!Platform.isLinux) await trayManager.setToolTip('DawnChat');
-      await trayManager.setContextMenu(
-        Menu(
-          items: [
-            MenuItem(key: 'show', label: 'Open DawnChat'),
-            MenuItem.separator(),
-            MenuItem(key: 'quit', label: 'Quit'),
-          ],
-        ),
-      );
+      final tray = TrayIcon.create();
+      if (tray != null) {
+        d._trayIcon = tray;
+        tray.icon = ImageAsset.fromAsset(
+          Platform.isWindows
+              ? 'assets/branding/icon.ico'
+              : 'assets/branding/android-chrome-192x192.png',
+        );
+        if (!Platform.isLinux) tray.setTooltip('DawnChat');
+        final menu = Menu.create();
+        if (menu != null) {
+          final showItem = MenuItem.createWithLabelAndType(
+            'Open DawnChat',
+            MenuItemType.normal,
+          );
+          showItem?.addListener((event) {
+            if (event is MenuItemClickedEvent) d._show();
+          });
+          if (showItem != null) menu.addItem(showItem);
+          menu.addSeparator();
+          final quitItem = MenuItem.createWithLabelAndType(
+            'Quit',
+            MenuItemType.normal,
+          );
+          quitItem?.addListener((event) async {
+            if (event is MenuItemClickedEvent) {
+              await d._discordRpc.dispose();
+              await windowManager.setPreventClose(false);
+              d._trayIcon?.dispose();
+              await windowManager.destroy();
+            }
+          });
+          if (quitItem != null) menu.addItem(quitItem);
+          tray.setContextMenu(menu);
+          tray.setContextMenuTrigger(ContextMenuTrigger.rightClicked);
+        }
+        tray.addListener((event) {
+          if (event is TrayIconClickedEvent) d._show();
+        });
+        tray.setVisible(true);
+      }
     } catch (e) {
       debugPrint('Tray unavailable: $e');
     }
@@ -151,23 +189,6 @@ class DesktopIntegration with WindowListener, TrayListener {
       await _discordRpc.dispose();
       await windowManager.setPreventClose(false);
       await windowManager.close();
-    }
-  }
-
-  @override
-  void onTrayIconMouseDown() => _show();
-
-  @override
-  void onTrayIconRightMouseDown() => trayManager.popUpContextMenu();
-
-  @override
-  void onTrayMenuItemClick(MenuItem item) async {
-    if (item.key == 'show') {
-      _show();
-    } else if (item.key == 'quit') {
-      await _discordRpc.dispose();
-      await windowManager.setPreventClose(false);
-      await windowManager.destroy();
     }
   }
 

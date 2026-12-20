@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
@@ -265,10 +265,11 @@ class _OverviewState extends State<_Overview> {
         '/channels/${widget.channelId}',
         body,
       );
-      if (response is Map)
+      if (response is Map) {
         store.channels[widget.channelId]!.addAll(
           response.cast<String, dynamic>(),
         );
+      }
       if (remove) store.channels[widget.channelId]!.remove('icon');
       store.refresh();
     } catch (error) {
@@ -603,7 +604,8 @@ class _OverviewState extends State<_Overview> {
         'nsfw': _nsfw,
         'slowmode': _slowmode,
       };
-      await context.read<ClientStore>().api.patch(
+      final store = context.read<ClientStore>();
+      await store.api.patch(
         '/channels/${widget.channelId}',
         body,
       );
@@ -613,7 +615,7 @@ class _OverviewState extends State<_Overview> {
         'nsfw': _nsfw,
         'slowmode': _slowmode,
       });
-      context.read<ClientStore>().refresh();
+      store.refresh();
       if (context.mounted) showSnack(context, 'Saved');
     } catch (e) {
       if (context.mounted) showSnack(context, errorText(e));
@@ -678,7 +680,7 @@ class _PermissionsState extends State<_Permissions> {
     final withOverrides = <String>[], without = <String>[];
     for (final id in ordered) {
       final o = overrideOf(id);
-      final entries = (o ?? const {}).values.where((v) => v is bool).length;
+      final entries = (o ?? const {}).values.whereType<bool>().length;
       (entries > 0 ? withOverrides : without).add(id);
     }
 
@@ -873,7 +875,7 @@ class _WebhooksState extends State<_Webhooks> {
       });
       await _load();
     } catch (e) {
-      if (context.mounted) showSnack(context, errorText(e));
+      if (mounted) showSnack(context, errorText(e));
     }
   }
 
@@ -1073,11 +1075,12 @@ class _WebhookViewState extends State<_WebhookView> {
                         shape: CropShape.circle,
                         name: 'avatar',
                       );
-                      if (mounted && picked != null)
+                      if (mounted && picked != null) {
                         setState(() {
                           _avatar = picked;
                           _removeAvatar = false;
                         });
+                      }
                     },
             ),
             if (webhook['avatar'] != null || _avatar != null)
