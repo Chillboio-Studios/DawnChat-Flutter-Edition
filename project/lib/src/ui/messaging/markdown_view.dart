@@ -1090,17 +1090,41 @@ List<InlineSpan> _anchor(
       ];
     }
   }
+  final recognizer = c.tap(
+    '$href|$text',
+    () => handleLink(c.context, href, display: text),
+  );
   return [
     TextSpan(
-      children: _inline(children, c, base),
+      children: _attachRecognizer(_inline(children, c, base), recognizer),
       style: TextStyle(color: cs.primary),
-      recognizer: c.tap(
-        '$href|$text',
-        () => handleLink(c.context, href, display: text),
-      ),
+      recognizer: recognizer,
+      mouseCursor: SystemMouseCursors.click,
     ),
   ];
 }
+
+List<InlineSpan> _attachRecognizer(
+  List<InlineSpan> spans,
+  TapGestureRecognizer recognizer,
+) => [
+  for (final s in spans)
+    if (s is TextSpan)
+      TextSpan(
+        text: s.text,
+        children: s.children == null
+            ? null
+            : _attachRecognizer(s.children!, recognizer),
+        style: s.style,
+        recognizer: s.recognizer ?? recognizer,
+        mouseCursor: s.mouseCursor != MouseCursor.defer
+            ? s.mouseCursor
+            : SystemMouseCursors.click,
+        semanticsLabel: s.semanticsLabel,
+      )
+    else
+      s,
+];
 
 class _Pill extends StatelessWidget {
   const _Pill({
