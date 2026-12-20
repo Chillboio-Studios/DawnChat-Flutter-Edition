@@ -44,6 +44,7 @@ class ServerSettingsPage extends StatefulWidget {
 }
 
 class _ServerSettingsPageState extends State<ServerSettingsPage> {
+  final _bodyKey = GlobalKey();
   String _page = 'overview';
 
   // Mirrors the web client's `ServerSettings.list()`: the first category is
@@ -99,6 +100,18 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
         if (section.$2.isNotEmpty) section,
     ];
 
+    Future<void> deleteServer() async {
+      if (await confirm(
+        context,
+        'Delete ${server['name']}?',
+        "Once it's deleted, there's no going back.",
+        action: tr('Delete'),
+      )) {
+        await store.leaveServer(widget.serverId);
+        if (context.mounted) Navigator.pop(context);
+      }
+    }
+
     final nav = ListView(
       padding: const EdgeInsets.all(8),
       children: [
@@ -137,22 +150,13 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
           ListTile(
             leading: Icon(Icons.delete_outline, color: cs.error),
             title: Text(tr('Delete Server'), style: TextStyle(color: cs.error)),
-            onTap: () async {
-              if (await confirm(
-                context,
-                'Delete ${server['name']}?',
-                "Once it's deleted, there's no going back.",
-                action: tr('Delete'),
-              )) {
-                await store.leaveServer(widget.serverId);
-                if (context.mounted) Navigator.pop(context);
-              }
-            },
+            onTap: deleteServer,
           ),
       ],
     );
 
     final body = Material(
+      key: _bodyKey,
       clipBehavior: Clip.antiAlias,
       color: cs.surfaceContainerLow,
       borderRadius: phone
@@ -228,29 +232,44 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
               ),
               actions: [
                 PopupMenuButton<String>(
-                  onSelected: (v) => setState(() => _page = v),
+                  onSelected: (v) {
+                    if (v == '__delete__') {
+                      deleteServer();
+                    } else {
+                      setState(() => _page = v);
+                    }
+                  },
                   itemBuilder: (_) => [
                     for (final c in entries)
                       for (final e in c.$2)
                         PopupMenuItem(value: e.$1, child: Text(tr(e.$2))),
+                    if (store.hasOwnerPrivileges(widget.serverId)) ...[
+                      const PopupMenuDivider(),
+                      PopupMenuItem(
+                        value: '__delete__',
+                        child: Text(
+                          tr('Delete Server'),
+                          style: TextStyle(color: cs.error),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ],
             )
           : null,
       body: SafeArea(
-        child: phone
-            ? body
-            : Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SizedBox(
-                    width: settingsSidebarWidth(size),
-                    child: nav,
-                  ),
-                  Expanded(child: body),
-                ],
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!phone)
+              SizedBox(
+                width: settingsSidebarWidth(size),
+                child: nav,
               ),
+            Expanded(child: body),
+          ],
+        ),
       ),
     );
   }

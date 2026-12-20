@@ -1159,10 +1159,10 @@ double computeVoiceTileWidth({
     }
     final minScrollW = min(maxWidth, phone ? 120.0 : 160.0);
     if (bestW >= minScrollW) return min(bestW, maxWidth);
-    // Only fall back to a scrollable minimum width when a single row still
-    // fits within maxHeight; otherwise keep tiles sized to fit inside maxHeight.
-    final singleRowMaxW = min(maxWidth, maxHeight * 16 / 9);
-    return min(max(bestW, min(minScrollW, singleRowMaxW)), maxWidth);
+    // Keep tiles wide enough to display participant names and status icons;
+    // VoiceActiveRoom wraps the tile grid in a SingleChildScrollView so short
+    // windows scroll instead of crushing cards below readable width.
+    return minScrollW;
   }
   final minW = phone ? min(maxWidth * .42, 180.0) : 250.0;
   var tileW = max(minW, maxWidth / n - spacing);
@@ -1191,7 +1191,9 @@ class VoiceCallCardSlot extends StatelessWidget {
       return const SizedBox.shrink();
     }
     final h = MediaQuery.sizeOf(context).height;
-    final height = v.layout == VoiceLayout.collapsed ? 56.0 : (h * .4);
+    final height = v.layout == VoiceLayout.collapsed
+        ? 56.0
+        : (h * .4).clamp(min(180.0, h * .65), h * .65).toDouble();
     return Padding(
       padding: const EdgeInsets.all(Gap.md),
       child: SizedBox(

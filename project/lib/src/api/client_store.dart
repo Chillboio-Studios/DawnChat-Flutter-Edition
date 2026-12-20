@@ -1069,14 +1069,24 @@ class ClientStore extends ChangeNotifier {
                 e['author'] == userId) {
               final incomingAttachments =
                   (e['attachments'] as List?)?.length ?? 0;
-              final pendingIdx = list.indexWhere(
-                (x) =>
-                    x['pending'] == true &&
-                    x['author'] == userId &&
-                    x['content'] == e['content'] &&
-                    ((x['_attachments'] as List?)?.length ?? 0) ==
-                        incomingAttachments,
-              );
+              final incomingReplies = (e['replies'] as List?) ?? const [];
+              final pendingIdx = list.indexWhere((x) {
+                if (x['pending'] != true ||
+                    x['author'] != userId ||
+                    x['content'] != e['content'] ||
+                    ((x['_attachments'] as List?)?.length ?? 0) !=
+                        incomingAttachments) {
+                  return false;
+                }
+                final pendingReplies = (x['replies'] as List?) ?? const [];
+                if (pendingReplies.length != incomingReplies.length) {
+                  return false;
+                }
+                for (var i = 0; i < pendingReplies.length; i++) {
+                  if (pendingReplies[i] != incomingReplies[i]) return false;
+                }
+                return true;
+              });
               if (pendingIdx >= 0) list.removeAt(pendingIdx);
             }
             list.add(e);
@@ -2256,6 +2266,11 @@ class ClientStore extends ChangeNotifier {
         }
         pending['failed'] = true;
         pending.remove('pending');
+        final list = messages[channel] ??= [];
+        if (!list.any((m) => identical(m, pending) || m['nonce'] == nonce)) {
+          list.add(pending);
+          _trimMessageCache(channel, list);
+        }
         notifyListeners();
       }
       rethrow;

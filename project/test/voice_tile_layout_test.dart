@@ -35,5 +35,15 @@ void main() {
     );
     expect(w4 * 9 / 16 * 2, lessThanOrEqualTo(250.01));
     expect(w4 * 2, lessThanOrEqualTo(500));
+
+    // Short 640x360 window keeps unfocused tiles wide enough for names & icons.
+    final wShort = computeVoiceTileWidth(
+      maxWidth: 600,
+      maxHeight: 36,
+      count: 2,
+      phone: true,
+      fullscreen: false,
+    );
+    expect(wShort, greaterThanOrEqualTo(120));
   });
 }
