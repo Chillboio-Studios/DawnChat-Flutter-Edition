@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:dawnchat/src/ui/image_paste_region.dart';
 import 'package:flutter/material.dart';
@@ -26,10 +27,18 @@ void main() {
         .setMockMethodCallHandler(pasteboard, (call) async {
           if (call.method == 'image') {
             if (clipboardImage is Exception) throw clipboardImage!;
-            if (clipboardImage is Future) {
-              return await (clipboardImage as Future<Object?>);
+            var data = clipboardImage;
+            if (data is Future) {
+              data = await (data as Future<Object?>);
             }
-            return clipboardImage;
+            if (data is Uint8List && Platform.isWindows) {
+              final file = File(
+                '${Directory.systemTemp.path}/pasteboard_mock_${DateTime.now().microsecondsSinceEpoch}.bin',
+              );
+              await file.writeAsBytes(data, flush: true);
+              return file.path;
+            }
+            return data;
           }
           return null;
         });
@@ -87,11 +96,27 @@ void main() {
   }
 
   Future<void> paste(WidgetTester tester) async {
+    if (Platform.isWindows) {
+      // Windows pasteboard hands images over through real file I/O, and
+      // dart:io completions only land in a real-async zone — the entire
+      // paste chain must run inside runAsync or the bytes never arrive.
+      await tester.runAsync(() async {
+        await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
+        await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        await tester.pump();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await tester.pump();
+      });
+      await tester.pump();
+      return;
+    }
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
     await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
     await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
     await tester.pump();
   }
+
 
   testWidgets('pastes an image attachment without replacing existing text', (
     tester,
@@ -199,8 +224,18 @@ void main() {
     final editable = tester.state<EditableTextState>(find.byType(EditableText));
     editable.showToolbar();
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Paste'));
-    await tester.pump();
+    if (Platform.isWindows) {
+      await tester.runAsync(() async {
+        await tester.tap(find.text('Paste'));
+        await tester.pump();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await tester.pump();
+      });
+      await tester.pump();
+    } else {
+      await tester.tap(find.text('Paste'));
+      await tester.pump();
+    }
     expect(images.single.bytes, png);
     expect(errors, isEmpty);
   });
