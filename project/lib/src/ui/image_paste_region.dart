@@ -84,6 +84,12 @@ class _ImagePasteRegionState extends State<ImagePasteRegion> {
       }
     } catch (error) {
       if (mounted) widget.onError(error);
+      if (error is! FormatException &&
+          mounted &&
+          widget.enabled &&
+          widget.focusNode.hasFocus) {
+        pasteText();
+      }
     }
   }
 

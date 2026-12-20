@@ -5,7 +5,6 @@ import '../../api/client_store.dart';
 import '../../api/permissions.dart';
 import '../../core/css_colour.dart';
 import '../net_image.dart';
-import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../image_cropper.dart';
 import '../widgets.dart';
@@ -14,14 +13,16 @@ import '../modals/app_dialog.dart';
 import '../modals/member_modals.dart';
 import '../../core/i18n.dart';
 import 'permission_editor.dart';
-import 'settings_page.dart' show SettingsNavRow;
+import 'settings_page.dart'
+    show SettingsNavRow, isCompactSettingsViewport, settingsSidebarWidth;
 
 Future<void> showChannelSettings(BuildContext context, String channelId) {
+  final store = context.read<ClientStore>();
   return Navigator.of(context, rootNavigator: true).push(
     MaterialPageRoute<void>(
       fullscreenDialog: true,
       builder: (_) => ChangeNotifierProvider.value(
-        value: context.read<ClientStore>(),
+        value: store,
         child: ChannelSettingsPage(channelId: channelId),
       ),
     ),
@@ -36,6 +37,7 @@ class ChannelSettingsPage extends StatefulWidget {
 }
 
 class _ChannelSettingsPageState extends State<ChannelSettingsPage> {
+  final _bodyKey = GlobalKey();
   String _page = 'overview';
 
   @override
@@ -46,8 +48,8 @@ class _ChannelSettingsPageState extends State<ChannelSettingsPage> {
     if (c == null) {
       return const Scaffold(body: Center(child: Text('Channel not found')));
     }
-    final phone =
-        screenClassOf(MediaQuery.sizeOf(context)) == ScreenClass.phone;
+    final size = MediaQuery.sizeOf(context);
+    final phone = isCompactSettingsViewport(size);
     final type = c['channel_type'] as String? ?? '';
     final isServer = c['server'] != null;
     final isGroup = type == 'Group';
@@ -66,6 +68,24 @@ class _ChannelSettingsPageState extends State<ChannelSettingsPage> {
     ];
     // Web only offers delete for non-Group channels with ManageChannel.
     final showDelete = !isGroup && canManageChannel;
+
+    Future<void> deleteChannel() async {
+      if (await confirm(
+        context,
+        'Delete channel?',
+        'This cannot be undone.',
+        action: tr('Delete'),
+      )) {
+        try {
+          await store.api.delete('/channels/${widget.channelId}');
+          store.channels.remove(widget.channelId);
+          store.refresh();
+          if (context.mounted) Navigator.pop(context);
+        } catch (e) {
+          if (context.mounted) showSnack(context, errorText(e));
+        }
+      }
+    }
 
     final nav = ListView(
       padding: const EdgeInsets.all(8),
@@ -103,29 +123,14 @@ class _ChannelSettingsPageState extends State<ChannelSettingsPage> {
               title: tr('Delete Channel'),
               selected: false,
               destructive: true,
-              onTap: () async {
-                if (await confirm(
-                  context,
-                  'Delete channel?',
-                  'This cannot be undone.',
-                  action: tr('Delete'),
-                )) {
-                  try {
-                    await store.api.delete('/channels/${widget.channelId}');
-                    store.channels.remove(widget.channelId);
-                    store.refresh();
-                    if (context.mounted) Navigator.pop(context);
-                  } catch (e) {
-                    if (context.mounted) showSnack(context, errorText(e));
-                  }
-                }
-              },
+              onTap: deleteChannel,
             ),
           ),
       ],
     );
 
     final body = Material(
+      key: _bodyKey,
       clipBehavior: Clip.antiAlias,
       color: cs.surfaceContainerLow,
       borderRadius: phone
@@ -166,39 +171,45 @@ class _ChannelSettingsPageState extends State<ChannelSettingsPage> {
                 onPressed: () => Navigator.pop(context),
               ),
               actions: [
-                if (pages.length > 1)
+                if (pages.length > 1 || showDelete)
                   PopupMenuButton<String>(
-                    onSelected: (v) => setState(() => _page = v),
+                    onSelected: (v) {
+                      if (v == '__delete__') {
+                        deleteChannel();
+                      } else {
+                        setState(() => _page = v);
+                      }
+                    },
                     itemBuilder: (_) => [
                       for (final p in pages)
                         PopupMenuItem(value: p.$1, child: Text(tr(p.$2))),
+                      if (showDelete) ...[
+                        const PopupMenuDivider(),
+                        PopupMenuItem(
+                          value: '__delete__',
+                          child: Text(
+                            tr('Delete Channel'),
+                            style: TextStyle(color: cs.error),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
               ],
             )
           : null,
       body: SafeArea(
-        child: phone
-            ? body
-            : Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    flex: 218,
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          minWidth: 230,
-                          maxWidth: 300,
-                        ),
-                        child: nav,
-                      ),
-                    ),
-                  ),
-                  Expanded(flex: 800, child: body),
-                ],
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!phone)
+              SizedBox(
+                width: settingsSidebarWidth(size),
+                child: nav,
               ),
+            Expanded(child: body),
+          ],
+        ),
       ),
     );
   }
@@ -477,7 +488,9 @@ class _OverviewState extends State<_Overview> {
             onChanged: (next) => setState(() => _slowmode = next ?? 0),
           ),
         const SizedBox(height: 16),
-        Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: [
             TextButton(
               onPressed: () => setState(() {
@@ -488,7 +501,6 @@ class _OverviewState extends State<_Overview> {
               }),
               child: Text(tr('Reset')),
             ),
-            const SizedBox(width: 8),
             FilledButton(
               onPressed: () => _save(context, channel),
               child: Text(tr('Save')),

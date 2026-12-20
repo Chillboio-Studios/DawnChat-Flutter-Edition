@@ -663,7 +663,7 @@ class ClientStore extends ChangeNotifier {
           );
         }
         if (settings.activeSessionFor(host)?.scope == target.scope &&
-            userId == target.userId) {
+            this.userId == target.userId) {
           return;
         }
         final previous = settings.activeSessionFor(host);
@@ -916,6 +916,9 @@ class ClientStore extends ChangeNotifier {
     );
   }
 
+  @visibleForTesting
+  void handleGatewayEventForTest(Json e) => _handle(e);
+
   void _onGateway(GatewayMessage m) {
     final generation = _clientGeneration;
     if (m.isOpen) return;
@@ -1043,14 +1046,52 @@ class ClientStore extends ChangeNotifier {
       case 'Message':
         final ch = e['channel'] as String;
         final list = messages[ch];
-        if (list != null &&
-            !detached.contains(ch) &&
-            !list.any((x) => x['_id'] == e['_id'])) {
-          list.removeWhere(
-            (x) => x['nonce'] != null && x['nonce'] == e['nonce'],
-          );
-          list.add(e);
-          _trimMessageCache(ch, list);
+        if (list != null && !detached.contains(ch)) {
+          final existingIdx = list.indexWhere((x) => x['_id'] == e['_id']);
+          if (existingIdx >= 0) {
+            final existing = list[existingIdx];
+            final merged = <String, dynamic>{...existing, ...e};
+            if (e['embeds'] == null && existing['embeds'] != null) {
+              merged['embeds'] = existing['embeds'];
+            }
+            list[existingIdx] = merged;
+          } else {
+            var removedPending = false;
+            if (e['nonce'] != null) {
+              final before = list.length;
+              list.removeWhere(
+                (x) => x['nonce'] != null && x['nonce'] == e['nonce'],
+              );
+              removedPending = list.length != before;
+            }
+            if (!removedPending &&
+                e['author'] != null &&
+                e['author'] == userId) {
+              final incomingAttachments =
+                  (e['attachments'] as List?)?.length ?? 0;
+              final incomingReplies = (e['replies'] as List?) ?? const [];
+              final pendingIdx = list.indexWhere((x) {
+                if (x['pending'] != true ||
+                    x['author'] != userId ||
+                    x['content'] != e['content'] ||
+                    ((x['_attachments'] as List?)?.length ?? 0) !=
+                        incomingAttachments) {
+                  return false;
+                }
+                final pendingReplies = (x['replies'] as List?) ?? const [];
+                if (pendingReplies.length != incomingReplies.length) {
+                  return false;
+                }
+                for (var i = 0; i < pendingReplies.length; i++) {
+                  if (pendingReplies[i] != incomingReplies[i]) return false;
+                }
+                return true;
+              });
+              if (pendingIdx >= 0) list.removeAt(pendingIdx);
+            }
+            list.add(e);
+            _trimMessageCache(ch, list);
+          }
         }
         final mid = e['_id'] as String;
         final previousLast = channels[ch]?['last_message_id'] as String?;
@@ -2185,12 +2226,24 @@ class ClientStore extends ChangeNotifier {
         },
       ) as Map;
       if (generation != _clientGeneration) return;
+      final resMap = res.cast<String, dynamic>();
       final list = messages[channel]!;
-      final i = list.indexWhere((m) => m['nonce'] == nonce);
-      if (i >= 0) {
-        list[i] = (res).cast<String, dynamic>();
-      } else if (!list.any((m) => m['_id'] == res['_id'])) {
-        list.add(res.cast<String, dynamic>());
+      final pendingIdx = list.indexWhere((m) => m['nonce'] == nonce);
+      final existingIdx = list.indexWhere((m) => m['_id'] == resMap['_id']);
+      if (existingIdx >= 0) {
+        final existing = list[existingIdx];
+        final merged = <String, dynamic>{...resMap, ...existing};
+        if (existing['embeds'] == null && resMap['embeds'] != null) {
+          merged['embeds'] = resMap['embeds'];
+        }
+        list[existingIdx] = merged;
+        if (pendingIdx >= 0 && pendingIdx != existingIdx) {
+          list.removeAt(pendingIdx);
+        }
+      } else if (pendingIdx >= 0) {
+        list[pendingIdx] = resMap;
+      } else {
+        list.add(resMap);
         _trimMessageCache(channel, list);
       }
       final slow = (channels[channel]?['slowmode'] as num?)?.toInt() ?? 0;

@@ -1098,16 +1098,17 @@ class _Participants extends StatelessWidget {
         }
 
         final w = box.maxWidth;
+        final h = box.maxHeight;
         final phone = MediaQuery.sizeOf(context).width <= 640;
-        final minW = phone
-            ? min(MediaQuery.sizeOf(context).width * .42, 180.0)
-            : 250.0;
-        final count = max(1, tiles.length);
-        var tileW = max(minW, w / count - Gap.md);
-        if (fullscreen) tileW = min(w, max(minW, w / min(count, 3) - Gap.lg));
-        tileW = min(tileW, w);
-        return SingleChildScrollView(
-          child: Center(
+        final tileW = computeVoiceTileWidth(
+          maxWidth: w,
+          maxHeight: h,
+          count: tiles.length,
+          phone: phone,
+          fullscreen: fullscreen,
+        );
+        return Center(
+          child: SingleChildScrollView(
             child: Wrap(
               alignment: WrapAlignment.center,
               spacing: Gap.md,
@@ -1133,6 +1134,44 @@ class _Participants extends StatelessWidget {
   }
 }
 
+/// Computes the 16:9 tile width for [count] participant cards inside a
+/// container of size ([maxWidth], [maxHeight]) so cards resize cleanly without
+/// overflowing the voice modal.
+double computeVoiceTileWidth({
+  required double maxWidth,
+  required double maxHeight,
+  required int count,
+  required bool phone,
+  required bool fullscreen,
+  double spacing = Gap.md,
+}) {
+  if (maxWidth <= 0) return 0;
+  final n = max(1, count);
+  if (maxHeight.isFinite && maxHeight > 0) {
+    var bestW = 0.0;
+    for (var cols = 1; cols <= n; cols++) {
+      final rows = (n / cols).ceil();
+      final availW = (maxWidth - spacing * (cols - 1)) / cols;
+      final availH = (maxHeight - spacing * (rows - 1)) / rows;
+      if (availW <= 0 || availH <= 0) continue;
+      final fitW = min(availW, availH * 16 / 9);
+      if (fitW > bestW) bestW = fitW;
+    }
+    final minScrollW = min(maxWidth, phone ? 120.0 : 160.0);
+    if (bestW >= minScrollW) return min(bestW, maxWidth);
+    // Keep tiles wide enough to display participant names and status icons;
+    // VoiceActiveRoom wraps the tile grid in a SingleChildScrollView so short
+    // windows scroll instead of crushing cards below readable width.
+    return minScrollW;
+  }
+  final minW = phone ? min(maxWidth * .42, 180.0) : 250.0;
+  var tileW = max(minW, maxWidth / n - spacing);
+  if (fullscreen) {
+    tileW = min(maxWidth, max(minW, maxWidth / min(n, 3) - Gap.lg));
+  }
+  return min(tileW, maxWidth);
+}
+
 /// Call card placed at the top of a channel page, mirroring `VoiceChannelCallCardMount`.
 class VoiceCallCardSlot extends StatelessWidget {
   const VoiceCallCardSlot({super.key, required this.channel});
@@ -1151,20 +1190,24 @@ class VoiceCallCardSlot extends StatelessWidget {
     if (v.layout == VoiceLayout.fullscreen) {
       return const SizedBox.shrink();
     }
-    final h = MediaQuery.sizeOf(context).height;
-    final height = v.layout == VoiceLayout.collapsed ? 56.0 : (h * .4);
+    final height = v.layout == VoiceLayout.collapsed
+        ? 56.0
+        : MediaQuery.sizeOf(context).height * .4;
     return Padding(
       padding: const EdgeInsets.all(Gap.md),
       child: SizedBox(
         height: height,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: v.layout == VoiceLayout.collapsed
-                ? Colors.transparent
-                : cs.secondaryContainer,
-            borderRadius: br(Radius_.lg),
+        child: ClipRRect(
+          borderRadius: br(Radius_.lg),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: v.layout == VoiceLayout.collapsed
+                  ? Colors.transparent
+                  : cs.secondaryContainer,
+              borderRadius: br(Radius_.lg),
+            ),
+            child: const VoiceActiveRoom(),
           ),
-          child: const VoiceActiveRoom(),
         ),
       ),
     );

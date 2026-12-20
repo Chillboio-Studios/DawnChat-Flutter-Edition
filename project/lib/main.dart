@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
@@ -37,7 +38,10 @@ Future<void> _run(List<String> args) async {
     ..maximumSizeBytes = 128 << 20;
   startImageJanitor();
   startMemoryPressureMonitor();
-  if (kIsWeb) usePathUrlStrategy();
+  if (kIsWeb) {
+    usePathUrlStrategy();
+    await BrowserContextMenu.disableContextMenu();
+  }
   final settings = await SettingsStore.load();
   // Language pack and desktop integration both only need settings.
   await Future.wait<void>([

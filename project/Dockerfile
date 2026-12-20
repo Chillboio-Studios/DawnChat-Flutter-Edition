@@ -17,7 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # Pinned to match CI (FLUTTER_VERSION in .github/workflows/_build.yml) —
 # pubspec requires Dart ^3.13.7.
-ARG FLUTTER_VERSION=3.50.0
+ARG FLUTTER_VERSION=3.50.3
 RUN curl -fsSL \
     "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/flutter_linux_${FLUTTER_VERSION}-stable.tar.xz" \
     | tar -xJ -C /opt

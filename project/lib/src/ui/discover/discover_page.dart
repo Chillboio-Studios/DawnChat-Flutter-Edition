@@ -368,6 +368,10 @@ class _DiscoverCard extends StatelessWidget {
                         children: [
                           Row(
                             children: [
+                              if (serverBadgeKind(entry.flags) != null) ...[
+                                ServerBadge(flags: entry.flags, size: 16),
+                                const SizedBox(width: 6),
+                              ],
                               Expanded(
                                 child: Text(
                                   entry.name,

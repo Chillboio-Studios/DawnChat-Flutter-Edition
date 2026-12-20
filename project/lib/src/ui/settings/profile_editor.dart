@@ -326,8 +326,10 @@ class _ProfilePageState extends State<ProfilePage> {
                 alignLabelWithHint: true,
               ),
             ),
-            Row(
+            Wrap(
               spacing: Gap.md,
+              runSpacing: Gap.sm,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 TextButton(
                   onPressed: _dirty && !_busy ? _reset : null,
@@ -474,38 +476,66 @@ class _ImageField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = context.cs;
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+        Text(
+          hint,
+          style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+        ),
+      ],
+    );
+    final actions = [
+      if (hasImage)
+        TextButton(onPressed: onRemove, child: Text(tr('Remove'))),
+      FilledButton.tonal(
+        onPressed: onUpload,
+        child: Text(tr('Upload Files')),
+      ),
+    ];
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.all(Gap.l),
       decoration: BoxDecoration(
         color: cs.surfaceContainerHigh,
         borderRadius: br(Radius_.lg),
       ),
-      child: Row(
-        spacing: Gap.l,
-        children: [
-          preview,
-          Expanded(
-            child: Column(
+      child: LayoutBuilder(
+        builder: (context, box) {
+          if (box.maxWidth < 460) {
+            return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: Gap.md,
               children: [
-                Text(
-                  title,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+                Row(
+                  spacing: Gap.l,
+                  children: [
+                    preview,
+                    Expanded(child: info),
+                  ],
                 ),
-                Text(
-                  hint,
-                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                Wrap(
+                  spacing: Gap.sm,
+                  runSpacing: Gap.sm,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: actions,
                 ),
               ],
-            ),
-          ),
-          if (hasImage)
-            TextButton(onPressed: onRemove, child: Text(tr('Remove'))),
-          FilledButton.tonal(
-            onPressed: onUpload,
-            child: Text(tr('Upload Files')),
-          ),
-        ],
+            );
+          }
+          return Row(
+            spacing: Gap.l,
+            children: [
+              preview,
+              Expanded(child: info),
+              ...actions,
+            ],
+          );
+        },
       ),
     );
   }
