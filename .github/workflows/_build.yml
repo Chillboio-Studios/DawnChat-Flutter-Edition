@@ -161,6 +161,16 @@ jobs:
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
+      - name: Verify Xcode 27+ and iOS 27+ SDK (ITMS-90725)
+        run: |
+          xcodebuild -version
+          SDK_VER=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iOS SDK version: $SDK_VER"
+          SDK_MAJOR="${SDK_VER%%.*}"
+          if [ -z "$SDK_MAJOR" ] || [ "$SDK_MAJOR" -lt 27 ]; then
+            echo "::error::Expected iOS 27+ SDK (ITMS-90725), found $SDK_VER"
+            exit 1
+          fi
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
