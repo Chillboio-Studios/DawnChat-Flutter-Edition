@@ -1190,10 +1190,9 @@ class VoiceCallCardSlot extends StatelessWidget {
     if (v.layout == VoiceLayout.fullscreen) {
       return const SizedBox.shrink();
     }
-    final h = MediaQuery.sizeOf(context).height;
     final height = v.layout == VoiceLayout.collapsed
         ? 56.0
-        : (h * .4).clamp(min(180.0, h * .65), h * .65).toDouble();
+        : MediaQuery.sizeOf(context).height * .4;
     return Padding(
       padding: const EdgeInsets.all(Gap.md),
       child: SizedBox(
