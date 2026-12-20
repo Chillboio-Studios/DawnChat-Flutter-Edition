@@ -1247,6 +1247,16 @@ class _VoiceOverlayState extends State<VoiceOverlay> {
     final w = min(300.0, size.width - 24);
     const h = 170.0;
 
+    // The fullscreen room covers every route, so a channel switch would
+    // otherwise happen invisibly behind it. Drop back to the PiP instead.
+    if (v.inCall &&
+        v.layout == VoiceLayout.fullscreen &&
+        widget.currentChannelId != v.channelId) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) v.resetLayout();
+      });
+    }
+
     return Stack(
       children: [
         widget.child,
