@@ -17,7 +17,11 @@ on:
 env:
   # 3.50 is the first stable built and tested against the Xcode 27 / iOS 27 SDKs
   # (required by App Store Connect from April 2027, ITMS-90725).
-  FLUTTER_VERSION: "3.50.0"
+  # 3.50.3 includes critical Linux desktop rendering fixes:
+  # - flutter/195885: bottom-left quarter viewport shift on NVIDIA / non-blit GPUs
+  # - flutter/196529: Linux rendering lockups & performance
+  # - flutter/196476: Wayland display scaling partial-window rendering
+  FLUTTER_VERSION: "3.50.3"
   # GHCR requires a lowercase repository path — do NOT use
   # ${{ github.repository }} here (it preserves casing).
   IMAGE_NAME: ghcr.io/chillboio-studios/dawnchat-flutter-edition
