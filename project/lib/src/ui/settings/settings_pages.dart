@@ -260,8 +260,8 @@ class _AccountPageState extends State<AccountPage> {
               ),
               action: const Icon(Icons.chevron_right),
               onTap: () => guard(() async {
+                Navigator.of(context).pop();
                 await store.stowActiveAccount();
-                if (context.mounted) Navigator.of(context).pop();
               }),
             ),
             CategoryButton(

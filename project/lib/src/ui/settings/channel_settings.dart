@@ -17,11 +17,12 @@ import 'permission_editor.dart';
 import 'settings_page.dart' show SettingsNavRow;
 
 Future<void> showChannelSettings(BuildContext context, String channelId) {
+  final store = context.read<ClientStore>();
   return Navigator.of(context, rootNavigator: true).push(
     MaterialPageRoute<void>(
       fullscreenDialog: true,
       builder: (_) => ChangeNotifierProvider.value(
-        value: context.read<ClientStore>(),
+        value: store,
         child: ChannelSettingsPage(channelId: channelId),
       ),
     ),
