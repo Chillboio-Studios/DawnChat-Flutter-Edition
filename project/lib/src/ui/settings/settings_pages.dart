@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/painting.dart';
@@ -1354,20 +1356,23 @@ class AppearancePage extends StatelessWidget {
       T value,
       ValueChanged<T> onSel, {
       bool small = false,
-    }) => SegmentedButton<T>(
-      showSelectedIcon: false,
-      style: small
-          ? const ButtonStyle(
-              visualDensity: VisualDensity.compact,
-              textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 12)),
-            )
-          : null,
-      segments: [
-        for (final i in items)
-          ButtonSegment(value: i.$2, label: Text(tr(i.$1))),
-      ],
-      selected: {value},
-      onSelectionChanged: (v) => onSel(v.first),
+    }) => SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: SegmentedButton<T>(
+        showSelectedIcon: false,
+        style: small
+            ? const ButtonStyle(
+                visualDensity: VisualDensity.compact,
+                textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 12)),
+              )
+            : null,
+        segments: [
+          for (final i in items)
+            ButtonSegment(value: i.$2, label: Text(tr(i.$1))),
+        ],
+        selected: {value},
+        onSelectionChanged: (v) => onSel(v.first),
+      ),
     );
 
     const accents = [
@@ -1493,7 +1498,7 @@ class AppearancePage extends StatelessWidget {
           ),
         ),
         Container(
-          height: 126,
+          constraints: const BoxConstraints(minHeight: 126),
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             color: cs.surfaceContainerLowest,
@@ -1604,50 +1609,56 @@ class AppearancePage extends StatelessWidget {
           onChanged: (v) => s.avatarRadius = v,
         ),
         _gap(8),
-        DropdownMenu<String>(
-          width: 320,
-          label: Text(tr('Interface Font')),
-          initialSelection: s.interfaceFont,
-          dropdownMenuEntries: [
-            for (final f in interfaceFonts)
-              DropdownMenuEntry(value: f, label: f),
-          ],
-          onSelected: (v) => v == null ? null : s.interfaceFont = v,
+        LayoutBuilder(
+          builder: (context, box) => DropdownMenu<String>(
+            width: math.min(320.0, box.maxWidth),
+            label: Text(tr('Interface Font')),
+            initialSelection: s.interfaceFont,
+            dropdownMenuEntries: [
+              for (final f in interfaceFonts)
+                DropdownMenuEntry(value: f, label: f),
+            ],
+            onSelected: (v) => v == null ? null : s.interfaceFont = v,
+          ),
         ),
         _gap(16),
-        DropdownMenu<String>(
-          width: 320,
-          label: Text(tr('Monospace Font')),
-          initialSelection: s.monospaceFont,
-          dropdownMenuEntries: [
-            for (final f in monospaceFonts)
-              DropdownMenuEntry(value: f, label: f),
-          ],
-          onSelected: (v) => v == null ? null : s.monospaceFont = v,
+        LayoutBuilder(
+          builder: (context, box) => DropdownMenu<String>(
+            width: math.min(320.0, box.maxWidth),
+            label: Text(tr('Monospace Font')),
+            initialSelection: s.monospaceFont,
+            dropdownMenuEntries: [
+              for (final f in monospaceFonts)
+                DropdownMenuEntry(value: f, label: f),
+            ],
+            onSelected: (v) => v == null ? null : s.monospaceFont = v,
+          ),
         ),
         SectionTitle(tr('Chat Input'), small: true),
         _gap(8),
-        DropdownMenu<String>(
-          width: 320,
-          label: Text(tr('Emoji Pack (affects your messages only)')),
-          initialSelection: s.unicodeEmoji,
-          dropdownMenuEntries: [
-            for (final p in unicodeEmojiPacks)
-              DropdownMenuEntry(
-                value: p,
-                label:
-                    const {
-                      'fluent-3d': 'Fluent 3D',
-                      'fluent-color': 'Fluent Color',
-                      'fluent-flat': 'Fluent Flat',
-                      'mutant': 'Mutant Remix',
-                      'noto': 'Noto',
-                      'twemoji': 'Twemoji',
-                    }[p] ??
-                    p,
-              ),
-          ],
-          onSelected: (v) => v == null ? null : s.unicodeEmoji = v,
+        LayoutBuilder(
+          builder: (context, box) => DropdownMenu<String>(
+            width: math.min(320.0, box.maxWidth),
+            label: Text(tr('Emoji Pack (affects your messages only)')),
+            initialSelection: s.unicodeEmoji,
+            dropdownMenuEntries: [
+              for (final p in unicodeEmojiPacks)
+                DropdownMenuEntry(
+                  value: p,
+                  label:
+                      const {
+                        'fluent-3d': 'Fluent 3D',
+                        'fluent-color': 'Fluent Color',
+                        'fluent-flat': 'Fluent Flat',
+                        'mutant': 'Mutant Remix',
+                        'noto': 'Noto',
+                        'twemoji': 'Twemoji',
+                      }[p] ??
+                      p,
+                ),
+            ],
+            onSelected: (v) => v == null ? null : s.unicodeEmoji = v,
+          ),
         ),
       ],
     );
@@ -2230,20 +2241,39 @@ class AdvancedPage extends StatelessWidget {
 
     Widget diagnostic(String label, String value) => Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          SizedBox(
-            width: 150,
-            child: Text(
-              tr(label),
-              style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
-            ),
-          ),
-          Expanded(
-            child: SelectableText(value, style: const TextStyle(fontSize: 12)),
-          ),
-        ],
+      child: LayoutBuilder(
+        builder: (context, box) {
+          if (box.maxWidth < 400) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  tr(label),
+                  style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
+                ),
+                SelectableText(value, style: const TextStyle(fontSize: 12)),
+              ],
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 150,
+                child: Text(
+                  tr(label),
+                  style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
+                ),
+              ),
+              Expanded(
+                child: SelectableText(
+                  value,
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
 
@@ -2367,8 +2397,8 @@ Future<void> showChangelogEntry(
     context: context,
     builder: (c) => AlertDialog(
       title: Text(data['title'] as String? ?? "What's New"),
-      content: SizedBox(
-        width: 520,
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
         child: SingleChildScrollView(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

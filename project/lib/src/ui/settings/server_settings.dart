@@ -20,7 +20,8 @@ import '../profile/profile.dart' show showUserRoles;
 import '../../core/i18n.dart';
 import 'permission_editor.dart';
 import 'role_editor.dart';
-import 'settings_page.dart' show SettingsNavRow;
+import 'settings_page.dart'
+    show SettingsNavRow, isCompactSettingsViewport, settingsSidebarWidth;
 
 Future<void> showServerSettings(BuildContext context, String serverId) {
   final store = context.read<ClientStore>();
@@ -91,8 +92,8 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
     if (server == null) {
       return const Scaffold(body: Center(child: Text('Server not found')));
     }
-    final phone =
-        screenClassOf(MediaQuery.sizeOf(context)) == ScreenClass.phone;
+    final size = MediaQuery.sizeOf(context);
+    final phone = isCompactSettingsViewport(size);
     final entries = [
       for (final section in _entriesFor(server))
         if (section.$2.isNotEmpty) section,
@@ -151,14 +152,12 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
       ],
     );
 
-    final body = Container(
+    final body = Material(
       clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerLow,
-        borderRadius: phone
-            ? null
-            : const BorderRadius.horizontal(left: Radius.circular(30)),
-      ),
+      color: cs.surfaceContainerLow,
+      borderRadius: phone
+          ? BorderRadius.zero
+          : const BorderRadius.horizontal(left: Radius.circular(30)),
       child: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(
           phone ? 12 : 32,
@@ -245,20 +244,11 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
             : Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(
-                    flex: 218,
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          minWidth: 230,
-                          maxWidth: 300,
-                        ),
-                        child: nav,
-                      ),
-                    ),
+                  SizedBox(
+                    width: settingsSidebarWidth(size),
+                    child: nav,
                   ),
-                  Expanded(flex: 800, child: body),
+                  Expanded(child: body),
                 ],
               ),
       ),
@@ -1277,6 +1267,7 @@ class _ChannelOrderState extends State<_ChannelOrder> {
         if (canEdit)
           Wrap(
             spacing: 8,
+            runSpacing: 8,
             children: [
               FilledButton.tonalIcon(
                 icon: const Icon(Icons.add),

@@ -175,6 +175,14 @@ String pageTitle(List<SettingsCategory> list, String id) {
   return '';
 }
 
+const double _settingsCompactWidth = 760;
+
+bool isCompactSettingsViewport(Size size) =>
+    size.width < _settingsCompactWidth;
+
+double settingsSidebarWidth(Size size) =>
+    (size.width * 0.24).clamp(220.0, 280.0);
+
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, this.initialPage});
   final String? initialPage;
@@ -211,9 +219,8 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     final cs = context.cs;
     final size = MediaQuery.sizeOf(context);
-    final sc = screenClassOf(size);
     final list = userSettingsList(context);
-    final phone = sc == ScreenClass.phone;
+    final phone = isCompactSettingsViewport(size);
     final current = _page ?? (phone ? null : 'account');
 
     final sidebar = _Sidebar(
@@ -241,20 +248,11 @@ class _SettingsPageState extends State<SettingsPage> {
             : Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(
-                    flex: 218,
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          minWidth: 230,
-                          maxWidth: 300,
-                        ),
-                        child: sidebar,
-                      ),
-                    ),
+                  SizedBox(
+                    width: settingsSidebarWidth(size),
+                    child: sidebar,
                   ),
-                  Expanded(flex: 800, child: content),
+                  Expanded(child: content),
                 ],
               ),
       ),
@@ -278,7 +276,7 @@ class _Sidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = context.cs;
     final store = context.watch<ClientStore>();
-    final phone = MediaQuery.sizeOf(context).width <= 600;
+    final phone = isCompactSettingsViewport(MediaQuery.sizeOf(context));
     final info = PackageInfo.fromPlatform();
     return ListView(
       padding: EdgeInsets.fromLTRB(phone ? 12 : 8, phone ? 8 : 74, 8, 8),
@@ -519,18 +517,16 @@ class _Content extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = context.cs;
-    final phone = MediaQuery.sizeOf(context).width <= 600;
-    final tablet =
-        screenClassOf(MediaQuery.sizeOf(context)) != ScreenClass.desktop;
+    final size = MediaQuery.sizeOf(context);
+    final phone = isCompactSettingsViewport(size);
+    final tablet = screenClassOf(size) != ScreenClass.desktop;
     final parts = page.split('/');
-    return Container(
+    return Material(
       clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerLow,
-        borderRadius: phone
-            ? null
-            : const BorderRadius.horizontal(left: Radius.circular(30)),
-      ),
+      color: cs.surfaceContainerLow,
+      borderRadius: phone
+          ? BorderRadius.zero
+          : const BorderRadius.horizontal(left: Radius.circular(30)),
       child: Stack(
         children: [
           SingleChildScrollView(
