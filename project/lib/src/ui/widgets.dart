@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import 'net_image.dart';
@@ -42,36 +44,91 @@ Future<void> copyText(BuildContext context, String text) async {
   if (context.mounted) showSnack(context, 'Copied!');
 }
 
+class _WordmarkData {
+  const _WordmarkData(this.vectorSvg, this.sunPng);
+  final String vectorSvg;
+  final Uint8List? sunPng;
+}
+
 class Wordmark extends StatefulWidget {
   const Wordmark({super.key, this.width = 148, this.color});
   final double width;
   final Color? color;
 
-  static Future<String>? _svg;
+  static Future<_WordmarkData>? _data;
+
+  static Future<_WordmarkData> _load() async {
+    final raw = await rootBundle.loadString('assets/branding/wordmark.svg');
+    final match = RegExp(
+      r'data:image/png;base64,([A-Za-z0-9+/=]+)',
+    ).firstMatch(raw);
+    final png = match == null ? null : base64Decode(match.group(1)!);
+    final vectorSvg = png == null
+        ? raw
+        : raw.replaceFirst(RegExp(r'<image\b[^>]*/>'), '');
+    return _WordmarkData(vectorSvg, png);
+  }
 
   @override
   State<Wordmark> createState() => _WordmarkState();
 }
 
 class _WordmarkState extends State<Wordmark> {
+  static const _viewBoxW = 806.88;
+  static const _viewBoxH = 230.249992;
+
   @override
   Widget build(BuildContext context) {
-    Wordmark._svg ??= rootBundle.loadString('assets/branding/wordmark.svg');
+    Wordmark._data ??= Wordmark._load();
     final color = widget.color ?? context.cs.onSurface;
     final hex =
         '#${(color.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
-    return FutureBuilder<String>(
-      future: Wordmark._svg,
-      builder: (c, snap) => SizedBox(
-        width: widget.width,
-        height: widget.width * 230.25 / 806.88,
-        child: snap.hasData
-            ? SvgPicture.string(
-                snap.data!.replaceAll('fill="#000000"', 'fill="$hex"'),
-                width: widget.width,
-              )
-            : null,
-      ),
+    final scale = widget.width / _viewBoxW;
+    return FutureBuilder<_WordmarkData>(
+      future: Wordmark._data,
+      builder: (c, snap) {
+        final data = snap.data;
+        return SizedBox(
+          width: widget.width,
+          height: widget.width * _viewBoxH / _viewBoxW,
+          child: data == null
+              ? null
+              : Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    if (data.sunPng != null)
+                      Positioned(
+                        left: 1.25 * scale,
+                        top: 0,
+                        width: (256.0 - 1.25) * scale,
+                        height: 229.503906 * scale,
+                        child: ClipRect(
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Positioned(
+                                left: (-24.907223 - 1.25) * scale,
+                                top: -23.210839 * scale,
+                                width: 123.0 * 2.285239 * scale,
+                                height: 128.0 * 2.283577 * scale,
+                                child: Image.memory(
+                                  data.sunPng!,
+                                  fit: BoxFit.fill,
+                                  filterQuality: FilterQuality.medium,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    SvgPicture.string(
+                      data.vectorSvg.replaceAll('fill="#000000"', 'fill="$hex"'),
+                      width: widget.width,
+                    ),
+                  ],
+                ),
+        );
+      },
     );
   }
 }
