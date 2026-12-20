@@ -40,11 +40,12 @@ class SettingsCategory {
 }
 
 Future<void> showSettings(BuildContext context, {String? page}) {
+  final store = context.read<ClientStore>();
   return Navigator.of(context, rootNavigator: true).push(
     MaterialPageRoute<void>(
       fullscreenDialog: true,
       builder: (_) => ChangeNotifierProvider.value(
-        value: context.read<ClientStore>(),
+        value: store,
         child: SettingsPage(initialPage: page),
       ),
     ),

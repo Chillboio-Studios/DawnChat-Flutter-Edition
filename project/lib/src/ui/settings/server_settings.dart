@@ -23,11 +23,12 @@ import 'role_editor.dart';
 import 'settings_page.dart' show SettingsNavRow;
 
 Future<void> showServerSettings(BuildContext context, String serverId) {
+  final store = context.read<ClientStore>();
   return Navigator.of(context, rootNavigator: true).push(
     MaterialPageRoute<void>(
       fullscreenDialog: true,
       builder: (_) => ChangeNotifierProvider.value(
-        value: context.read<ClientStore>(),
+        value: store,
         child: ServerSettingsPage(serverId: serverId),
       ),
     ),

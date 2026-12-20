@@ -663,7 +663,7 @@ class ClientStore extends ChangeNotifier {
           );
         }
         if (settings.activeSessionFor(host)?.scope == target.scope &&
-            userId == target.userId) {
+            this.userId == target.userId) {
           return;
         }
         final previous = settings.activeSessionFor(host);
