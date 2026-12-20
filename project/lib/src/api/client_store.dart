@@ -2266,11 +2266,6 @@ class ClientStore extends ChangeNotifier {
         }
         pending['failed'] = true;
         pending.remove('pending');
-        final list = messages[channel] ??= [];
-        if (!list.any((m) => identical(m, pending) || m['nonce'] == nonce)) {
-          list.add(pending);
-          _trimMessageCache(channel, list);
-        }
         notifyListeners();
       }
       rethrow;
