@@ -2,7 +2,7 @@
 
 ## Verification commands
 
-- Analyze: `D:\flutter-sdk\bin\flutter analyze` (run in `project/`) — repo standard is 0 errors, 0 warnings. ~197 info-level lints about `material.dart` deprecation are pre-existing repo-wide noise.
+- Analyze: `D:\flutter-sdk\bin\flutter analyze` (run in `project/`) — repo standard is 0 issues total: 0 errors, 0 warnings, 0 info lints (the material.dart deprecation sweep landed in f40822c).
 - Tests: `D:\flutter-sdk\bin\flutter test` (run in `project/`).
 - Flutter SDK lives at `D:\flutter-sdk` — it is NOT on PATH.
 
