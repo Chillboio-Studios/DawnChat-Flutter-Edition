@@ -570,61 +570,69 @@ Future<void> showEditFolder(BuildContext context, ServerFolder folder) {
   );
 }
 
-Future<void> showCreateOrJoinServer(BuildContext context) =>
-    showAppDialog<void>(
-      context,
-      title: 'Create or join a server',
-      content: Text(
-        tr('Would you like to create a new server or join an existing one?'),
+Future<void> showCreateOrJoinServer(BuildContext context) async {
+  String? choice;
+  await showAppDialog<void>(
+    context,
+    title: 'Create or join a server',
+    content: Text(
+      tr('Would you like to create a new server or join an existing one?'),
+    ),
+    actions: [
+      DlgAction(
+        tr('Create'),
+        onPressed: () async {
+          choice = 'create';
+          return null;
+        },
       ),
-      actions: [
-        DlgAction(
-          tr('Create'),
-          onPressed: () async {
-            Future.microtask(() {
-              if (context.mounted) showCreateServer(context);
-            });
-            return null;
-          },
-        ),
-        DlgAction(
-          tr('Join'),
-          onPressed: () async {
-            Future.microtask(() {
-              if (context.mounted) showJoinServer(context);
-            });
-            return null;
-          },
-        ),
-      ],
-    );
+      DlgAction(
+        tr('Join'),
+        onPressed: () async {
+          choice = 'join';
+          return null;
+        },
+      ),
+    ],
+  );
+  if (!context.mounted) return;
+  if (choice == 'create') {
+    await showCreateServer(context);
+  } else if (choice == 'join') {
+    await showJoinServer(context);
+  }
+}
 
-Future<void> showCreateGroupOrServer(BuildContext context) =>
-    showAppDialog<void>(
-      context,
-      title: tr('Create a group or server'),
-      content: Text(tr('Would you like to create a new group or server?')),
-      actions: [
-        DlgAction(
-          'Group',
-          onPressed: () async {
-            Future.microtask(() {
-              if (context.mounted) showCreateGroup(context);
-            });
-            return null;
-          },
-        ),
-        DlgAction(
-          tr('Server'),
-          onPressed: () async {
-            Future.microtask(() {
-              if (context.mounted) showCreateServer(context);
-            });
-            return null;
-          },
-        ),
-      ],
-    );
+Future<void> showCreateGroupOrServer(BuildContext context) async {
+  String? choice;
+  await showAppDialog<void>(
+    context,
+    title: tr('Create a group or server'),
+    content: Text(tr('Would you like to create a new group or server?')),
+    actions: [
+      DlgAction(
+        'Group',
+        onPressed: () async {
+          choice = 'group';
+          return null;
+        },
+      ),
+      DlgAction(
+        tr('Server'),
+        onPressed: () async {
+          choice = 'server';
+          return null;
+        },
+      ),
+    ],
+  );
+  if (!context.mounted) return;
+  if (choice == 'group') {
+    await showCreateGroup(context);
+  } else if (choice == 'server') {
+    await showCreateServer(context);
+  }
+}
 
 Future<void> showCreateServer(BuildContext context) {
   final store = context.read<ClientStore>();
