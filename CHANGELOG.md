@@ -24,11 +24,17 @@ Versions follow the stable release tags; edge builds are not listed.
   echo cancellation, auto gain control and noise suppression now restart
   the affected tracks in place — no more rejoining the call for changes
   to take effect.
-- **Screenshare no longer echoes the call back on web.** Browser screen
-  captures include the full system mix — including the call itself.
-  Captures now apply the `restrictOwnAudio` constraint (Chrome 141+),
-  which strips the capturing tab's own audio. Windows native captures
-  already excluded the app.
+- **Screenshare echo fixes, and a warning when capture is impossible.**
+  On web, browser captures include the full system mix — including the
+  call itself — so captures now apply the `restrictOwnAudio` constraint
+  (Chrome 141+), which strips the capturing tab's own audio. On Windows,
+  native shares exclude the app's own audio *only where Windows permits
+  process-isolated capture* — on systems where activation fails (some
+  virtual-audio-driver and remote-desktop setups), the share silently
+  had no audio at all; the app now tells you when screen audio can't be
+  captured instead of sharing video-only without a word. Linux native
+  captures the full system mix with no per-app exclusion yet — echo
+  there is a known upstream limitation.
 - **Mid-share controls.** Clicking the share button while sharing now
   opens a control panel instead of stopping outright: stop sharing,
   toggle share audio, change quality, or switch the shared source — all

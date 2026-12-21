@@ -771,7 +771,27 @@ class VoiceManager extends ChangeNotifier {
       _shareSourceId = sourceId;
       _shareQuality = quality;
       _shareAudio = audio;
-      if (audio) unawaited(_excludeOwnAudioFromShare());
+      if (audio) {
+        unawaited(_excludeOwnAudioFromShare());
+        // When the OS-level capture can't start (e.g. Windows process
+        // loopback activation failing on systems with virtual audio
+        // drivers), the pipeline silently drops the audio track instead
+        // of erroring — detect that and tell the user rather than
+        // letting them believe they're sharing audio.
+        final hasAudioTrack =
+            r.localParticipant?.trackPublications.values.any((pub) =>
+                    pub.source == TrackSource.screenShareAudio &&
+                    pub.track != null) ??
+                false;
+        // Only check on native — on web a missing audio track usually
+        // means the user deliberately declined audio in the browser's
+        // own picker, which needs no warning.
+        if (!kIsWeb && !hasAudioTrack) {
+          _shareAudio = false;
+          lastError.value =
+              'Screen audio could not be captured on this system — sharing video only.';
+        }
+      }
       sounds.play('streamStart');
     } catch (e) {
       _report(e);
