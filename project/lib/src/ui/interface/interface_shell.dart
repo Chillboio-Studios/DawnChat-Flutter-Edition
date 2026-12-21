@@ -112,7 +112,13 @@ class _InterfaceShellState extends State<InterfaceShell> {
   void _onUpdaterChange() {
     if (!mounted) return;
     final updater = _updater;
-    if (updater == null || updater.status != UpdateStatus.available) return;
+    if (updater == null) return;
+    final status = updater.status;
+    if (status != UpdateStatus.available &&
+        status != UpdateStatus.downloading &&
+        status != UpdateStatus.readyToApply) {
+      return;
+    }
     final info = updater.update;
     if (info == null || _promptedUpdateTag == info.tag) return;
     _promptedUpdateTag = info.tag;
@@ -193,7 +199,9 @@ class _InterfaceShellState extends State<InterfaceShell> {
             ),
             actions: [
               TextButton(
-                onPressed: busy ? null : () => Navigator.pop(c),
+                onPressed: status == UpdateStatus.applying
+                    ? null
+                    : () => Navigator.pop(c),
                 child: Text(tr('Later')),
               ),
               FilledButton(
