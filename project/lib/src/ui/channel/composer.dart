@@ -741,7 +741,7 @@ class _MessageComposerState extends State<MessageComposer> {
     if (override == null && !_canSend(store, drafts)) return;
     if (_slowmodeRemaining(store) != null) return;
     _stopTyping();
-    final content = override ?? _ctl.text.trim();
+    final content = override ?? _ctl.text;
     final files = override == null
         ? List<DraftFile>.of(drafts.filesFor(id))
         : <DraftFile>[];

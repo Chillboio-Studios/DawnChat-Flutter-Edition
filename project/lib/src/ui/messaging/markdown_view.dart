@@ -127,6 +127,35 @@ final _document = md.Document(
   ],
 );
 
+final _fenceRe = RegExp(r'^\s{0,3}(`{3,}|~{3,})');
+
+/// Markdown collapses blank lines into paragraph splits, losing both their
+/// presence and their count. Filling each blank line with a zero-width space
+/// keeps it as content, so it parses as a real (invisible) line inside the
+/// paragraph and renders as the blank line the user typed. Lines inside
+/// fenced code blocks are left alone: their blank lines already render, and
+/// injecting characters there would corrupt copied code.
+List<String> _preserveBlankLines(String content) {
+  final lines = content.split('\n');
+  String? fenceChar;
+  for (var i = 0; i < lines.length; i++) {
+    final line = lines[i];
+    if (_fenceRe.hasMatch(line)) {
+      final ch = line.trimLeft()[0];
+      if (fenceChar == null) {
+        fenceChar = ch;
+      } else if (ch == fenceChar) {
+        fenceChar = null;
+      }
+      continue;
+    }
+    if (fenceChar == null && line.trim().isEmpty) {
+      lines[i] = '\u200B';
+    }
+  }
+  return lines;
+}
+
 /// Internal route extracted from a URL pointing at an in-app origin.
 class InApp {
   InApp(
@@ -516,7 +545,7 @@ class _RichContentState extends State<RichContent> {
           content.trim().isNotEmpty &&
           _onlyEmojiRe.hasMatch(content);
       _emojiCount = _onlyEmoji ? _anyEmojiRe.allMatches(content).length : 0;
-      _nodes = _document.parseLines(content.split('\n'));
+      _nodes = _document.parseLines(_preserveBlankLines(content));
     }
     final onlyEmoji = _onlyEmoji;
     final emojiCount = _emojiCount;

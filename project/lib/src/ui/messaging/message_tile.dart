@@ -815,9 +815,9 @@ class _InlineEditorState extends State<InlineEditor> {
   void _cancel() => context.read<DraftStore>().setEditing(ch, null);
 
   Future<void> _save() async {
-    final text = _ctl.text.trim();
+    final text = _ctl.text;
     final store = context.read<ClientStore>();
-    if (text.isEmpty) {
+    if (text.trim().isEmpty) {
       await deleteMessageFlow(context, widget.message);
       return;
     }
