@@ -9,6 +9,7 @@ import '../core/css_colour.dart';
 import '../core/image_cache.dart';
 import '../core/json.dart';
 import '../core/links.dart';
+import '../core/session_name.dart';
 import '../core/timeout_tracker.dart';
 import '../state/server_ordering.dart';
 import '../state/settings_store.dart';
@@ -425,7 +426,7 @@ class ClientStore extends ChangeNotifier {
     final res = await loginApi.post('/auth/session/login', {
       'email': email,
       'password': password,
-      'friendly_name': 'DawnChat Flutter',
+      'friendly_name': buildSessionFriendlyName(),
       'captcha': ?captcha,
     }) as Map;
     // Errors can arrive with a 2xx status — same guard as the Android
@@ -473,7 +474,7 @@ class ClientStore extends ChangeNotifier {
     final res = await loginApi.post('/auth/session/login', {
       'mfa_ticket': ticket,
       'mfa_response': response,
-      'friendly_name': 'DawnChat Flutter',
+      'friendly_name': buildSessionFriendlyName(),
     }) as Map;
     if (!_loginContextCurrent(loginHost, loginApi, generation)) {
       await _revokeInterruptedPasswordSession(
