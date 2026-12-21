@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io' show exit;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -20,7 +19,6 @@ import '../../core/i18n.dart';
 import '../modals/app_dialog.dart';
 import '../quick_switcher.dart';
 import '../settings/settings_pages.dart';
-import '../../updater/desktop_updater.dart';
 
 /// Parsed in-app location used to pick sidebars.
 class NavTarget {
@@ -96,96 +94,7 @@ class _InterfaceShellState extends State<InterfaceShell> {
         _channelIdFromLocation(widget.location),
       );
       _checkChangelog();
-      _checkUpdate();
     });
-  }
-
-  /// Checks GitHub releases for a newer desktop build (Windows/Linux).
-  Future<void> _checkUpdate() async {
-    if (!mounted || !DesktopUpdater.isSupported) return;
-    final update = await DesktopUpdater.check();
-    if (update == null || !mounted) return;
-    await _showUpdateDialog(update);
-  }
-
-  Future<void> _showUpdateDialog(ReleaseInfo update) async {
-    var progress = 0.0;
-    var installing = false;
-    var shouldExit = false;
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (c) => StatefulBuilder(
-        builder: (c, set) => AlertDialog(
-          title: Text(tr('Update available')),
-          content: SizedBox(
-            width: 420,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  tr('DawnChat {v} is available.', {'v': update.version}),
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-                if (update.notes.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 160),
-                    child: SingleChildScrollView(
-                      child: Text(
-                        update.notes,
-                        style: const TextStyle(fontSize: 12),
-                        maxLines: 12,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ),
-                ],
-                if (installing) ...[
-                  const SizedBox(height: 12),
-                  LinearProgressIndicator(value: progress),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${(progress * 100).toStringAsFixed(0)}%',
-                    style: const TextStyle(fontSize: 11),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: installing
-                  ? null
-                  : () {
-                      shouldExit = true;
-                      Navigator.pop(c);
-                    },
-              child: Text(tr('Later')),
-            ),
-            FilledButton(
-              onPressed: installing || shouldExit
-                  ? null
-                  : () async {
-                      set(() => installing = true);
-                      final quit = await DesktopUpdater.install(
-                        update,
-                        onProgress: (p) => set(() => progress = p),
-                      );
-                      if (quit) {
-                        shouldExit = true;
-                        exit(0);
-                      } else {
-                        set(() => installing = false);
-                      }
-                    },
-              child: Text(tr('Update now')),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 
   /// Shows the "What's new" dialog once per new changelog entry,
