@@ -31,13 +31,15 @@ class _HistoryViewState extends State<HistoryView> {
       final q = <String, dynamic>{'limit': '300'};
       if (_type.text.trim().isNotEmpty) q['entity_type'] = _type.text.trim();
       if (_id.text.trim().isNotEmpty) q['entity_id'] = _id.text.trim();
+      // The endpoint returns a bare array like every other admin list —
+      // there is no {"entries": ...} wrapper.
       final r = await context.read<ClientStore>().api.get(
         '/admin/history',
         query: q,
-      ) as Map;
+      ) as List;
       if (mounted) {
         setState(() {
-          _entries = (r['entries'] as List)
+          _entries = r
               .map((e) => (e as Map).cast<String, dynamic>())
               .toList();
           _error = null;

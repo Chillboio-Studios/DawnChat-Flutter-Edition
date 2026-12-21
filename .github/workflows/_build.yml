@@ -425,7 +425,16 @@ jobs:
             fi
           }
           # Xcode normally injects these profile-derived values; manual
-          # codesign must claim them explicitly (ITMS-90886).
+          # codesign must claim them explicitly (ITMS-90886). The helper copy
+          # is taken BEFORE the injection on purpose: the application- and
+          # team-identifier keys are administrative, and a nested executable
+          # that claims them needs its own provisioning profile — which a
+          # bare Mach-O cannot embed — or TestFlight rejects the build
+          # (ITMS-90885). Apple directs nested helpers be signed without the
+          # id keys; only the top-level app, which carries
+          # Contents/embedded.provisionprofile, may claim them.
+          HELPER_ENTITLEMENTS_FILE="$RUNNER_TEMP/DawnChat.Helper.entitlements"
+          cp "$ENTITLEMENTS_FILE" "$HELPER_ENTITLEMENTS_FILE"
           upsert_entitlement "com.apple.application-identifier" "$APP_IDENTIFIER"
           upsert_entitlement "com.apple.developer.team-identifier" "$PROFILE_TEAM_ID"
           # The updater helper is a nested standalone executable in Contents/MacOS —
@@ -433,10 +442,11 @@ jobs:
           # seal fails with "code object is not signed at all" unless it is signed
           # explicitly first. App Store validation additionally requires every
           # executable to carry the app-sandbox entitlement (ITMS-90296), so it is
-          # signed with the same entitlements as the app itself.
+          # signed with the pristine sandbox entitlements — without the
+          # administrative id keys per above.
           if [ -f "$APP_PATH/Contents/MacOS/dawnchat-updater" ]; then
             codesign --force --options runtime --timestamp \
-              --entitlements "$ENTITLEMENTS_FILE" \
+              --entitlements "$HELPER_ENTITLEMENTS_FILE" \
               --sign "$APP_IDENTITY" "$APP_PATH/Contents/MacOS/dawnchat-updater"
           fi
           codesign --force --options runtime --timestamp \

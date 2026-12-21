@@ -3,7 +3,34 @@
 All notable changes to the DawnChat Flutter client are documented here.
 Versions follow the stable release tags; edge builds are not listed.
 
-## [2.0.6] — Unreleased
+## [2.0.7] — Unreleased
+
+### Fixed
+
+- **Admin policy page went blank whenever changes existed.** The
+  published-changes list was embedded inside the page's own scroll view,
+  where its expanding layout is illegal — layout failed on every frame,
+  and release builds rendered nothing below the publish form (loading,
+  error and empty states were unaffected, which is why it only ever
+  appeared "empty" once changes existed). The rows now render directly
+  in the page's scroll view, and a widget regression test covers all
+  four states.
+- **Admin history page always errored.** The page parsed the response
+  as a wrapped `{"entries": [...]}` object while the endpoint returns a
+  bare array like every other admin list — a cast error was all that
+  ever rendered.
+- **Screen-audio capture failure is now surfaced.** On Windows systems
+  where process-isolated capture activation fails (some
+  virtual-audio-driver and remote-desktop setups), the share silently
+  had no audio at all. The app now tells you when screen audio can't be
+  captured instead of sharing video-only without a word.
+- **macOS App Store builds are now TestFlight-eligible.** The bundled
+  updater helper was signed with the application's administrative id
+  entitlements, which require a provisioning profile a standalone
+  executable can never embed (ITMS-90885). It is now signed with only
+  the sandbox entitlements, as Apple directs for nested helpers.
+
+## [2.0.6] — 2026-12-21
 
 ### Fixed
 
@@ -17,14 +44,6 @@ Versions follow the stable release tags; edge builds are not listed.
   framework captures action-button state once at construction, so the
   acknowledge button stayed disabled no matter what was checked. The
   popup is now a self-contained dialog that manages its own state.
-- **Admin policy page went blank whenever changes existed.** The
-  published-changes list was embedded inside the page's own scroll view,
-  where its expanding layout is illegal — layout failed on every frame,
-  and release builds rendered nothing below the publish form (loading,
-  error and empty states were unaffected, which is why it only ever
-  appeared "empty" once changes existed). The rows now render directly
-  in the page's scroll view, and a widget regression test covers all
-  four states.
 
 ### Voice & screenshare overhaul
 
@@ -32,17 +51,14 @@ Versions follow the stable release tags; edge builds are not listed.
   echo cancellation, auto gain control and noise suppression now restart
   the affected tracks in place — no more rejoining the call for changes
   to take effect.
-- **Screenshare echo fixes, and a warning when capture is impossible.**
-  On web, browser captures include the full system mix — including the
-  call itself — so captures now apply the `restrictOwnAudio` constraint
-  (Chrome 141+), which strips the capturing tab's own audio. On Windows,
-  native shares exclude the app's own audio *only where Windows permits
-  process-isolated capture* — on systems where activation fails (some
-  virtual-audio-driver and remote-desktop setups), the share silently
-  had no audio at all; the app now tells you when screen audio can't be
-  captured instead of sharing video-only without a word. Linux native
-  captures the full system mix with no per-app exclusion yet — echo
-  there is a known upstream limitation.
+- **Screenshare echo fixes.** On web, browser captures include the full
+  system mix — including the call itself — so captures now apply the
+  `restrictOwnAudio` constraint (Chrome 141+), which strips the
+  capturing tab's own audio. On Windows, native shares exclude the app's
+  own audio *only where Windows permits process-isolated capture*; where
+  activation fails the share has no audio at all (a warning for this
+  lands in 2.0.7). Linux native captures the full system mix with no
+  per-app exclusion yet — echo there is a known upstream limitation.
 - **Mid-share controls.** Clicking the share button while sharing now
   opens a control panel instead of stopping outright: stop sharing,
   toggle share audio, change quality, or switch the shared source — all
