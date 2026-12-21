@@ -28,8 +28,12 @@ RUN git config --global --add safe.directory /opt/flutter
 
 WORKDIR /app
 
-# Dependencies first for layer caching.
+# Dependencies first for layer caching. flutter_webrtc is a vendored path
+# dependency — pub only reads its pubspec.yaml during resolution, so copying
+# just that file is enough and keeps this layer cached across vendored
+# source changes.
 COPY pubspec.yaml pubspec.lock ./
+COPY third_party/flutter_webrtc/pubspec.yaml ./third_party/flutter_webrtc/pubspec.yaml
 RUN flutter pub get
 
 COPY . .
