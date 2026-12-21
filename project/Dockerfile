@@ -44,8 +44,13 @@ ARG FIREBASE_APP_ID_WEB=""
 ARG FIREBASE_SENDER_ID=""
 ARG FIREBASE_PROJECT_ID=""
 ARG APP_VERSION_LABEL=""
+# Release version (e.g. 2.0.2) passed by CI on release builds — stamps
+# version.json/PackageInfo through --build-name. Empty on edge builds,
+# which display APP_VERSION_LABEL in-app instead.
+ARG BUILD_VERSION=""
 
 RUN flutter build web --release \
+    ${BUILD_VERSION:+--build-name=${BUILD_VERSION}} \
     --pwa-strategy=none \
     --no-wasm-dry-run \
     --dart-define=APP_VERSION_LABEL=${APP_VERSION_LABEL} \

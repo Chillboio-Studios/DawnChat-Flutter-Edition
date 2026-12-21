@@ -675,6 +675,7 @@ jobs:
             FIREBASE_PROJECT_ID=${{ secrets.FIREBASE_PROJECT_ID }}
             KLIPY_API_KEY=${{ secrets.KLIPY_API_KEY }}
             APP_VERSION_LABEL=${{ env.APP_VERSION_LABEL }}
+            BUILD_VERSION=${{ inputs.version }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
