@@ -4,11 +4,13 @@
 #ifdef _WIN32
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <set>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <audioclient.h>
@@ -80,7 +82,6 @@ class ApplicationLoopbackCapturer : public LoopbackCapturer {
   std::vector<DWORD> EnumerateAudioSessionPids();
 
   static std::wstring ProcessExeName(DWORD pid);
-  static const std::set<std::wstring>& ExclusionList();
   static std::set<std::wstring> LoadExclusionList();
 
   // Drain available WASAPI packets of one session into its float ring.
@@ -129,6 +130,13 @@ class ApplicationLoopbackCapturer : public LoopbackCapturer {
   bool   multi_is_float_    = false;
   int    multi_bits_        = 0;
   size_t multi_in_channels_ = 0;
+  // Exclusion snapshot taken at capture start (reloaded per share so file
+  // edits apply on the next share without restarting the app).
+  std::set<std::wstring> exclusions_;
+  // PIDs whose activation recently failed, with the failure time — retried
+  // after a backoff instead of stalling the capture thread every refresh.
+  std::vector<std::pair<DWORD, std::chrono::steady_clock::time_point>>
+      activation_failures_;
 
   typedef int16_t (*SampleExtractor)(const BYTE*);
 

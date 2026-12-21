@@ -16,8 +16,10 @@ Versions follow the stable release tags; edge builds are not listed.
   Voicemod), which otherwise double every sound they process. Additional
   applications can be excluded by listing their executable names in
   `share-audio-exclusions.txt` next to the app (a commented template ships
-  with the installer). Window shares were already per-application and are
-  unchanged.
+  with the installer; edits apply to the next share). Applications routed
+  to non-default output devices — virtual cables, Voicemeeter inputs,
+  per-app output routing — are captured as well. Window shares were
+  already per-application and are unchanged.
 
 ### Fixed
 

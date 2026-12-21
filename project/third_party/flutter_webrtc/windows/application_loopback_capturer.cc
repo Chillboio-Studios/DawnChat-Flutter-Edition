@@ -138,16 +138,62 @@ WAVEFORMATEX* GetDefaultRenderMixFormat() {
   return fmt;
 }
 
+// One-shot capability probe: can this machine activate process loopback at
+// all? Pre-2004 Windows 10 lacks the API entirely, and some virtual audio
+// drivers break activation system-wide — in both cases multi-process capture
+// can never work, and the caller must fall back rather than capture silence.
+// Activates EXCLUDE-self (harmless — captures everything EXCEPT nothing) and
+// releases the client immediately. Runs on a throwaway MTA worker because
+// activation is apartment-sensitive and the calling thread's COM state is
+// unknown.
+bool ProbeProcessLoopbackSupport() {
+  struct Result {
+    bool ok = false;
+  } result;
+  HANDLE done = CreateEvent(nullptr, FALSE, FALSE, nullptr);
+  std::thread worker([&result, done]() {
+    RoInitialize(RO_INIT_MULTITHREADED);
+    auto* handler = new ActivationCompletionHandler();
+
+    AUDIOCLIENT_ACTIVATION_PARAMS ap = {};
+    ap.ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK;
+    ap.ProcessLoopbackParams.TargetProcessId = GetCurrentProcessId();
+    ap.ProcessLoopbackParams.ProcessLoopbackMode =
+        PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE;
+
+    PROPVARIANT pv;
+    PropVariantInit(&pv);
+    pv.vt = VT_BLOB;
+    pv.blob.cbSize = sizeof(ap);
+    pv.blob.pBlobData = reinterpret_cast<BYTE*>(&ap);
+
+    IActivateAudioInterfaceAsyncOperation* async_op = nullptr;
+    HRESULT hr = ActivateAudioInterfaceAsync(
+        VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, __uuidof(IAudioClient), &pv,
+        handler, &async_op);
+    if (SUCCEEDED(hr)) {
+      WaitForSingleObject(handler->event_.get(), 1500);
+      if (async_op) async_op->Release();
+      if (SUCCEEDED(handler->activation_result_) && handler->client_) {
+        handler->client_->Release();
+        result.ok = true;
+      }
+    }
+    handler->Release();
+    RoUninitialize();
+    SetEvent(done);
+  });
+  WaitForSingleObject(done, 3000);
+  CloseHandle(done);
+  worker.join();
+  return result.ok;
+}
+
 }  // namespace
 
 // ---------------------------------------------------------------------------
 // Exclusion list
 // ---------------------------------------------------------------------------
-
-const std::set<std::wstring>& ApplicationLoopbackCapturer::ExclusionList() {
-  static const std::set<std::wstring> list = LoadExclusionList();
-  return list;
-}
 
 std::set<std::wstring> ApplicationLoopbackCapturer::LoadExclusionList() {
   // Built-in defaults: DawnChat itself plus the Voicemeeter/Voicemod mixer
@@ -209,62 +255,79 @@ std::wstring ApplicationLoopbackCapturer::ProcessExeName(DWORD pid) {
   return name;
 }
 
+// Enumerates audio sessions across ALL active render endpoints, not just the
+// default device. Per-app output routing (Windows sound settings, virtual
+// cables, Voicemeeter inputs) can send an application's audio to any endpoint,
+// and its session only enumerates on the endpoint it renders to — an app like
+// Spotify routed to a virtual cable is invisible on the default device.
+// Process-loopback capture itself is endpoint-independent (verified: a pid
+// rendering to a non-default endpoint captures fine), so discovery is the
+// only place endpoint routing matters.
 std::vector<DWORD> ApplicationLoopbackCapturer::EnumerateAudioSessionPids() {
   std::vector<DWORD> pids;
   IMMDeviceEnumerator* enumerator = nullptr;
-  IMMDevice* device = nullptr;
-  IAudioSessionManager2* manager = nullptr;
-  IAudioSessionEnumerator* session_enum = nullptr;
 
   HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr,
                                 CLSCTX_ALL, IID_PPV_ARGS(&enumerator));
   if (FAILED(hr)) return pids;
-  hr = enumerator->GetDefaultAudioEndpoint(eRender, eConsole, &device);
-  if (FAILED(hr)) {
+
+  IMMDeviceCollection* collection = nullptr;
+  hr = enumerator->EnumAudioEndpoints(eRender, DEVICE_STATE_ACTIVE, &collection);
+  if (FAILED(hr) || !collection) {
     enumerator->Release();
     return pids;
   }
-  hr = device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr,
-                        reinterpret_cast<void**>(&manager));
-  if (FAILED(hr)) {
-    device->Release();
-    enumerator->Release();
-    return pids;
-  }
-  hr = manager->GetSessionEnumerator(&session_enum);
-  if (FAILED(hr)) {
+
+  UINT endpoint_count = 0;
+  collection->GetCount(&endpoint_count);
+  for (UINT e = 0; e < endpoint_count; ++e) {
+    IMMDevice* device = nullptr;
+    if (FAILED(collection->Item(e, &device)) || !device) continue;
+
+    IAudioSessionManager2* manager = nullptr;
+    hr = device->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr,
+                          reinterpret_cast<void**>(&manager));
+    if (FAILED(hr) || !manager) {
+      device->Release();
+      continue;
+    }
+    IAudioSessionEnumerator* session_enum = nullptr;
+    hr = manager->GetSessionEnumerator(&session_enum);
+    if (FAILED(hr) || !session_enum) {
+      manager->Release();
+      device->Release();
+      continue;
+    }
+
+    int count = 0;
+    session_enum->GetCount(&count);
+    for (int i = 0; i < count; ++i) {
+      IAudioSessionControl* control = nullptr;
+      if (FAILED(session_enum->GetSession(i, &control)) || !control) continue;
+      IAudioSessionControl2* control2 = nullptr;
+      if (SUCCEEDED(control->QueryInterface(IID_PPV_ARGS(&control2))) &&
+          control2) {
+        DWORD pid = 0;
+        if (SUCCEEDED(control2->GetProcessId(&pid)) && pid != 0) {
+          AudioSessionState state = AudioSessionStateInactive;
+          control2->GetState(&state);
+          if (state != AudioSessionStateInactive) {
+            bool dup = false;
+            for (DWORD existing : pids) dup = dup || (existing == pid);
+            if (!dup) pids.push_back(pid);
+          }
+        }
+        control2->Release();
+      }
+      control->Release();
+    }
+
+    session_enum->Release();
     manager->Release();
     device->Release();
-    enumerator->Release();
-    return pids;
   }
 
-  int count = 0;
-  session_enum->GetCount(&count);
-  for (int i = 0; i < count; ++i) {
-    IAudioSessionControl* control = nullptr;
-    if (FAILED(session_enum->GetSession(i, &control)) || !control) continue;
-    IAudioSessionControl2* control2 = nullptr;
-    if (SUCCEEDED(control->QueryInterface(IID_PPV_ARGS(&control2))) &&
-        control2) {
-      DWORD pid = 0;
-      if (SUCCEEDED(control2->GetProcessId(&pid)) && pid != 0) {
-        AudioSessionState state = AudioSessionStateInactive;
-        control2->GetState(&state);
-        if (state != AudioSessionStateInactive) {
-          bool dup = false;
-          for (DWORD existing : pids) dup = dup || (existing == pid);
-          if (!dup) pids.push_back(pid);
-        }
-      }
-      control2->Release();
-    }
-    control->Release();
-  }
-
-  session_enum->Release();
-  manager->Release();
-  device->Release();
+  collection->Release();
   enumerator->Release();
   return pids;
 }
@@ -556,7 +619,9 @@ bool ApplicationLoopbackCapturer::ActivateSessionClient(DWORD pid,
     return false;
   }
 
-  WaitForSingleObject(handler->event_.get(), 2000);
+  // 750 ms bound: healthy activation completes in single-digit milliseconds,
+  // so a long wait only ever stretches a failure into a bigger mixing stall.
+  WaitForSingleObject(handler->event_.get(), 750);
   if (async_op) async_op->Release();
 
   if (FAILED(handler->activation_result_) || !handler->client_) {
@@ -599,6 +664,15 @@ bool ApplicationLoopbackCapturer::ActivateSessionClient(DWORD pid,
 }
 
 bool ApplicationLoopbackCapturer::StartMultiCapture() {
+  // Capability probe first: if the OS refuses process-loopback activation
+  // outright, no amount of retrying per-session will ever capture anything —
+  // fail fast so the caller falls back to single-client capture.
+  if (!ProbeProcessLoopbackSupport()) {
+    std::cerr << "[LoopbackCapturer] Process loopback unsupported on this "
+                 "system — multi-process capture disabled.\n";
+    return false;
+  }
+
   mix_format_ = GetDefaultRenderMixFormat();
   if (!mix_format_) return false;
 
@@ -622,18 +696,22 @@ bool ApplicationLoopbackCapturer::StartMultiCapture() {
   ring_read_frame_ = 0;
   ring_frames_avail_ = 0;
 
+  // Snapshot the exclusion list fresh for this share — file edits apply to
+  // the next share without restarting the app.
+  exclusions_ = LoadExclusionList();
+  activation_failures_.clear();
+
   // Initial session activation happens on a one-shot MTA worker so Start()
   // stays off the calling thread's COM apartment.
   int attempted = 0;
   int activated = 0;
   std::thread worker([this, &attempted, &activated]() {
     RoInitialize(RO_INIT_MULTITHREADED);
-    const auto& exclusions = ExclusionList();
     const DWORD self = GetCurrentProcessId();
 
     for (DWORD pid : EnumerateAudioSessionPids()) {
       if (pid == self) continue;
-      if (exclusions.count(ProcessExeName(pid)) != 0) continue;
+      if (exclusions_.count(ProcessExeName(pid)) != 0) continue;
 
       ++attempted;
       auto entry = std::make_unique<SessionCapture>();
@@ -658,6 +736,12 @@ bool ApplicationLoopbackCapturer::StartMultiCapture() {
               << " process-loopback activations refused by the OS.\n";
     return false;
   }
+
+  std::cerr << "[LoopbackCapturer] Multi-process capture started: " << activated
+            << "/" << attempted << " sessions activated initially, mix "
+            << cached_sample_rate_ << " Hz, " << multi_in_channels_ << " ch, "
+            << multi_bits_ << " bits, float=" << (multi_is_float_ ? 1 : 0)
+            << ".\n";
 
   running_ = true;
   capture_thread_ =
@@ -747,11 +831,18 @@ void ApplicationLoopbackCapturer::CaptureThreadMulti() {
   DWORD task_index = 0;
   HANDLE task = AvSetMmThreadCharacteristicsW(L"Audio", &task_index);
 
-  const auto& exclusions = ExclusionList();
   const int sample_rate = cached_sample_rate_;
   const auto start = std::chrono::steady_clock::now();
   int64_t produced_frames = 0;
   int refresh_counter = 0;
+  // Diagnostics: peak mixed amplitude since last report, reported every 5 s.
+  float diag_peak = 0.0f;
+  int diag_ticks = 0;
+
+  // Scratch buffer for one pass of mixed frames — batching avoids taking
+  // both mutexes per frame (thousands of times a second at 48 kHz).
+  std::vector<int16_t> mix_batch;
+  mix_batch.reserve(static_cast<size_t>(sample_rate) / 10);
 
   while (running_) {
     // Refresh session membership every ~1.5 s (300 * 5 ms): pick up
@@ -776,40 +867,71 @@ void ApplicationLoopbackCapturer::CaptureThreadMulti() {
         }
       }
 
+      const auto now_tp = std::chrono::steady_clock::now();
       for (DWORD pid : live) {
         if (pid == GetCurrentProcessId()) continue;
-        if (exclusions.count(ProcessExeName(pid)) != 0) continue;
+        if (exclusions_.count(ProcessExeName(pid)) != 0) continue;
         bool known = false;
         for (const auto& s : sessions_) known = known || (s->pid == pid);
         if (known) continue;
 
+        // Backoff: a pid whose activation failed is retried at most every
+        // 30 s. Without this, a process that refuses activation (protected
+        // audio paths, suspended apps) stalls this thread for up to a full
+        // second on every refresh pass — a recurring loud glitch in the share.
+        bool backed_off = false;
+        for (auto it = activation_failures_.begin();
+             it != activation_failures_.end();) {
+          if (now_tp - it->second > std::chrono::seconds(30)) {
+            it = activation_failures_.erase(it);
+            continue;
+          }
+          if (it->first == pid) backed_off = true;
+          ++it;
+        }
+        if (backed_off) continue;
+
         auto entry = std::make_unique<SessionCapture>();
         if (ActivateSessionClient(pid, *entry)) {
           sessions_.push_back(std::move(entry));
+        } else {
+          activation_failures_.emplace_back(pid, now_tp);
         }
       }
     }
 
-    // Drain every session's pending WASAPI packets into its float ring.
-    {
-      std::lock_guard<std::mutex> lock(sessions_mutex_);
-      for (auto& s : sessions_) DrainSession(*s);
-    }
-
     // Mix on a wall-clock schedule: all session streams share the audio
-    // engine clock, so output cadence tracks elapsed time exactly.
+    // engine clock, so output cadence tracks elapsed time exactly. Drain and
+    // mix under one sessions_mutex_ hold — the only other contenders are the
+    // rare Stop()/refresh paths, so per-frame locking was pure overhead.
     const auto now = std::chrono::steady_clock::now();
     const int64_t elapsed_frames =
         std::chrono::duration_cast<std::chrono::microseconds>(now - start)
             .count() *
         sample_rate / 1000000;
     int64_t due = elapsed_frames - produced_frames;
-    if (due > sample_rate / 10) due = sample_rate / 10;  // 100 ms catch-up cap
 
-    for (int64_t i = 0; i < due; ++i) {
-      float mix_l = 0.0f, mix_r = 0.0f;
-      {
-        std::lock_guard<std::mutex> lock(sessions_mutex_);
+    // Resync after large stalls (activation waits, system hiccups): bursting
+    // the backlog would overflow the feeder ring and force it to drop audio
+    // anyway, so skip forward instead — one clean glitch instead of seconds
+    // of degraded audio.
+    if (due > sample_rate / 10) {  // > 100 ms behind
+      due = sample_rate / 100;     // produce just this pass's 10 ms
+      produced_frames = elapsed_frames - due;
+      std::lock_guard<std::mutex> lock(sessions_mutex_);
+      for (auto& s : sessions_) {
+        s->read_frame = s->write_frame;
+        s->avail_frames = 0;
+      }
+    }
+
+    mix_batch.clear();
+    {
+      std::lock_guard<std::mutex> lock(sessions_mutex_);
+      for (auto& s : sessions_) DrainSession(*s);
+
+      for (int64_t i = 0; i < due; ++i) {
+        float mix_l = 0.0f, mix_r = 0.0f;
         for (auto& s : sessions_) {
           if (s->avail_frames == 0) continue;
           mix_l += s->ring[s->read_frame * 2];
@@ -817,21 +939,37 @@ void ApplicationLoopbackCapturer::CaptureThreadMulti() {
           s->read_frame = (s->read_frame + 1) % s->capacity_frames;
           --s->avail_frames;
         }
-      }
 
-      if (mix_l > 1.0f) mix_l = 1.0f;
-      if (mix_l < -1.0f) mix_l = -1.0f;
-      if (mix_r > 1.0f) mix_r = 1.0f;
-      if (mix_r < -1.0f) mix_r = -1.0f;
+        if (mix_l > 1.0f) mix_l = 1.0f;
+        if (mix_l < -1.0f) mix_l = -1.0f;
+        if (mix_r > 1.0f) mix_r = 1.0f;
+        if (mix_r < -1.0f) mix_r = -1.0f;
 
-      const float mono = (mix_l + mix_r) * 0.5f;
-      const int16_t v = static_cast<int16_t>(mono * 32767.0f);
-      {
-        std::lock_guard<std::mutex> ring_lock(ring_mutex_);
-        PushRingFrame(v);
+        const float mono = (mix_l + mix_r) * 0.5f;
+        const float amag = mono < 0.0f ? -mono : mono;
+        if (amag > diag_peak) diag_peak = amag;
+        mix_batch.push_back(static_cast<int16_t>(mono * 32767.0f));
       }
     }
+
+    if (!mix_batch.empty()) {
+      std::lock_guard<std::mutex> ring_lock(ring_mutex_);
+      for (const int16_t v : mix_batch) PushRingFrame(v);
+    }
     produced_frames += due;
+
+    if (++diag_ticks >= 1000) {  // ~5 s at 5 ms per tick
+      diag_ticks = 0;
+      size_t nsess = 0;
+      {
+        std::lock_guard<std::mutex> lock(sessions_mutex_);
+        nsess = sessions_.size();
+      }
+      std::cerr << "[LoopbackCapturer] multi stats: sessions=" << nsess
+                << " produced=" << produced_frames
+                << " peak=" << diag_peak << "\n";
+      diag_peak = 0.0f;
+    }
 
     Sleep(5);
   }
@@ -1077,6 +1215,15 @@ void ApplicationLoopbackCapturer::FeederThread() {
       source_->CaptureFrame(feed.data(), /*bits_per_sample=*/16,
                             sample_rate, out_channels, frames_per_10ms);
       total_frames_del += static_cast<int64_t>(frames_per_10ms);
+    }
+
+    if (tick_count % 500 == 499) {  // every ~5 s
+      std::cerr << "[LoopbackCapturer] feeder stats: delivered="
+                << total_frames_del << " silent_ticks=" << w_silence
+                << " drain=" << w_drain << " partial=" << w_partial
+                << " drift_skips=" << w_drift_skips
+                << " cap_drops=" << w_cap_drops
+                << " source=" << (source_ ? "set" : "NULL") << "\n";
     }
   }
 
