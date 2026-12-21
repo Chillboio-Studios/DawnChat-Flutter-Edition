@@ -20,7 +20,10 @@ Future<void> detectDevice() async {
     final info = await DeviceInfoPlugin().androidInfo;
     final haystack = '${info.manufacturer} ${info.brand} ${info.model}'
         .toLowerCase();
-    isMetaQuest = haystack.contains('oculus') || haystack.contains('quest');
+    isMetaQuest =
+        haystack.contains('oculus') ||
+        haystack.contains('quest') ||
+        haystack.contains('meta');
   } catch (_) {
     // Detection is best-effort: a failed query shows the donations UI,
     // which is the correct default everywhere except Quest review.
