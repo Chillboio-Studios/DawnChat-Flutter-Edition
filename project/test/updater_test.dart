@@ -32,6 +32,7 @@ void main() {
 
     test('strips leading v and build metadata', () {
       expect(compareVersions('v1.2.0', '1.2.0'), 0);
+      expect(compareVersions('V1.2.0', '1.2.0'), 0);
       expect(compareVersions('1.2.0+5', '1.2.0'), 0);
       expect(compareVersions('v1.2.1', '1.2.0'), greaterThan(0));
     });
@@ -79,6 +80,17 @@ void main() {
     test('empty inputs never update', () {
       expect(edgeUpdateAvailable('', 'abc'), isFalse);
       expect(edgeUpdateAvailable('abc', ''), isFalse);
+    });
+
+    test('case-insensitive sha matching and branch-name guard', () {
+      expect(
+        edgeUpdateAvailable('ABCDEF1234567890', 'abcdef1234567890'),
+        isFalse,
+      );
+      expect(
+        edgeUpdateAvailable('bleeding', 'abcdef1234567890'),
+        isFalse,
+      );
     });
   });
 

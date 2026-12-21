@@ -68,7 +68,7 @@ enum UpdateStatus {
 /// Non-numeric segments compare as zero; missing segments are zero.
 int compareVersions(String a, String b) {
   List<int> parts(String v) {
-    final clean = v.startsWith('v') ? v.substring(1) : v;
+    final clean = v.trim().replaceFirst(RegExp(r'^[vV]'), '');
     final core = clean.split('+').first.split('-').first;
     final segs = core.split('.');
     final out = <int>[];
@@ -156,8 +156,13 @@ bool stableUpdateAvailable(String releaseTag, String localVersion) {
 /// different from this one. Shas are unordered, so any mismatch is treated
 /// as an update — edge users always move with the branch tip.
 bool edgeUpdateAvailable(String targetCommit, String localSha) {
-  if (targetCommit.isEmpty || localSha.isEmpty) return false;
-  return !targetCommit.startsWith(localSha) && !localSha.startsWith(targetCommit);
+  final target = targetCommit.trim().toLowerCase();
+  final local = localSha.trim().toLowerCase();
+  if (target.isEmpty || local.isEmpty) return false;
+  // A branch name (e.g. "bleeding") in target_commitish is not a commit SHA
+  // and would never match localSha, causing an infinite update loop.
+  if (!RegExp(r'^[0-9a-f]{7,40}$').hasMatch(target)) return false;
+  return !target.startsWith(local) && !local.startsWith(target);
 }
 
 class DesktopUpdater extends ChangeNotifier {

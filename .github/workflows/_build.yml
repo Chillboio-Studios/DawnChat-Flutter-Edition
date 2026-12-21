@@ -476,7 +476,12 @@ jobs:
         with:
           workspaces: project/rust
       - name: Set unique build number
-        run: echo "BUILD_NUMBER=$(( $(date +%s) / 60 ))" >> "$GITHUB_ENV"
+        # windows-latest defaults to pwsh, where bash $(( ... )) and $GITHUB_ENV
+        # silently leave BUILD_NUMBER empty — causing `flutter build windows` to
+        # receive `--build-number=` and fall back to version 1.0.0. Use bash and
+        # github.run_number (fits in Windows VS_VERSION_INFO uint16 0..65535).
+        shell: bash
+        run: echo "BUILD_NUMBER=${{ github.run_number }}" >> "$GITHUB_ENV"
       # On releases, the version input becomes the app version (versionName /
       # CFBundleShortVersionString); --build-number still supplies the +N.
       - name: Set app version from release input
