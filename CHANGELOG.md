@@ -17,6 +17,14 @@ Versions follow the stable release tags; edge builds are not listed.
   framework captures action-button state once at construction, so the
   acknowledge button stayed disabled no matter what was checked. The
   popup is now a self-contained dialog that manages its own state.
+- **Admin policy page went blank whenever changes existed.** The
+  published-changes list was embedded inside the page's own scroll view,
+  where its expanding layout is illegal — layout failed on every frame,
+  and release builds rendered nothing below the publish form (loading,
+  error and empty states were unaffected, which is why it only ever
+  appeared "empty" once changes existed). The rows now render directly
+  in the page's scroll view, and a widget regression test covers all
+  four states.
 
 ### Voice & screenshare overhaul
 

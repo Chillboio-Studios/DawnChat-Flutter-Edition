@@ -146,22 +146,22 @@ class PolicyViewState extends State<PolicyView> {
                 const Center(child: CircularProgressIndicator())
               else if (changes.isEmpty)
                 adminEmptyOrError(null, false, tr('No policy changes published.'))
-              else
-                AdminListScaffold(
-                  children: [
-                    for (final c in changes)
-                      CategoryButton(
-                        icon: const Icon(Icons.gavel_outlined),
-                        title: Text('${c['description']}'),
-                        description: Text(
-                          '${c['url']}'
-                          ' • ${(c['created_time'] as String? ?? '').split('T').first}',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                  ],
-                ),
+              // Rows are plain children of the page's own scroll view —
+              // AdminListScaffold expands an inner ListView and is only valid
+              // as a full-height page body, never nested inside a ListView.
+              else ...[
+                for (final c in changes)
+                  CategoryButton(
+                    icon: const Icon(Icons.gavel_outlined),
+                    title: Text('${c['description']}'),
+                    description: Text(
+                      '${c['url']}'
+                      ' • ${(c['created_time'] as String? ?? '').split('T').first}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
             ],
           ),
         ),
