@@ -1,0 +1,179 @@
+# Changelog
+
+All notable changes to the DawnChat Flutter client are documented here.
+Versions follow the stable release tags; edge builds are not listed.
+
+## [2.0.6] — Unreleased
+
+### Fixed
+
+- **New-user registration was impossible.** The client connected the
+  realtime gateway the moment a login happened — before the user profile
+  exists — and the gateway's (correct) `InvalidSession` rejection was
+  treated as session death, triggering an automatic logout mid-onboarding.
+  The websocket is now deferred until the profile exists and connects
+  immediately after onboarding completes.
+- **Policy-changes popup could never be acknowledged.** The dialog
+  framework captures action-button state once at construction, so the
+  acknowledge button stayed disabled no matter what was checked. The
+  popup is now a self-contained dialog that manages its own state.
+
+### Voice & screenshare overhaul
+
+- **Voice and video settings apply live.** Input/output device switching,
+  echo cancellation, auto gain control and noise suppression now restart
+  the affected tracks in place — no more rejoining the call for changes
+  to take effect.
+- **Screenshare no longer echoes the call back on web.** Browser screen
+  captures include the full system mix — including the call itself.
+  Captures now apply the `restrictOwnAudio` constraint (Chrome 141+),
+  which strips the capturing tab's own audio. Windows native captures
+  already excluded the app.
+- **Mid-share controls.** Clicking the share button while sharing now
+  opens a control panel instead of stopping outright: stop sharing,
+  toggle share audio, change quality, or switch the shared source — all
+  without leaving the call.
+- **New screen/window picker.** The stock white dialog is replaced with
+  a themed picker that lists screens *and individual windows* together
+  with live thumbnails.
+- **Watch-stream opt-in.** Screen shares no longer auto-subscribe for
+  every call member — a major bandwidth saving. Tiles show a "Watch
+  Stream" prompt; start and stop watching from the tile or the
+  right-click menu. Voice audio is unaffected.
+
+## [2.0.5] — 2026-12-21
+
+### Added
+
+- **Administrator permission** for roles: members escalate to every
+  permission server-wide, immune to channel overrides. The role editor
+  is now binary switches (granted/neutral), matching the backend model.
+- **Admin panel redesigned** as a Zammad-style three-pane helpdesk with
+  live badges and a split reports view.
+- Session list shows friendly platform names (channel + platform) with
+  matching platform icons.
+- Web now shows an instant HTML/CSS loading screen while the app bundle
+  downloads and boots.
+
+### Performance
+
+- Major cold-start optimization pass: theme rebuild reduction, avatar
+  decode caching, settings persistence batching.
+- Eliminated main-thread image-decode freezes; reuse of HTTP connections
+  and native text decoding on web.
+- Member sidebar now builds lazily.
+- Looping GIFs are cached locally/in blob URLs — repeats never
+  re-download, and playing GIFs survive cache eviction.
+
+### Fixed
+
+- Updater: update popup can be dismissed mid-download, already-staged
+  updates prompt correctly, single-file AppImages can self-update,
+  symlink-attack hardening, zero-CGO native progress UI, and the legacy
+  robocopy updater path removed.
+- Image cropper keeps aspect ratio and accounts for dialog insets.
+- Failed icons/images auto-retry; missing active-supporter badge and
+  misaligned no-banner server headers corrected.
+- SVGs recovered from cache no longer stick on the fallback render.
+- Interrupted logouts no longer leave orphaned account data behind.
+- Attachment fullscreen/download links carry the real filename, skipping
+  a redirect round trip.
+
+## [2.0.3] — 2026-12-21
+
+### Fixed
+
+- Updater rewritten again: in-binary Go archive extraction with zero
+  external tool dependencies, correct version stamping.
+- macOS updater helper is now signed with sandbox entitlements before
+  the app bundle is sealed.
+- Web docker images carry the release version stamp.
+
+## [2.0.1] — 2026-12-20
+
+### Fixed
+
+- **Updater incident.** The shell-script swapper implementation destroyed
+  user files on a real machine, including parent-directory contents.
+  The updater was hard-disabled and rewritten as a standalone Go binary
+  driven by a validated job file: copy-only apply with no recursive-delete
+  primitive for the install tree at all — the accident is unexpressible
+  in the new design. **If you are on v2.0.0, do not use its built-in
+  updater; install v2.0.1+ manually.**
+
+## [2.0.0] — 2026-12-20
+
+The parity release: the client was ported wholesale onto the Go backend
+and brought to feature parity with the reference client, alongside a
+large platform-polish wave. Roughly 120 changes — highlights below.
+
+### Added
+
+- **Multi-account support** — add and switch between accounts with fully
+  isolated per-account sessions, drafts and settings.
+- **Native Discover directory** — browse and join public servers through
+  the first-party Discover API.
+- **Backend-synced notification settings** with per-channel timed mutes.
+- **View-as-role preview** for server admins, with read-only enforcement
+  and correct role-rank maths.
+- **Unread catch-up deck** and jump-to-unread callout.
+- **Persistent drafts list** across all channels.
+- **Configurable navigation keybinds** (quick switcher and friends).
+- Desktop hover user cards and scoped custom theme colors.
+- Mobile platform wave: bottom-tab navigation, tablet drawer layout,
+  reaction details sheet, emoji info sheets, member list and webhook
+  sheets, profile mutuals, mobile link info sheet.
+- **Android share target** — share images and files straight into chats.
+- Fullscreen incoming-call surface with picture-in-picture tap-to-expand.
+- Discord rich presence on desktop.
+- Desktop unread badges, single-instance enforcement and deep-link
+  forwarding.
+- Official and Verified server badges.
+- Advanced diagnostics surface.
+- App-wide font scaling.
+- Desktop self-updater for Windows, macOS and Linux.
+
+### Changed
+
+- Upstream parity port wave: permissions UI, voice, quick switcher,
+  message sync and moderation tooling aligned with the reference client.
+- Role hierarchy is now enforced throughout server settings.
+- Admin audit feeds consolidated behind one endpoint; badge/permission
+  editors no longer drop cleared keys.
+- Emoji asset hosts derive from the connected instance.
+- Messages preserve blank lines and edge whitespace end-to-end.
+- Live message cache growth is bounded.
+- Voice participant cards constrained to modal bounds.
+- Codebase hygiene: `flutter analyze` runs at zero issues and
+  dependencies moved to their resolvable ceiling.
+
+### Fixed
+
+- Account-switch and window-resize crashes when opening settings.
+- Duplicate messages when gateway/embed events raced the HTTP response.
+- Draft loss during the account-switch null-scope window.
+- Deceptive-link comparison now normalizes both sides.
+- Individual session revocation requires the MFA ticket.
+- Links in rich text are clickable with correct cursor feedback.
+- User, server and channel settings pages are responsive on narrow
+  viewports.
+- Incoming-call overlay no longer appears when already in that call.
+- Create-server follow-up dialog opens reliably after the chooser modal.
+- Browser context menu no longer hijacks right-clicks on web.
+- iOS build fixed for SDK 27+; Linux NVIDIA/Wayland bottom-left rendering
+  offset fixed via Flutter 3.50.3.
+- Donation surfaces hidden on Meta Quest for store compliance.
+- Wordmark renders correctly on web.
+
+## [0.0.6] — 2026-11-26
+
+### Changed
+
+- **Killed the Rust bridge.** The `flutter_rust_bridge` native stack is
+  gone and the client is pure Dart end to end — no native toolchain
+  required to build.
+- Transport reimplemented in Dart (`package:http` + `WebSocketChannel`)
+  on every platform.
+- The web-push client (autopush) ported to pure Dart, including RFC 8291
+  payload decryption (P-256 ECDH, HKDF-SHA256, AES-128-GCM). Existing
+  subscriptions carry over unchanged.
