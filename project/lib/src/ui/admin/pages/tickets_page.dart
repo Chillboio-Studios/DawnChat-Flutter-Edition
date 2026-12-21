@@ -111,7 +111,9 @@ class TicketsViewState extends State<TicketsView> {
     try {
       final res = await context.read<ClientStore>().api.get(
         '/admin/tickets',
-        query: {'limit': '250'},
+        // limit=0 is uncapped server-side: a bounded window silently drops
+        // older open tickets out of every queue.
+        query: {'limit': '0'},
       ) as List;
       final list = res
           .map((e) => (e as Map).cast<String, dynamic>())
@@ -169,6 +171,9 @@ class TicketsViewState extends State<TicketsView> {
       _loadingDetail = true;
       _editingSubject = false;
       _showSnapshots = false;
+      // An unsent reply/note belongs to the previous ticket — never carry it
+      // into the next one where it would be posted to the wrong record.
+      _replyCtrl.clear();
     });
     final store = context.read<ClientStore>();
     try {
@@ -185,21 +190,57 @@ class TicketsViewState extends State<TicketsView> {
   }
 
   void _applyActiveTicket(Map<String, dynamic> full) {
+    // When this apply is a refresh of the ticket already on screen (a partial
+    // save or background reload), unsaved scratchpad/subject edits must
+    // survive — overwriting them discards work the agent never chose to lose.
+    final prev = _activeTicket;
+    final sameTicket = prev != null && '${prev['_id']}' == '${full['_id']}';
+    final newSubject = '${full['subject'] ?? ''}';
+    final newNotes = '${full['staff_notes'] ?? ''}';
+    final prevNotes = prev == null ? '' : '${prev['staff_notes'] ?? ''}';
+    final prevSubject = prev == null ? '' : '${prev['subject'] ?? ''}';
+    final notesEdited = sameTicket && _notesCtrl.text != prevNotes;
+    final subjectEdited = sameTicket && _subjectCtrl.text != prevSubject;
     setState(() {
       _activeTicket = full;
       _loadingDetail = false;
       _draftStatus = '${full['status'] ?? 'open'}';
       _draftPriority = '${full['priority'] ?? 'normal'}';
       _draftAssignedTo = '${full['assigned_to'] ?? ''}';
-      _subjectCtrl.text = '${full['subject'] ?? ''}';
-      _notesCtrl.text = '${full['staff_notes'] ?? ''}';
-      _editingSubject = false;
+      if (!subjectEdited) _subjectCtrl.text = newSubject;
+      if (!notesEdited) _notesCtrl.text = newNotes;
+      if (!sameTicket || _subjectCtrl.text == newSubject) {
+        _editingSubject = false;
+      }
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_threadScroll.hasClients) {
         _threadScroll.jumpTo(_threadScroll.position.maxScrollExtent);
       }
     });
+  }
+
+  /// Only the properties the agent actually changed — replying or saving one
+  /// field must never reassert stale copies of the others (a concurrent
+  /// reassignment would otherwise be silently reverted).
+  Map<String, dynamic> _changedProps() {
+    final t = _activeTicket;
+    if (t == null) return const {};
+    final out = <String, dynamic>{};
+    if (_draftStatus != '${t['status'] ?? 'open'}') out['status'] = _draftStatus;
+    if (_draftPriority != '${t['priority'] ?? 'normal'}') {
+      out['priority'] = _draftPriority;
+    }
+    if (_draftAssignedTo != '${t['assigned_to'] ?? ''}') {
+      out['assigned_to'] = _draftAssignedTo;
+    }
+    if (_subjectCtrl.text.trim() != '${t['subject'] ?? ''}'.trim()) {
+      out['subject'] = _subjectCtrl.text.trim();
+    }
+    if (_notesCtrl.text != '${t['staff_notes'] ?? ''}') {
+      out['staff_notes'] = _notesCtrl.text;
+    }
+    return out;
   }
 
   bool get _hasPropertyChanges {
@@ -218,7 +259,10 @@ class TicketsViewState extends State<TicketsView> {
     bool clearReply = false,
   }) async {
     final id = _selectedId;
-    if (id == null || _saving) return;
+    // Writes are disabled while the workspace is switching tickets: the
+    // visible fields still describe the previous ticket, so saving now
+    // would push them onto the wrong record.
+    if (id == null || _saving || _loadingDetail) return;
     setState(() => _saving = true);
     try {
       final updated = await context.read<ClientStore>().api.patch(
@@ -226,6 +270,12 @@ class TicketsViewState extends State<TicketsView> {
         body,
       ) as Map;
       if (!mounted) return;
+      if (_selectedId != id) {
+        // The agent switched tickets mid-save — discard the response instead
+        // of restoring the previous ticket's workspace over the new one.
+        setState(() => _saving = false);
+        return;
+      }
       final full = updated.cast<String, dynamic>();
       // Preserve embedded report/snapshots if PATCH response omitted them.
       if (full['report'] == null && _activeTicket?['report'] != null) {
@@ -251,12 +301,8 @@ class TicketsViewState extends State<TicketsView> {
     final text = _replyCtrl.text.trim();
     if (text.isEmpty && overrideStatus == null && !_hasPropertyChanges) return;
     final body = <String, dynamic>{
-      'status': overrideStatus ?? _draftStatus,
-      'priority': _draftPriority,
-      'assigned_to': _draftAssignedTo,
-      if (_subjectCtrl.text.trim().isNotEmpty)
-        'subject': _subjectCtrl.text.trim(),
-      'staff_notes': _notesCtrl.text,
+      ..._changedProps(),
+      'status': ?overrideStatus,
       if (text.isNotEmpty) 'message': text,
       if (text.isNotEmpty && _internalMode) 'internal': true,
     };
@@ -381,7 +427,8 @@ class TicketsViewState extends State<TicketsView> {
           onPressed: () async {
             if (userCtrl.text.trim().isEmpty ||
                 subjectCtrl.text.trim().isEmpty) {
-              return tr('User ID and subject are required.');
+              showSnack(context, tr('User ID and subject are required.'));
+              return false;
             }
             try {
               final res = await context.read<ClientStore>().api.post(
@@ -396,9 +443,10 @@ class TicketsViewState extends State<TicketsView> {
                 },
               ) as Map;
               _pendingFocusId = '${res['_id']}';
-              return null;
+              return true;
             } catch (e) {
-              return errorText(e);
+              if (mounted) showSnack(context, errorText(e));
+              return false;
             }
           },
         ),
@@ -543,14 +591,23 @@ class TicketsViewState extends State<TicketsView> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.8,
-        minChildSize: 0.5,
-        maxChildSize: 0.95,
-        builder: (_, sc) => SingleChildScrollView(
-          controller: sc,
-          child: _buildInspectorPane(ctx.cs, inSheet: true),
+      builder: (ctx) => StatefulBuilder(
+        // The sheet has its own element tree — page setState alone never
+        // rebuilds it, which left Update Ticket disabled after edits. Inspector
+        // mutations are routed back through sheetSetState via onMutate.
+        builder: (ctx, sheetSetState) => DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.8,
+          minChildSize: 0.5,
+          maxChildSize: 0.95,
+          builder: (_, sc) => SingleChildScrollView(
+            controller: sc,
+            child: _buildInspectorPane(
+              ctx.cs,
+              inSheet: true,
+              onMutate: sheetSetState,
+            ),
+          ),
         ),
       ),
     );
@@ -873,7 +930,11 @@ class TicketsViewState extends State<TicketsView> {
       );
     }
 
-    if (_loadingDetail && _activeTicket == null) {
+    if (_loadingDetail &&
+        (_activeTicket == null || '${_activeTicket?['_id']}' != _selectedId)) {
+      // The workspace on screen belongs to the previous ticket — rendering
+      // it editable while the next one loads invites saves onto the wrong
+      // record, so show a plain loader instead.
       return const Center(child: CircularProgressIndicator());
     }
 
@@ -1469,12 +1530,24 @@ class TicketsViewState extends State<TicketsView> {
     );
   }
 
-  Widget _buildInspectorPane(ColorScheme cs, {required bool inSheet}) {
+  Widget _buildInspectorPane(
+    ColorScheme cs, {
+    required bool inSheet,
+    void Function(void Function())? onMutate,
+  }) {
     final store = context.watch<ClientStore>();
     final canManage = store.canAdmin(ClientStore.adminManageReports);
     final canModerate = store.canAdmin(ClientStore.adminEditUsers);
     final t = _activeTicket;
     if (t == null) return const SizedBox.shrink();
+
+    // Applies the mutation to page state and, when rendered inside the modal
+    // sheet, rebuilds the sheet too so dependent controls (the save button's
+    // enabled state) re-evaluate immediately.
+    void mutate(void Function() fn) {
+      setState(fn);
+      onMutate?.call(() {});
+    }
 
     final involved = _involvedUsers(t);
 
@@ -1536,7 +1609,7 @@ class TicketsViewState extends State<TicketsView> {
               ('resolved', 'Resolved'),
               ('closed', 'Closed'),
             ],
-            onChanged: (v) => setState(() => _draftStatus = v),
+            onChanged: (v) => mutate(() => _draftStatus = v),
           ),
           const SizedBox(height: Gap.sm),
           _inspectorLabel(cs, 'Priority'),
@@ -1551,7 +1624,7 @@ class TicketsViewState extends State<TicketsView> {
               ('high', 'High'),
               ('urgent', 'Urgent'),
             ],
-            onChanged: (v) => setState(() => _draftPriority = v),
+            onChanged: (v) => mutate(() => _draftPriority = v),
           ),
           const SizedBox(height: Gap.sm),
           _inspectorLabel(cs, 'Owner / Assignee'),
@@ -1564,7 +1637,7 @@ class TicketsViewState extends State<TicketsView> {
               ('', tr('Unassigned')),
               for (final e in staffMap.entries) (e.key, e.value),
             ],
-            onChanged: (v) => setState(() => _draftAssignedTo = v),
+            onChanged: (v) => mutate(() => _draftAssignedTo = v),
           ),
           if (canManage) ...[
             const SizedBox(height: 6),
@@ -1575,13 +1648,13 @@ class TicketsViewState extends State<TicketsView> {
                   ActionChip(
                     visualDensity: VisualDensity.compact,
                     label: Text(tr('Assign to me')),
-                    onPressed: () => setState(() => _draftAssignedTo = meId),
+                    onPressed: () => mutate(() => _draftAssignedTo = meId),
                   ),
                 if (_draftAssignedTo.isNotEmpty)
                   ActionChip(
                     visualDensity: VisualDensity.compact,
                     label: Text(tr('Unassign')),
-                    onPressed: () => setState(() => _draftAssignedTo = ''),
+                    onPressed: () => mutate(() => _draftAssignedTo = ''),
                   ),
               ],
             ),
@@ -1595,7 +1668,7 @@ class TicketsViewState extends State<TicketsView> {
             minLines: 3,
             maxLines: 5,
             maxLength: 5000,
-            onChanged: (_) => setState(() {}),
+            onChanged: (_) => mutate(() {}),
             style: const TextStyle(fontSize: 12),
             decoration: InputDecoration(
               counterText: '',
@@ -1614,12 +1687,10 @@ class TicketsViewState extends State<TicketsView> {
               child: FilledButton(
                 onPressed: _saving || !_hasPropertyChanges
                     ? null
-                    : () => _patchActive({
-                        'status': _draftStatus,
-                        'priority': _draftPriority,
-                        'assigned_to': _draftAssignedTo,
-                        'staff_notes': _notesCtrl.text,
-                      }, toast: 'Ticket properties saved.'),
+                    : () => _patchActive(
+                        _changedProps(),
+                        toast: 'Ticket properties saved.',
+                      ),
                 child: Text(tr('Update Ticket')),
               ),
             ),

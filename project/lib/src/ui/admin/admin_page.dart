@@ -150,7 +150,10 @@ final List<({String? group, List<_Section> sections})> _navGroups = [
         title: 'Lookup',
         icon: Icons.search_outlined,
         visible: (s) => s.canAdmin(ClientStore.adminViewUsers),
-        build: (qp) => LookupView(initialId: qp['id']),
+        build: (qp) => LookupView(
+          key: ValueKey('lookup-${qp['id'] ?? ''}'),
+          initialId: qp['id'],
+        ),
       ),
     ],
   ),

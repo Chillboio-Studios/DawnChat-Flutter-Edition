@@ -54,7 +54,9 @@ class ReportsViewState extends State<ReportsView> {
     try {
       final res = await context.read<ClientStore>().api.get(
         '/admin/reports',
-        query: {'limit': '250'},
+        // limit=0 is the backend's unlimited sentinel: a bounded window
+        // silently drops older open work out of every status queue.
+        query: {'limit': '0'},
       ) as List;
       final list = res
           .map((e) => (e as Map).cast<String, dynamic>())

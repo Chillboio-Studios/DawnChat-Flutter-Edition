@@ -104,7 +104,10 @@ List<Map<String, dynamic>> filterHelpdeskTickets(
   String priority = '',
   String query = '',
 }) {
-  final q = query.trim().toLowerCase();
+  // Agents paste the displayed '#xxxxxxxx' form — the '#' is decoration
+  // and the short id is the tail of the real id, so substring matching
+  // works once the prefix is stripped.
+  final q = query.trim().replaceFirst(RegExp(r'^#+'), '').toLowerCase();
   return tickets.where((t) {
     if (!ticketMatchesQueue(t, queue, currentUserId: currentUserId)) {
       return false;

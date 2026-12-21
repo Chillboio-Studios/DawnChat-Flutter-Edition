@@ -76,6 +76,25 @@ void main() {
     expect(empty, isEmpty);
   });
 
+  test('filterHelpdeskTickets accepts the displayed #-prefixed ticket id', () {
+    // The list renders ids as '#<tail>'; agents search what they see.
+    final hashless = filterHelpdeskTickets(
+      sampleTickets,
+      queue: TicketQueue.all,
+      currentUserId: 'staff_me',
+      query: '#t1',
+    );
+    expect(hashless.map((t) => t['_id']).toList(), ['t1']);
+
+    final bare = filterHelpdeskTickets(
+      sampleTickets,
+      queue: TicketQueue.all,
+      currentUserId: 'staff_me',
+      query: 't1',
+    );
+    expect(bare.map((t) => t['_id']).toList(), ['t1']);
+  });
+
   test('formatAdminRelativeTime formats seconds, minutes, hours, days, and dates', () {
     final now = DateTime.utc(2026, 12, 21, 12, 0, 0);
     expect(
