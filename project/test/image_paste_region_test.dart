@@ -100,13 +100,20 @@ void main() {
       // Windows pasteboard hands images over through real file I/O, and
       // dart:io completions only land in a real-async zone — the entire
       // paste chain must run inside runAsync or the bytes never arrive.
+      // The arrival wait polls with an early exit: a single fixed delay was
+      // flaky under full-suite CPU load, where the write-then-read chain
+      // regularly outlived 100ms.
+      final pendingBefore = images.length + errors.length;
       await tester.runAsync(() async {
         await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
         await tester.sendKeyEvent(LogicalKeyboardKey.keyV);
         await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
         await tester.pump();
-        await Future<void>.delayed(const Duration(milliseconds: 100));
-        await tester.pump();
+        for (var i = 0; i < 20; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+          await tester.pump();
+          if (images.length + errors.length != pendingBefore) break;
+        }
       });
       await tester.pump();
       return;
