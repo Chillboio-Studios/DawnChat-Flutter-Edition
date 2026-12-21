@@ -7,6 +7,7 @@ import 'package:sentry_flutter/sentry_flutter.dart';
 
 import 'src/api/client_store.dart';
 import 'src/app.dart';
+import 'src/core/device.dart';
 import 'src/core/i18n.dart';
 import 'src/core/image_cache.dart';
 import 'src/core/memory_pressure.dart';
@@ -45,6 +46,7 @@ Future<void> _run(List<String> args) async {
   final settings = await SettingsStore.load();
   // Language pack and desktop integration both only need settings.
   await Future.wait<void>([
+    detectDevice(),
     I18n.load(settings.lang),
     if (isDesktop)
       DesktopIntegration.init(

@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../../api/client_store.dart';
 import '../../api/permissions.dart';
 import '../../core/css_colour.dart';
+import '../../core/device.dart';
 import '../../router.dart';
 import '../../state/settings_store.dart';
 import '../../theme/app_theme.dart';
@@ -551,7 +552,11 @@ ProfileCell? _badges(BuildContext context, ProfileData d) {
           children: [
             if (bits(_badgeFounder)) b('founder', 'DawnChat Founder'),
             if (bits(_badgeDeveloper)) b('developer', 'DawnChat Developer'),
-            if (bits(_badgeSupporter)) b('supporter', 'Donated to DawnChat'),
+            if (bits(_badgeSupporter))
+              b(
+                'supporter',
+                isMetaQuest ? 'DawnChat Supporter' : 'Donated to DawnChat',
+              ),
             if (bits(_badgeActiveSupporter))
               b('active_supporter', 'Active DawnChat Supporter'),
             if (bits(_badgeTranslator))

@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
 import '../../core/links.dart';
+import '../../core/device.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../widgets.dart';
@@ -146,11 +147,12 @@ List<SettingsCategory> userSettingsList(BuildContext context) {
         icon: Icons.science_outlined,
         title: tr('Advanced'),
       ),
-      SettingsEntry(
-        icon: Icons.coffee_outlined,
-        title: tr('Donate'),
-        href: donationUrl,
-      ),
+      if (!isMetaQuest)
+        SettingsEntry(
+          icon: Icons.coffee_outlined,
+          title: tr('Donate'),
+          href: donationUrl,
+        ),
       SettingsEntry(
         icon: Icons.logout,
         title: tr('Log Out'),
@@ -177,8 +179,7 @@ String pageTitle(List<SettingsCategory> list, String id) {
 
 const double _settingsCompactWidth = 760;
 
-bool isCompactSettingsViewport(Size size) =>
-    size.width < _settingsCompactWidth;
+bool isCompactSettingsViewport(Size size) => size.width < _settingsCompactWidth;
 
 double settingsSidebarWidth(Size size) =>
     (size.width * 0.24).clamp(220.0, 280.0);
@@ -250,10 +251,7 @@ class _SettingsPageState extends State<SettingsPage> {
             : Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  SizedBox(
-                    width: settingsSidebarWidth(size),
-                    child: sidebar,
-                  ),
+                  SizedBox(width: settingsSidebarWidth(size), child: sidebar),
                   Expanded(child: content),
                 ],
               ),

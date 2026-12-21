@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
 import '../../core/links.dart';
+import '../../core/device.dart';
 import '../../router.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
@@ -179,12 +180,13 @@ class HomePage extends StatelessWidget {
           }
         },
       ),
-      tile(
-        Icons.payments,
-        tr('Donate to DawnChat'),
-        tr('Support the project by donating - thank you!'),
-        () => openUrl(donationUrl),
-      ),
+      if (!isMetaQuest)
+        tile(
+          Icons.payments,
+          tr('Donate to DawnChat'),
+          tr('Support the project by donating - thank you!'),
+          () => openUrl(donationUrl),
+        ),
     ];
     final right = [
       if (unreadCount > 0)
