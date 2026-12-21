@@ -1,6 +1,6 @@
 # DawnChat
 
-A user-first chat application — Flutter client with a Rust core, backed by the
+A user-first chat application — Flutter client, backed by the
 DawnChat API (private repository).
 
 ![Platforms](https://img.shields.io/badge/platforms-Android%20%7C%20iOS%20%7C%20Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Web-blue)
