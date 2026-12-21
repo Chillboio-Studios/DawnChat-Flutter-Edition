@@ -140,6 +140,15 @@ Future<Uint8List> _webCachedBytes(String url) {
   });
 }
 
+/// Drops any cached failure for [url] so an explicit retry re-fetches from the
+/// network instead of reusing a previously rejected Future.
+void evictFailedCachedBytes(String url) {
+  if (_webFailedAt.containsKey(url)) {
+    _webFutures.remove(url);
+    _webFailedAt.remove(url);
+  }
+}
+
 /// Warms the cache for many images at once.
 Future<void> prefetchImages(Iterable<String> urls) async {
   // On web, Image.network uses the browser's native HTTP cache and off-thread

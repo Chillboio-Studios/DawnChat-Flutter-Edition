@@ -538,9 +538,27 @@ class BadgeIcon extends StatelessWidget {
   const BadgeIcon({super.key, required this.name, this.size = 22});
   final String name;
   final double size;
+
+  /// Normalizes badge names that do not have a standalone SVG asset.
+  static String resolveAssetName(String name) => switch (name) {
+    'active_supporter' => 'supporter',
+    _ => name,
+  };
+
   @override
-  Widget build(BuildContext context) =>
-      SvgPicture.asset('assets/badges/$name.svg', width: size, height: size);
+  Widget build(BuildContext context) {
+    final asset = resolveAssetName(name);
+    return SvgPicture.asset(
+      'assets/badges/$asset.svg',
+      width: size,
+      height: size,
+      errorBuilder: (_, _, _) => Icon(
+        Icons.verified_outlined,
+        size: size * 0.85,
+        color: context.cs.primary,
+      ),
+    );
+  }
 }
 
 class LoadingScreen extends StatelessWidget {

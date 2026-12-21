@@ -588,7 +588,7 @@ List<String> _badgeAssets(Map<dynamic, dynamic> badges) {
     'com.dawnchat.badges.ResponsibleDisclosure': 'verified',
     'com.dawnchat.badges.Founder': 'founder',
     'com.dawnchat.badges.PlatformModeration': 'moderation',
-    'com.dawnchat.badges.ActiveSupporter': 'active_supporter',
+    'com.dawnchat.badges.ActiveSupporter': 'supporter',
     'com.dawnchat.badges.Paw': 'paw',
     'com.dawnchat.badges.EarlyAdopter': 'early_adopter',
     'com.dawnchat.badges.ReservedRelevantJokeBadge1': 'amog',
