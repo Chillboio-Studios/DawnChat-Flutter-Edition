@@ -184,11 +184,14 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
         ChangeNotifierProvider<DraftStore>.value(value: _drafts),
         ChangeNotifierProvider<DesktopUpdater>.value(value: _updater),
       ],
-      child: Consumer<SettingsStore>(
-        builder: (context, s, _) {
-          final platform = MediaQuery.platformBrightnessOf(context);
-          final theme = buildTheme(s, platform);
-          final rtl = appLanguageIsRtl(s.lang);
+      child: Selector<SettingsStore, (ThemeSignature, bool)>(
+        selector: (context, s) => (
+          themeSignatureOf(s, MediaQuery.platformBrightnessOf(context)),
+          appLanguageIsRtl(s.lang),
+        ),
+        builder: (context, selected, _) {
+          final (sig, rtl) = selected;
+          final theme = buildTheme(widget.settings, sig.platformBrightness);
           if (_legacyWrapper) {
             return MaterialApp(
               title: 'DawnChat',

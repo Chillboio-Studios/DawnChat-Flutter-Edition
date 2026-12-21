@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
+import '../../core/media_kit_init.dart';
 import '../../theme/tokens.dart';
 
 /// Voice message bubble: play button, waveform and duration.
@@ -35,6 +36,7 @@ class _VoiceMessageViewState extends State<VoiceMessageView> {
     final url = widget.url;
     if (url == null) return null;
     if (_player != null) return _player;
+    ensureMediaKitInitialized();
     final p = _player = Player();
     _subs
       ..add(

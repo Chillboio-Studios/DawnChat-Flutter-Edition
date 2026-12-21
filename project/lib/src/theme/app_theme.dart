@@ -103,8 +103,61 @@ const _noTransitions = PageTransitionsTheme(
   },
 );
 
+/// Value-comparable snapshot of every setting that affects [buildTheme].
+typedef ThemeSignature = ({
+  String mode,
+  String accent,
+  double contrast,
+  String variant,
+  String interfaceFont,
+  bool reducedMotion,
+  String? primary,
+  String? primaryContainer,
+  String? surface,
+  String? surfaceContainerLowest,
+  String? surfaceContainerLow,
+  String? surfaceContainer,
+  String? surfaceContainerHigh,
+  String? surfaceContainerHighest,
+  String? error,
+  Brightness platformBrightness,
+});
+
+ThemeSignature themeSignatureOf(
+  SettingsStore s,
+  Brightness platformBrightness,
+) => (
+  mode: s.mode,
+  accent: s.m3Accent,
+  contrast: s.m3Contrast,
+  variant: s.m3Variant,
+  interfaceFont: s.interfaceFont,
+  reducedMotion: s.reducedMotion,
+  primary: s.raw<String>(themeOverrideKey('primary')),
+  primaryContainer: s.raw<String>(themeOverrideKey('primaryContainer')),
+  surface: s.raw<String>(themeOverrideKey('surface')),
+  surfaceContainerLowest: s.raw<String>(
+    themeOverrideKey('surfaceContainerLowest'),
+  ),
+  surfaceContainerLow: s.raw<String>(themeOverrideKey('surfaceContainerLow')),
+  surfaceContainer: s.raw<String>(themeOverrideKey('surfaceContainer')),
+  surfaceContainerHigh: s.raw<String>(themeOverrideKey('surfaceContainerHigh')),
+  surfaceContainerHighest: s.raw<String>(
+    themeOverrideKey('surfaceContainerHighest'),
+  ),
+  error: s.raw<String>(themeOverrideKey('error')),
+  platformBrightness: platformBrightness,
+);
+
+ThemeSignature? _cachedThemeSig;
+ThemeData? _cachedTheme;
+
 /// Builds the Material You theme equivalent to the web client's generated CSS variables.
 ThemeData buildTheme(SettingsStore s, Brightness platformBrightness) {
+  final sig = themeSignatureOf(s, platformBrightness);
+  if (_cachedThemeSig == sig && _cachedTheme != null) {
+    return _cachedTheme!;
+  }
   final dark =
       s.mode == 'dark' ||
       (s.mode == 'system' && platformBrightness == Brightness.dark);
@@ -165,7 +218,7 @@ ThemeData buildTheme(SettingsStore s, Brightness platformBrightness) {
     displayColor: scheme.onSurface,
   );
 
-  return base.copyWith(
+  final built = base.copyWith(
     scaffoldBackgroundColor: scheme.surfaceContainer,
     canvasColor: scheme.surfaceContainer,
     textTheme: text,
@@ -197,6 +250,9 @@ ThemeData buildTheme(SettingsStore s, Brightness platformBrightness) {
     ),
     pageTransitionsTheme: s.reducedMotion ? _noTransitions : null,
   );
+  _cachedThemeSig = sig;
+  _cachedTheme = built;
+  return built;
 }
 
 class StatusColors {

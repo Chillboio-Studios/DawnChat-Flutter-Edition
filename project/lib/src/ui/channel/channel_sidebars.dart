@@ -86,31 +86,19 @@ class _MemberSidebarState extends State<MemberSidebar> {
     final serverId = channel['server'] as String?;
     final isGroup = channel['channel_type'] == 'Group';
 
-    final items = <Widget>[];
-    Widget title(String text, {Widget? lead, double top = 12}) => Padding(
-      padding: EdgeInsets.fromLTRB(14, top, 0, 0),
-      child: DefaultTextStyle.merge(
-        style: TextStyle(
-          fontSize: 12,
-          fontWeight: FontWeight.w600,
-          color: cs.onSurface,
-        ),
-        child: Row(spacing: 6, children: [?lead, Text(text)]),
-      ),
-    );
+    final items = <_MemberSidebarItem>[];
+    if (_loading) items.add(const _LoadingItem());
+    if (_failed) items.add(const _RetryItem());
 
     if (isGroup) {
-      final ids =
-          ((channel['recipients'] as List?) ?? const []).cast<String>().toList()
-            ..sort(
-              (a, b) => store
-                  .displayName(a)
-                  .toLowerCase()
-                  .compareTo(store.displayName(b).toLowerCase()),
-            );
-      items.add(title('${ids.length} members'));
-      for (final u in ids) {
-        items.add(MemberRow(userId: u, group: channel));
+      final recipients =
+          ((channel['recipients'] as List?) ?? const []).cast<String>();
+      final sorted = <(String, String)>[
+        for (final id in recipients) (id, store.displayName(id).toLowerCase()),
+      ]..sort((a, b) => a.$2.compareTo(b.$2));
+      items.add(_TitleItem('${sorted.length} members'));
+      for (final (u, _) in sorted) {
+        items.add(_GroupMemberItem(u));
       }
     } else if (serverId != null) {
       final server = store.servers[serverId] ?? const {};
@@ -143,9 +131,11 @@ class _MemberSidebarState extends State<MemberSidebar> {
           );
           if (!p.contains(Perm.viewChannel)) continue;
         }
-        final name = (m['nickname'] as String?) ?? store.displayName(userId);
+        final sortName =
+            ((m['nickname'] as String?) ?? store.displayName(userId))
+                .toLowerCase();
         if (store.user(userId)?['online'] != true) {
-          byRole['offline']!.add((userId, name));
+          byRole['offline']!.add((userId, sortName));
           continue;
         }
         final mine = ((m['roles'] as List?) ?? const []).cast<String>();
@@ -156,7 +146,7 @@ class _MemberSidebarState extends State<MemberSidebar> {
             break;
           }
         }
-        byRole[bucket ?? 'default']!.add((userId, name));
+        byRole[bucket ?? 'default']!.add((userId, sortName));
       }
       final sections = <(String, String, String?)>[
         for (final h in hoisted)
@@ -176,51 +166,15 @@ class _MemberSidebarState extends State<MemberSidebar> {
       }
       final large = ((server['approximate_member_count'] as num?) ?? 0) > 1000;
       if (!large) {
-        items.add(title('$online members online', lead: const _Dot(), top: 12));
+        items.add(_TitleItem('$online members online', onlineDot: true));
       }
+      final channelId = channel['_id'] as String;
       for (final s in sections) {
-        final list = byRole[s.$1]!
-          ..sort((a, b) => a.$2.toLowerCase().compareTo(b.$2.toLowerCase()));
+        final list = byRole[s.$1]!..sort((a, b) => a.$2.compareTo(b.$2));
         if (list.isEmpty) continue;
-        items.add(
-          Padding(
-            padding: const EdgeInsets.fromLTRB(14, 28, 0, 0),
-            child: DefaultTextStyle.merge(
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: cs.onSurface,
-              ),
-              child: Row(
-                spacing: 6,
-                children: [
-                  if (s.$3 != null)
-                    ClipRRect(
-                      borderRadius: br(Radii.sm),
-                      child: NetImage(
-                        s.$3!,
-                        width: 16,
-                        height: 16,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, _, _) =>
-                            const SizedBox(width: 16, height: 16),
-                      ),
-                    ),
-                  Text(s.$2),
-                  Text(' – ${list.length}'),
-                ],
-              ),
-            ),
-          ),
-        );
+        items.add(_RoleHeaderItem(s.$2, list.length, s.$3));
         for (final (userId, _) in list) {
-          items.add(
-            MemberRow(
-              userId: userId,
-              serverId: serverId,
-              channelId: channel['_id'] as String,
-            ),
-          );
+          items.add(_ServerMemberItem(userId, serverId, channelId));
         }
       }
     }
@@ -229,24 +183,123 @@ class _MemberSidebarState extends State<MemberSidebar> {
       width: widget.width,
       child: Padding(
         padding: const EdgeInsets.only(right: Gap.md),
-        child: ListView(
-          children: [
-            if (_loading) const LinearProgressIndicator(),
-            if (_failed)
-              TextButton.icon(
-                onPressed: () {
-                  setState(() {});
-                  _loadMembers();
-                },
-                icon: const Icon(Icons.refresh),
-                label: Text(tr('Try again')),
+        child: ListView.builder(
+          itemCount: items.length,
+          itemBuilder: (context, index) => switch (items[index]) {
+            _LoadingItem() => const LinearProgressIndicator(),
+            _RetryItem() => TextButton.icon(
+              onPressed: () {
+                setState(() {});
+                _loadMembers();
+              },
+              icon: const Icon(Icons.refresh),
+              label: Text(tr('Try again')),
+            ),
+            _TitleItem(:final text, :final onlineDot) => Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 0, 0),
+              child: DefaultTextStyle.merge(
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: cs.onSurface,
+                ),
+                child: Row(
+                  spacing: 6,
+                  children: [
+                    if (onlineDot) const _Dot(),
+                    Text(text),
+                  ],
+                ),
               ),
-            ...items,
-          ],
+            ),
+            _RoleHeaderItem(:final name, :final count, :final iconUrl) =>
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 28, 0, 0),
+                child: DefaultTextStyle.merge(
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: cs.onSurface,
+                  ),
+                  child: Row(
+                    spacing: 6,
+                    children: [
+                      if (iconUrl != null)
+                        ClipRRect(
+                          borderRadius: br(Radii.sm),
+                          child: NetImage(
+                            iconUrl,
+                            width: 16,
+                            height: 16,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) =>
+                                const SizedBox(width: 16, height: 16),
+                          ),
+                        ),
+                      Text(name),
+                      Text(' – $count'),
+                    ],
+                  ),
+                ),
+              ),
+            _GroupMemberItem(:final userId) => RepaintBoundary(
+              child: MemberRow(
+                key: ValueKey(userId),
+                userId: userId,
+                group: channel,
+              ),
+            ),
+            _ServerMemberItem(:final userId, :final serverId, :final channelId) =>
+              RepaintBoundary(
+                child: MemberRow(
+                  key: ValueKey(userId),
+                  userId: userId,
+                  serverId: serverId,
+                  channelId: channelId,
+                ),
+              ),
+          },
         ),
       ),
     );
   }
+}
+
+sealed class _MemberSidebarItem {
+  const _MemberSidebarItem();
+}
+
+final class _LoadingItem extends _MemberSidebarItem {
+  const _LoadingItem();
+}
+
+final class _RetryItem extends _MemberSidebarItem {
+  const _RetryItem();
+}
+
+final class _TitleItem extends _MemberSidebarItem {
+  const _TitleItem(this.text, {this.onlineDot = false});
+  final String text;
+  final bool onlineDot;
+}
+
+final class _RoleHeaderItem extends _MemberSidebarItem {
+  const _RoleHeaderItem(this.name, this.count, this.iconUrl);
+  final String name;
+  final int count;
+  final String? iconUrl;
+}
+
+final class _GroupMemberItem extends _MemberSidebarItem {
+  const _GroupMemberItem(this.userId);
+  final String userId;
+}
+
+final class _ServerMemberItem extends _MemberSidebarItem {
+  const _ServerMemberItem(this.userId, this.serverId, this.channelId);
+  final String userId;
+  final String serverId;
+  final String channelId;
 }
 
 /// Phone/tablet presentation of the member list, matching Android's

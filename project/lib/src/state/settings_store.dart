@@ -100,14 +100,20 @@ class SettingsStore extends ChangeNotifier {
         _globalData[migrated] = _globalData[legacy];
       }
       _globalData.remove(legacy);
+      _globalDirtyOnLoad = true;
     }
   }
+
+  static const _storageVersionKey = 'storage.migrationVersion';
+  static const _currentStorageVersion = 1;
 
   final SharedPreferences _prefs;
   final Map<String, dynamic> _globalData = {};
   Map<String, dynamic> _accountData = {};
   AccountScope? _accountScope;
   final Map<String, Future<void>> _writeChains = {};
+  bool _globalDirtyOnLoad = false;
+  bool _globalPersistScheduled = false;
 
   /// Account whose local keys are currently exposed through `raw`/`_get`.
   AccountScope? get accountScope => _accountScope;
@@ -160,7 +166,18 @@ class SettingsStore extends ChangeNotifier {
     return operation;
   }
 
+  /// Coalesces multiple synchronous writes to [_globalData] in the same event
+  /// turn into a single JSON encode + SharedPreferences write, without adding
+  /// any timers.
   void _persistGlobal() {
+    if (_globalPersistScheduled) return;
+    _globalPersistScheduled = true;
+    scheduleMicrotask(_flushGlobalNow);
+  }
+
+  void _flushGlobalNow() {
+    if (!_globalPersistScheduled) return;
+    _globalPersistScheduled = false;
     final encoded = jsonEncode(_globalData);
     _enqueueWrite(
       AccountStorageKeys.globalStateKey,
@@ -186,11 +203,13 @@ class SettingsStore extends ChangeNotifier {
   /// Waits until every currently queued write has been durably handed to
   /// SharedPreferences. ClientStore calls this before changing account scope.
   Future<void> flushStorage() async {
+    _flushGlobalNow();
     while (_writeChains.isNotEmpty) {
       await Future.wait(
         _writeChains.values.toList(growable: false),
         eagerError: false,
       );
+      _flushGlobalNow();
     }
   }
 
@@ -546,46 +565,55 @@ class SettingsStore extends ChangeNotifier {
     final sessions = _sessions();
     final active = _activeSessions();
     var authChanged = false;
+    var globalChanged = _globalDirtyOnLoad;
+    final alreadyMigrated =
+        _globalData[_storageVersionKey] == _currentStorageVersion;
 
-    // auth.<host>.{token,sessionId,userId} was the single-session format.
-    final legacyAuth = RegExp(r'^auth\.(.+)\.(token|sessionId|userId)$');
-    final grouped = <String, Map<String, String?>>{};
-    for (final key in _globalData.keys.toList()) {
-      final match = legacyAuth.firstMatch(key);
-      if (match == null) continue;
-      final host = match.group(1)!;
-      final field = match.group(2)!;
-      final value = _globalData.remove(key);
-      (grouped[host] ??= {})[field] = value as String?;
-      authChanged = true;
-    }
-    for (final entry in grouped.entries) {
-      final fields = entry.value;
-      final token = fields['token'];
-      final userId = fields['userId'];
-      if (token == null || token.isEmpty || userId == null || userId.isEmpty) {
-        continue;
+    if (!alreadyMigrated) {
+      // auth.<host>.{token,sessionId,userId} was the single-session format.
+      final legacyAuth = RegExp(r'^auth\.(.+)\.(token|sessionId|userId)$');
+      final grouped = <String, Map<String, String?>>{};
+      for (final key in _globalData.keys.toList()) {
+        final match = legacyAuth.firstMatch(key);
+        if (match == null) continue;
+        final host = match.group(1)!;
+        final field = match.group(2)!;
+        final value = _globalData.remove(key);
+        (grouped[host] ??= {})[field] = value as String?;
+        authChanged = true;
+        globalChanged = true;
       }
-      final scope = AccountScope.forHost(
-        entry.key == AccountStorageKeys.defaultHostKey ? null : entry.key,
-        userId,
-      );
-      final index = sessions.indexWhere((s) => s.scope == scope);
-      final previous = index < 0 ? null : sessions[index];
-      final migrated = AccountSession(
-        scope: scope,
-        token: token,
-        sessionId: fields['sessionId'] ?? '',
-        cachedName: previous?.cachedName,
-        cachedAvatar: previous?.cachedAvatar,
-        valid: true,
-      );
-      if (index < 0) {
-        sessions.add(migrated);
-      } else {
-        sessions[index] = migrated;
+      for (final entry in grouped.entries) {
+        final fields = entry.value;
+        final token = fields['token'];
+        final userId = fields['userId'];
+        if (token == null ||
+            token.isEmpty ||
+            userId == null ||
+            userId.isEmpty) {
+          continue;
+        }
+        final scope = AccountScope.forHost(
+          entry.key == AccountStorageKeys.defaultHostKey ? null : entry.key,
+          userId,
+        );
+        final index = sessions.indexWhere((s) => s.scope == scope);
+        final previous = index < 0 ? null : sessions[index];
+        final migrated = AccountSession(
+          scope: scope,
+          token: token,
+          sessionId: fields['sessionId'] ?? '',
+          cachedName: previous?.cachedName,
+          cachedAvatar: previous?.cachedAvatar,
+          valid: true,
+        );
+        if (index < 0) {
+          sessions.add(migrated);
+        } else {
+          sessions[index] = migrated;
+        }
+        active[scope.hostKey] = scope.userId;
       }
-      active[scope.hostKey] = scope.userId;
     }
 
     // Invalid sessions are only useful while their first connect is in
@@ -601,47 +629,54 @@ class SettingsStore extends ChangeNotifier {
     );
     authChanged = authChanged || beforeActive != active.length;
 
-    // Pull pre-multi-account account keys out of the device-global document.
-    final legacyAccountData = <String, dynamic>{};
-    for (final key in _globalData.keys.toList()) {
-      if (!AccountStorageKeys.isAccountScopedKey(key)) continue;
-      legacyAccountData[key] = _globalData.remove(key);
-    }
+    if (!alreadyMigrated) {
+      // Pull pre-multi-account account keys out of the device-global document.
+      final legacyAccountData = <String, dynamic>{};
+      for (final key in _globalData.keys.toList()) {
+        if (!AccountStorageKeys.isAccountScopedKey(key)) continue;
+        legacyAccountData[key] = _globalData.remove(key);
+        globalChanged = true;
+      }
 
-    AccountScope? migrationTarget;
-    final defaultUser = active[AccountStorageKeys.defaultHostKey];
-    if (defaultUser != null) {
-      migrationTarget = AccountScope(
-        hostKey: AccountStorageKeys.defaultHostKey,
-        userId: defaultUser,
-      );
-    } else if (active.isNotEmpty) {
-      final first = active.entries.first;
-      migrationTarget = AccountScope(hostKey: first.key, userId: first.value);
-    } else if (sessions.isNotEmpty) {
-      migrationTarget = sessions.first.scope;
-    }
+      AccountScope? migrationTarget;
+      final defaultUser = active[AccountStorageKeys.defaultHostKey];
+      if (defaultUser != null) {
+        migrationTarget = AccountScope(
+          hostKey: AccountStorageKeys.defaultHostKey,
+          userId: defaultUser,
+        );
+      } else if (active.isNotEmpty) {
+        final first = active.entries.first;
+        migrationTarget = AccountScope(hostKey: first.key, userId: first.value);
+      } else if (sessions.isNotEmpty) {
+        migrationTarget = sessions.first.scope;
+      }
 
-    if (legacyAccountData.isNotEmpty) {
-      if (migrationTarget == null) {
-        final pending = Map<String, dynamic>.from(
-          (_globalData['auth.legacyAccountData'] as Map?) ?? const {},
-        )..addAll(legacyAccountData);
-        _globalData['auth.legacyAccountData'] = pending;
-      } else {
-        for (final entry in legacyAccountData.entries) {
-          await _writeAccountValue(migrationTarget, entry.key, entry.value);
+      if (legacyAccountData.isNotEmpty) {
+        if (migrationTarget == null) {
+          final pending = Map<String, dynamic>.from(
+            (_globalData['auth.legacyAccountData'] as Map?) ?? const {},
+          )..addAll(legacyAccountData);
+          _globalData['auth.legacyAccountData'] = pending;
+        } else {
+          for (final entry in legacyAccountData.entries) {
+            await _writeAccountValue(migrationTarget, entry.key, entry.value);
+          }
         }
       }
+
+      if (migrationTarget != null) {
+        await _adoptLegacyAccountData(migrationTarget);
+      }
+      _globalData[_storageVersionKey] = _currentStorageVersion;
+      globalChanged = true;
     }
 
-    if (migrationTarget != null) {
-      await _adoptLegacyAccountData(migrationTarget);
-    }
     if (authChanged) _writeAuthIndex(sessions, active);
-    await flushStorage();
-    _persistGlobal();
-    await flushStorage();
+    if (globalChanged || authChanged) {
+      _persistGlobal();
+      await flushStorage();
+    }
     await pruneOrphanedAccountData();
     await flushStorage();
 

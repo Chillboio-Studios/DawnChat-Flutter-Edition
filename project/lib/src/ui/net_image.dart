@@ -36,32 +36,21 @@ class NetImage extends StatelessWidget {
     }
     if (!useDiskImageCache) {
       final dpr = MediaQuery.devicePixelRatioOf(context);
-      return FutureBuilder<Uint8List>(
-        future: cachedBytes(url),
-        builder: (c, snap) {
-          final bytes = snap.data;
-          if (bytes == null) {
-            return snap.hasError
-                ? errorBuilder?.call(c, snap.error!, snap.stackTrace) ??
-                    SizedBox(width: width, height: height)
-                : SizedBox(width: width, height: height);
-          }
-          return Image.memory(
-            bytes,
-            width: width,
-            height: height,
-            fit: fit,
-            cacheWidth: width != null && width!.isFinite
-                ? (width! * dpr).ceil()
-                : null,
-            cacheHeight: height != null && height!.isFinite
-                ? (height! * dpr).ceil()
-                : null,
-            filterQuality: FilterQuality.medium,
-            gaplessPlayback: true,
-            errorBuilder: errorBuilder,
-          );
-        },
+      return Image.network(
+        url,
+        width: width,
+        height: height,
+        fit: fit,
+        cacheWidth: width != null && width!.isFinite
+            ? (width! * dpr).ceil()
+            : null,
+        cacheHeight: height != null && height!.isFinite
+            ? (height! * dpr).ceil()
+            : null,
+        filterQuality: FilterQuality.medium,
+        gaplessPlayback: true,
+        errorBuilder:
+            errorBuilder ?? (_, _, _) => SizedBox(width: width, height: height),
       );
     }
     final dpr = MediaQuery.devicePixelRatioOf(context);

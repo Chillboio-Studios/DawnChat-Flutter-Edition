@@ -18,6 +18,8 @@ class DesktopIntegration {
     List<String> arguments = const [],
   }) async {}
 
+  static void initDeferred() {}
+
   static void bindUnreadBadges(ClientStore store) {}
 }
 

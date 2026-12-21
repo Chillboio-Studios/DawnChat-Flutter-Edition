@@ -18,6 +18,7 @@ import '../profile/profile.dart' show showAddBot;
 import '../../core/image_cache.dart';
 import '../../core/languages.dart';
 import '../../core/links.dart';
+import '../../core/session_name.dart';
 import '../../push/push_service.dart';
 import '../../state/settings_store.dart';
 import '../../theme/app_theme.dart';
@@ -673,9 +674,7 @@ class _SessionsPageState extends State<SessionsPage> {
           children: [
             for (final s in list)
               CategoryButton(
-                icon: Icon(
-                  s['_id'] == current ? Icons.smartphone : Icons.devices_other,
-                ),
+                icon: Icon(sessionIconForName(s['name'] as String?)),
                 title: Text(
                   '${s['name'] ?? 'Unknown'}${s['_id'] == current ? ' (this device)' : ''}',
                 ),

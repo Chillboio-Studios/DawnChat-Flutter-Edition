@@ -33,6 +33,8 @@ class DesktopIntegration with WindowListener {
   /// Kept for the process lifetime: a garbage-collected wrapper releases
   /// the native handle and the icon disappears with it.
   TrayIcon? _trayIcon;
+  static DesktopIntegration? _instance;
+  bool _deferredInitialized = false;
 
   /// URIs forwarded by second-instance launches. Desktop deep links arrive
   /// as plain process arguments; the primary instance re-emits them here so
@@ -71,7 +73,7 @@ class DesktopIntegration with WindowListener {
     if (!primary) exit(0);
 
     await windowManager.ensureInitialized();
-    final d = DesktopIntegration._(settings);
+    final d = _instance = DesktopIntegration._(settings);
     nativeapi.Application.instance.addListener((event) async {
       if (event is nativeapi.ApplicationSecondInstanceEvent) {
         await d._show();
@@ -99,6 +101,16 @@ class DesktopIntegration with WindowListener {
     });
     await windowManager.setPreventClose(true);
     windowManager.addListener(d);
+  }
+
+  /// Finishes non-critical desktop setup (system tray icon/menu and Discord
+  /// Rich Presence) after the first Flutter frame so cold startup isn't
+  /// blocked waiting on tray asset loading or IPC probes.
+  static void initDeferred() {
+    if (!isDesktop) return;
+    final d = _instance;
+    if (d == null || d._deferredInitialized) return;
+    d._deferredInitialized = true;
 
     try {
       final tray = TrayIcon.create();
@@ -145,8 +157,8 @@ class DesktopIntegration with WindowListener {
     } catch (e) {
       debugPrint('Tray unavailable: $e');
     }
-    settings.addListener(d._onSettings);
-    d._discordRpc.sync(settings.discordRpc);
+    d.settings.addListener(d._onSettings);
+    d._discordRpc.sync(d.settings.discordRpc);
   }
 
   /// Mirrors unread state onto the taskbar/dock icon. Mentions produce their

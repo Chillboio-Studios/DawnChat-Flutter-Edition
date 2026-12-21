@@ -33,19 +33,111 @@
 
   <title>DawnChat</title>
   <link rel="manifest" href="manifest.json">
+  <link rel="preload" href="icons/Icon-192.png" as="image">
   <style>
-    html, body { margin: 0; height: 100%; background: #191919; }
+    :root {
+      color-scheme: dark;
+      --dc-bg: #191919;
+      --dc-fg: #f3f4f6;
+      --dc-muted: #9ca3af;
+      --dc-track: rgba(255, 255, 255, 0.12);
+      --dc-accent: #ff4655;
+    }
+    @media (prefers-color-scheme: light) {
+      :root {
+        color-scheme: light;
+        --dc-bg: #f6f7f9;
+        --dc-fg: #111827;
+        --dc-muted: #6b7280;
+        --dc-track: rgba(17, 24, 39, 0.12);
+      }
+    }
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: var(--dc-bg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #dc-loader {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+      background: var(--dc-bg);
+      color: var(--dc-fg);
+      transition: opacity 180ms ease-out;
+    }
+    #dc-loader.dc-hidden {
+      opacity: 0;
+      pointer-events: none;
+    }
+    #dc-loader img {
+      width: 72px;
+      height: 72px;
+      border-radius: 18px;
+    }
+    #dc-loader .dc-title {
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+    #dc-loader .dc-bar {
+      width: 180px;
+      height: 4px;
+      border-radius: 999px;
+      background: var(--dc-track);
+      overflow: hidden;
+      position: relative;
+    }
+    #dc-loader .dc-bar::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      width: 45%;
+      border-radius: 999px;
+      background: var(--dc-accent);
+      animation: dc-indeterminate 1.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+    }
+    #dc-loader .dc-status {
+      font-size: 13px;
+      color: var(--dc-muted);
+    }
+    @keyframes dc-indeterminate {
+      0% { transform: translateX(-110%); }
+      100% { transform: translateX(250%); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      #dc-loader { transition: none; }
+      #dc-loader .dc-bar::after {
+        animation: none;
+        width: 100%;
+        opacity: 0.55;
+      }
+    }
   </style>
 </head>
 <body>
-  <!--
-    You can customize the "flutter_bootstrap.js" script.
-    This is useful to provide a custom configuration to the Flutter loader
-    or to give the user feedback during the initialization process.
-
-    For more details:
-    * https://docs.flutter.dev/platform-integration/web/initialization
-  -->
+  <div id="dc-loader" role="status" aria-live="polite">
+    <img src="icons/Icon-192.png" alt="DawnChat" width="72" height="72">
+    <div class="dc-title">DawnChat</div>
+    <div class="dc-bar" aria-hidden="true"></div>
+    <div class="dc-status" id="dc-loader-status">Downloading DawnChat...</div>
+  </div>
+  <script>
+    (function () {
+      function dismissLoader() {
+        var el = document.getElementById('dc-loader');
+        if (!el || el.classList.contains('dc-hidden')) return;
+        el.classList.add('dc-hidden');
+        window.setTimeout(function () { el.remove(); }, 220);
+      }
+      window.addEventListener('flutter-first-frame', dismissLoader, { once: true });
+    })();
+  </script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

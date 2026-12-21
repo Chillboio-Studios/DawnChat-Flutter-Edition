@@ -10,6 +10,9 @@ import '../net_image.dart';
 import 'package:http/http.dart' as http;
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+
+import '../../core/media_cache.dart';
+import '../../core/media_kit_init.dart';
 import 'package:provider/provider.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -245,8 +248,38 @@ class MediaVideo extends StatefulWidget {
 }
 
 class _MediaVideoState extends State<MediaVideo> {
-  late final Player _player = Player();
+  late final Player _player = () {
+    ensureMediaKitInitialized();
+    return Player();
+  }();
   late final VideoController _video = VideoController(_player);
+  int _openGen = 0;
+  bool _opened = false;
+  String? _heldCacheUrl;
+
+  void _releaseHeldCache() {
+    final held = _heldCacheUrl;
+    if (held != null) {
+      _heldCacheUrl = null;
+      releaseCachedMediaSource(held);
+    }
+  }
+
+  Future<void> _openSource(String url) async {
+    final gen = ++_openGen;
+    _opened = false;
+    _releaseHeldCache();
+    String source;
+    if (widget.loop) {
+      _heldCacheUrl = url;
+      source = await cachedMediaSource(url);
+    } else {
+      source = url;
+    }
+    if (!mounted || gen != _openGen) return;
+    _opened = true;
+    await _player.open(Media(source), play: widget.autoplay);
+  }
 
   @override
   void initState() {
@@ -255,7 +288,7 @@ class _MediaVideoState extends State<MediaVideo> {
       widget.loop ? PlaylistMode.single : PlaylistMode.none,
     );
     if (widget.muted) _player.setVolume(0);
-    _player.open(Media(widget.url), play: widget.autoplay);
+    _openSource(widget.url);
   }
 
   @override
@@ -269,15 +302,17 @@ class _MediaVideoState extends State<MediaVideo> {
     if (oldWidget.muted != widget.muted) {
       _player.setVolume(widget.muted ? 0 : 100);
     }
-    if (oldWidget.url != widget.url) {
-      _player.open(Media(widget.url), play: widget.autoplay);
-    } else if (oldWidget.autoplay != widget.autoplay) {
+    if (oldWidget.url != widget.url || (widget.loop && !oldWidget.loop)) {
+      _openSource(widget.url);
+    } else if (oldWidget.autoplay != widget.autoplay && _opened) {
       widget.autoplay ? _player.play() : _player.pause();
     }
   }
 
   @override
   void dispose() {
+    _openGen++;
+    _releaseHeldCache();
     _player.dispose();
     super.dispose();
   }
@@ -307,6 +342,7 @@ class _AudioPlayerBarState extends State<AudioPlayerBar> {
 
   Player get player {
     if (_player == null) {
+      ensureMediaKitInitialized();
       final p = _player = Player();
       _subs
         ..add(p.stream.playing.listen((v) => setState(() => playing = v)))

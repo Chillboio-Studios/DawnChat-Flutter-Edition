@@ -16,10 +16,12 @@ class RawResponse {
 Map<String, String> _headers(Map<String, String> headers) =>
     kIsWeb ? headers : {'user-agent': 'DawnChat-Flutter', ...headers};
 
+final http.Client _httpClient = http.Client();
+
 Future<RawResponse> _send(http.BaseRequest req, Duration timeout) async {
-  final res = await http.Response.fromStream(await req.send()).timeout(
-    timeout,
-  );
+  final res = await http.Response.fromStream(
+    await _httpClient.send(req),
+  ).timeout(timeout);
   return RawResponse(
     res.statusCode,
     res.bodyBytes,

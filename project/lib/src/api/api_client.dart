@@ -3,13 +3,14 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 
 import 'transport.dart';
+import 'utf8_fast_io.dart' if (dart.library.js_interop) 'utf8_fast_web.dart';
 
 /// Bodies above this size are decoded on a worker isolate so large
 /// responses (Ready payloads, history, search) don't freeze the UI.
 const _decodeThreshold = 48 * 1024;
 
-dynamic _decodeBody(List<int> body) {
-  final text = utf8.decode(body, allowMalformed: true);
+dynamic _decodeBody(Uint8List body) {
+  final text = decodeUtf8Fast(body);
   try {
     return jsonDecode(text);
   } catch (_) {
@@ -147,9 +148,18 @@ class ApiClient {
     );
     dynamic parsed;
     if (res.body.isNotEmpty) {
-      parsed = res.body.length > _decodeThreshold
-          ? await compute(_decodeBody, res.body)
-          : _decodeBody(res.body);
+      if (res.body.length > _decodeThreshold) {
+        if (kIsWeb) {
+          // Yield a frame before decoding large payloads on the single JS
+          // thread, then use native TextDecoder + JSON.parse.
+          await Future<void>.delayed(Duration.zero);
+          parsed = _decodeBody(res.body);
+        } else {
+          parsed = await compute(_decodeBody, res.body);
+        }
+      } else {
+        parsed = _decodeBody(res.body);
+      }
     }
     if (res.status >= 400) {
       final type = parsed is Map ? (parsed['type'] as String? ?? '') : '';
