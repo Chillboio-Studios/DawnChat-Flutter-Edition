@@ -131,8 +131,8 @@ jobs:
         run: |
           awk -v v="${{ inputs.version }}+1" '{ if ($1 == "version:") print "version: " v; else print }' pubspec.yaml > pubspec.yaml.tmp && mv pubspec.yaml.tmp pubspec.yaml
       - run: flutter pub get
-      - run: flutter build apk --release --build-number=$BUILD_NUMBER ${{ env.FIREBASE_DEFINES }} --dart-define=APP_VERSION_LABEL=${{ env.APP_VERSION_LABEL }}
-      - run: flutter build appbundle --release --build-number=$BUILD_NUMBER ${{ env.FIREBASE_DEFINES }} --dart-define=APP_VERSION_LABEL=${{ env.APP_VERSION_LABEL }}
+      - run: flutter build apk --release --build-number=$BUILD_NUMBER ${{ inputs.version != '' && format('--build-name={0}', inputs.version) || '' }} ${{ env.FIREBASE_DEFINES }} --dart-define=APP_VERSION_LABEL=${{ env.APP_VERSION_LABEL }}
+      - run: flutter build appbundle --release --build-number=$BUILD_NUMBER ${{ inputs.version != '' && format('--build-name={0}', inputs.version) || '' }} ${{ env.FIREBASE_DEFINES }} --dart-define=APP_VERSION_LABEL=${{ env.APP_VERSION_LABEL }}
       - uses: actions/upload-artifact@v4
         with:
           name: dawnchat-android
@@ -197,7 +197,7 @@ jobs:
         run: |
           awk -v v="${{ inputs.version }}+1" '{ if ($1 == "version:") print "version: " v; else print }' pubspec.yaml > pubspec.yaml.tmp && mv pubspec.yaml.tmp pubspec.yaml
       - run: flutter pub get
-      - run: flutter build ios --release --no-codesign --build-number=$BUILD_NUMBER ${{ env.FIREBASE_DEFINES }} --dart-define=APP_VERSION_LABEL=${{ env.APP_VERSION_LABEL }}
+      - run: flutter build ios --release --no-codesign --build-number=$BUILD_NUMBER ${{ inputs.version != '' && format('--build-name={0}', inputs.version) || '' }} ${{ env.FIREBASE_DEFINES }} --dart-define=APP_VERSION_LABEL=${{ env.APP_VERSION_LABEL }}
       - name: Package unsigned IPA
         run: |
           mkdir -p Payload
@@ -304,7 +304,20 @@ jobs:
           awk -v v="${{ inputs.version }}+1" '{ if ($1 == "version:") print "version: " v; else print }' pubspec.yaml > pubspec.yaml.tmp && mv pubspec.yaml.tmp pubspec.yaml
       - run: flutter config --enable-macos-desktop
       - run: flutter pub get
-      - run: flutter build macos --release --build-number=$BUILD_NUMBER ${{ env.FIREBASE_DEFINES }} --dart-define=APP_VERSION_LABEL=${{ env.APP_VERSION_LABEL }}
+      - run: flutter build macos --release --build-number=$BUILD_NUMBER ${{ inputs.version != '' && format('--build-name={0}', inputs.version) || '' }} ${{ env.FIREBASE_DEFINES }} --dart-define=APP_VERSION_LABEL=${{ env.APP_VERSION_LABEL }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - name: Build updater helper
+        shell: bash
+        env:
+          GOWORK: off
+          CGO_ENABLED: "0"
+        run: |
+          cd "$GITHUB_WORKSPACE/updater"
+          GOOS=darwin GOARCH=amd64 go build -ldflags="-s -w" -o /tmp/dawnchat-updater-amd64 .
+          GOOS=darwin GOARCH=arm64 go build -ldflags="-s -w" -o /tmp/dawnchat-updater-arm64 .
+          lipo -create /tmp/dawnchat-updater-amd64 /tmp/dawnchat-updater-arm64 -output "$GITHUB_WORKSPACE/project/build/macos/Build/Products/Release/DawnChat.app/Contents/MacOS/dawnchat-updater"
       - name: Package app
         run: ditto -c -k --sequesterRsrc --keepParent build/macos/Build/Products/Release/DawnChat.app dawnchat-macos.zip
       - uses: actions/upload-artifact@v4
@@ -455,8 +468,17 @@ jobs:
           awk -v v="${{ inputs.version }}+1" '{ if ($1 == "version:") print "version: " v; else print }' pubspec.yaml > pubspec.yaml.tmp && mv pubspec.yaml.tmp pubspec.yaml
       - run: flutter config --enable-windows-desktop
       - run: flutter pub get
-      - run: flutter build windows --release --build-number=$BUILD_NUMBER --dart-define=APP_VERSION_LABEL=${{ env.APP_VERSION_LABEL }}
+      - run: flutter build windows --release --build-number=$BUILD_NUMBER ${{ inputs.version != '' && format('--build-name={0}', inputs.version) || '' }} --dart-define=APP_VERSION_LABEL=${{ env.APP_VERSION_LABEL }}
         shell: bash
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - name: Build updater helper
+        shell: bash
+        env:
+          GOWORK: off
+          CGO_ENABLED: "0"
+        run: cd "$GITHUB_WORKSPACE/updater" && go build -ldflags="-H windowsgui -s -w" -o "$GITHUB_WORKSPACE/project/build/windows/x64/runner/Release/dawnchat-updater.exe" .
       - name: Package
         shell: pwsh
         run: Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath dawnchat-windows.zip
@@ -496,7 +518,16 @@ jobs:
           awk -v v="${{ inputs.version }}+1" '{ if ($1 == "version:") print "version: " v; else print }' pubspec.yaml > pubspec.yaml.tmp && mv pubspec.yaml.tmp pubspec.yaml
       - run: flutter config --enable-linux-desktop
       - run: flutter pub get
-      - run: flutter build linux --release --build-number=$BUILD_NUMBER --dart-define=APP_VERSION_LABEL=${{ env.APP_VERSION_LABEL }}
+      - run: flutter build linux --release --build-number=$BUILD_NUMBER ${{ inputs.version != '' && format('--build-name={0}', inputs.version) || '' }} --dart-define=APP_VERSION_LABEL=${{ env.APP_VERSION_LABEL }}
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - name: Build updater helper
+        shell: bash
+        env:
+          GOWORK: off
+          CGO_ENABLED: "0"
+        run: cd "$GITHUB_WORKSPACE/updater" && go build -ldflags="-s -w" -o "$GITHUB_WORKSPACE/project/build/linux/x64/release/bundle/dawnchat-updater" .
       - name: Package
         run: tar -C build/linux/x64/release/bundle -czf dawnchat-linux.tar.gz .
       - name: Package AppImage
@@ -559,7 +590,7 @@ jobs:
           awk -v v="${{ inputs.version }}+1" '{ if ($1 == "version:") print "version: " v; else print }' pubspec.yaml > pubspec.yaml.tmp && mv pubspec.yaml.tmp pubspec.yaml
       - run: flutter pub get
       # Our own service worker (web/push_sw.js) handles push, so Flutter's caching worker is disabled.
-      - run: flutter build web --release --build-number=$BUILD_NUMBER --pwa-strategy=none --no-wasm-dry-run --dart-define=APP_VERSION_LABEL=${{ env.APP_VERSION_LABEL }}
+      - run: flutter build web --release --build-number=$BUILD_NUMBER ${{ inputs.version != '' && format('--build-name={0}', inputs.version) || '' }} --pwa-strategy=none --no-wasm-dry-run --dart-define=APP_VERSION_LABEL=${{ env.APP_VERSION_LABEL }}
       - name: Add SPA fallback for deep links
         run: cp build/web/index.html build/web/404.html
       - uses: actions/upload-artifact@v4

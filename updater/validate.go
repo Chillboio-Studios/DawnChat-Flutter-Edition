@@ -4,68 +4,27 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
 // validateJob is the hard gate that makes the previous incident impossible:
 // every path is proven sane before a single byte is copied or deleted.
+// The job carries only pid/exe/asset/staging — the install layout is derived
+// here in Go, so a caller cannot talk the helper into targeting an arbitrary
+// directory.
 func validateJob(job *Job) error {
 	if job.PID <= 0 {
 		return fmt.Errorf("invalid pid %d", job.PID)
 	}
 
-	install, err := cleanAbs(job.InstallDir)
-	if err != nil {
-		return fmt.Errorf("install dir: %w", err)
-	}
-	payload, err := cleanAbs(job.PayloadDir)
-	if err != nil {
-		return fmt.Errorf("payload dir: %w", err)
-	}
+	// --- staging: must live inside the OS temp tree with our prefix, or
+	// cleanup must refuse to delete it later.
 	staging, err := cleanAbs(job.StagingDir)
 	if err != nil {
 		return fmt.Errorf("staging dir: %w", err)
 	}
-	job.InstallDir = install
-	job.PayloadDir = payload
 	job.StagingDir = staging
-
-	// The install dir must exist and be a real directory.
-	if st, err := os.Stat(install); err != nil || !st.IsDir() {
-		return fmt.Errorf("install dir %q does not exist or is not a directory", install)
-	}
-
-	// Depth gate: refuse anything at or above two segments below the volume
-	// root. This rules out drive roots, filesystem roots, and profile roots —
-	// the shape of every catastrophic outcome.
-	if depthBelowRoot(install) < 2 {
-		return fmt.Errorf("install dir %q is too shallow to be an application directory", install)
-	}
-
-	// Home/profile gate: the install dir must not BE the user's home or its
-	// direct children that are shared spaces (Desktop, Documents, Downloads).
-	if home, err := os.UserHomeDir(); err == nil {
-		home = filepath.Clean(home)
-		if strings.EqualFold(install, home) {
-			return fmt.Errorf("install dir is the user home directory")
-		}
-		for _, shared := range []string{"Desktop", "Documents", "Downloads", "desktop", "documents", "downloads"} {
-			if strings.EqualFold(install, filepath.Join(home, shared)) {
-				return fmt.Errorf("install dir is the shared %q folder — refusing to treat it as an app directory", shared)
-			}
-		}
-	}
-
-	// The payload must exist and must live inside the staging dir.
-	if st, err := os.Stat(payload); err != nil || !st.IsDir() {
-		return fmt.Errorf("payload dir %q does not exist", payload)
-	}
-	if !withinDir(staging, payload) {
-		return fmt.Errorf("payload dir %q is not inside staging dir %q", payload, staging)
-	}
-
-	// The staging dir must live inside the OS temp tree and carry our prefix,
-	// or cleanup must refuse to delete it later.
 	tmp := filepath.Clean(os.TempDir())
 	if !withinDir(tmp, staging) {
 		return fmt.Errorf("staging dir %q is not inside the OS temp dir %q", staging, tmp)
@@ -74,91 +33,216 @@ func validateJob(job *Job) error {
 		return fmt.Errorf("staging dir %q does not have the expected prefix", staging)
 	}
 
-	// Install and payload must not overlap in either direction.
-	if withinDir(install, payload) || withinDir(payload, install) || strings.EqualFold(install, payload) {
-		return fmt.Errorf("install dir and payload dir overlap")
+	// --- asset: must exist, be a regular file, and live inside staging.
+	asset, err := cleanAbs(job.AssetPath)
+	if err != nil {
+		return fmt.Errorf("asset path: %w", err)
+	}
+	job.AssetPath = asset
+	if !withinDir(staging, asset) {
+		return fmt.Errorf("asset %q is not inside staging dir %q", asset, staging)
+	}
+	if st, err := os.Stat(asset); err != nil || !st.Mode().IsRegular() {
+		return fmt.Errorf("asset %q does not exist or is not a regular file", asset)
 	}
 
-	// The exe must exist inside the install dir — proof the install dir is
-	// really the application install and not some lookalike path.
-	if job.AppImagePath == "" {
-		exe, err := cleanAbs(job.ExePath)
-		if err != nil {
-			return fmt.Errorf("exe path: %w", err)
+	// --- exe/install layout derivation.
+	if err := deriveInstallLayout(job); err != nil {
+		return err
+	}
+
+	// The install dir must exist and be a real directory.
+	if st, err := os.Stat(job.InstallDir); err != nil || !st.IsDir() {
+		return fmt.Errorf("install dir %q does not exist or is not a directory", job.InstallDir)
+	}
+
+	// Depth gate: refuse anything at or above two segments below the volume
+	// root. This rules out drive roots, filesystem roots, and profile roots —
+	// the shape of every catastrophic outcome.
+	if depthBelowRoot(job.InstallDir) < 2 {
+		return fmt.Errorf("install dir %q is too shallow to be an application directory", job.InstallDir)
+	}
+
+	// Home/profile gate: the install dir must not BE the user's home or its
+	// direct children that are shared spaces (Desktop, Documents, Downloads).
+	if home, err := os.UserHomeDir(); err == nil {
+		home = filepath.Clean(home)
+		if strings.EqualFold(job.InstallDir, home) {
+			return fmt.Errorf("install dir is the user home directory")
 		}
-		job.ExePath = exe
-		if !withinDir(install, exe) && !onMacBundlePath(install, exe) {
-			return fmt.Errorf("exe path %q is not inside install dir %q", exe, install)
+		for _, shared := range []string{"Desktop", "Documents", "Downloads", "desktop", "documents", "downloads"} {
+			if strings.EqualFold(job.InstallDir, filepath.Join(home, shared)) {
+				return fmt.Errorf("install dir is the shared %q folder — refusing to treat it as an app directory", shared)
+			}
 		}
-		if _, err := os.Stat(exe); err != nil {
-			return fmt.Errorf("exe %q does not exist — %q may not be the real install dir", exe, install)
-		}
+	}
+
+	// The exe must exist — proof the install dir is really the application
+	// install and not some lookalike path.
+	if _, err := os.Stat(job.ExePath); err != nil {
+		return fmt.Errorf("exe %q does not exist — %q may not be the real install dir", job.ExePath, job.InstallDir)
 	}
 
 	return nil
 }
 
-// cleanAbs resolves ., symlinks-agnostic lexical cleaning, and absolutizes.
+// deriveInstallLayout computes the install dir and canonical exe path from
+// the job's exe_path. Three layouts exist:
+//
+//   - Windows / Linux binary: exe is a file directly inside the install dir.
+//   - Linux AppImage: the exe IS the install artifact — a single file
+//     replaced wholesale (job.AppImagePath set, install dir = its parent).
+//   - macOS: exe is <App>.app/Contents/MacOS/<bin>; the install dir is the
+//     .app bundle itself so the overlay happens bundle-to-bundle.
+func deriveInstallLayout(job *Job) error {
+	exe, err := cleanAbs(job.ExePath)
+	if err != nil {
+		return fmt.Errorf("exe path: %w", err)
+	}
+	job.ExePath = exe
+
+	if job.AppImagePath != "" {
+		appimg, err := cleanAbs(job.AppImagePath)
+		if err != nil {
+			return fmt.Errorf("appimage path: %w", err)
+		}
+		job.AppImagePath = appimg
+		job.InstallDir = filepath.Dir(appimg)
+		job.ExePath = appimg
+		return nil
+	}
+
+	if bundle := macAppBundle(exe); bundle != "" {
+		job.InstallDir = bundle
+		return nil
+	}
+
+	job.InstallDir = filepath.Dir(exe)
+	return nil
+}
+
+// macAppBundle returns the enclosing <Name>.app path for an executable at
+// <App>.app/Contents/MacOS/<bin>, or "" when the path has no such shape.
+func macAppBundle(exe string) string {
+	p := filepath.ToSlash(exe)
+	idx := strings.Index(p, ".app/Contents/MacOS/")
+	if idx < 0 {
+		return ""
+	}
+	if runtime.GOOS != "darwin" {
+		// On real macOS the shape check above is sufficient. Cross-platform
+		// (i.e. tests running on Windows/Linux) a user directory could in
+		// theory contain ".app/Contents/MacOS/" by coincidence — accepting
+		// the shape anyway is still safe there because the remainder of the
+		// validation gates apply to the derived bundle path either way.
+	}
+	return filepath.FromSlash(p[:idx+len(".app")])
+}
+
+// validatePayload runs after extraction: the payload must exist, live inside
+// staging, and not overlap the install tree. On macOS the real overlay unit
+// is the .app bundle inside the extraction root.
+func validatePayload(job *Job) error {
+	payload, err := cleanAbs(job.PayloadDir)
+	if err != nil {
+		return fmt.Errorf("payload dir: %w", err)
+	}
+	job.PayloadDir = payload
+
+	if st, err := os.Stat(payload); err != nil || !st.IsDir() {
+		return fmt.Errorf("payload dir %q does not exist", payload)
+	}
+	if !withinDir(job.StagingDir, payload) {
+		return fmt.Errorf("payload dir %q is not inside staging dir %q", payload, job.StagingDir)
+	}
+
+	// Install and payload must not overlap in either direction.
+	if withinDir(job.InstallDir, payload) || withinDir(payload, job.InstallDir) || strings.EqualFold(job.InstallDir, payload) {
+		return fmt.Errorf("install dir and payload dir overlap")
+	}
+
+	// macOS: locate the .app bundle exactly the way the Dart side used to —
+	// the bundle matching the live install's name first, then any *.app dir.
+	if strings.HasSuffix(job.InstallDir, ".app") {
+		bundleName := filepath.Base(job.InstallDir)
+		staged := filepath.Join(payload, bundleName)
+		if st, err := os.Stat(staged); err == nil && st.IsDir() {
+			job.PayloadDir = staged
+			return nil
+		}
+		entries, err := os.ReadDir(payload)
+		if err != nil {
+			return fmt.Errorf("reading payload root: %w", err)
+		}
+		for _, e := range entries {
+			if e.IsDir() && strings.HasSuffix(e.Name(), ".app") {
+				job.PayloadDir = filepath.Join(payload, e.Name())
+				return nil
+			}
+		}
+		return fmt.Errorf("no .app bundle found in the update payload")
+	}
+
+	return nil
+}
+
+// cleanAbs canonicalizes a path for comparison: absolute, cleaned, symlink-
+// resolved when possible.
 func cleanAbs(p string) (string, error) {
 	if p == "" {
 		return "", fmt.Errorf("empty path")
 	}
-	if !filepath.IsAbs(p) {
-		abs, err := filepath.Abs(p)
-		if err != nil {
-			return "", err
-		}
-		p = abs
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
 	}
-	return filepath.Clean(p), nil
+	abs = filepath.Clean(abs)
+	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+		abs = resolved
+	}
+	return abs, nil
 }
 
-// withinDir reports whether child is equal to or inside parent.
+// withinDir reports whether child is inside parent (strictly — not equal).
 func withinDir(parent, child string) bool {
-	parent = filepath.Clean(parent)
-	child = filepath.Clean(child)
-	if strings.EqualFold(parent, child) {
-		return true
-	}
 	rel, err := filepath.Rel(parent, child)
 	if err != nil {
 		return false
 	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+	if rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		return false
+	}
+	return true
 }
 
-// depthBelowRoot counts path segments below the volume root.
+// depthBelowRoot counts path segments below the volume/filesystem root.
 func depthBelowRoot(p string) int {
-	p = filepath.Clean(p)
 	vol := filepath.VolumeName(p)
 	rest := strings.TrimPrefix(p, vol)
 	rest = strings.Trim(rest, string(filepath.Separator))
 	if rest == "" {
 		return 0
 	}
-	return len(strings.Split(rest, string(filepath.Separator)))
+	depth := 0
+	for _, seg := range strings.Split(rest, string(filepath.Separator)) {
+		if seg != "" && seg != "." {
+			depth++
+		}
+	}
+	return depth
 }
 
-// onMacBundlePath allows the macOS case where the exe lives inside the .app
-// bundle nested below the install parent dir.
-func onMacBundlePath(install, exe string) bool {
-	return strings.Contains(filepath.ToSlash(exe), ".app/Contents/MacOS/")
-}
-
-// cleanupStaging deletes the staging directory, re-validating immediately
-// before deletion. This is the ONLY recursive delete in the program.
 func cleanupStaging(l *logger, staging string) error {
-	staging = filepath.Clean(staging)
+	// Re-validate immediately before deleting: the ONLY recursive delete in
+	// this program must never be aimed at anything but a validated staging
+	// tree inside the OS temp dir.
 	tmp := filepath.Clean(os.TempDir())
-	if !withinDir(tmp, staging) {
-		return fmt.Errorf("refusing: %q is not inside temp", staging)
+	clean := filepath.Clean(staging)
+	if !withinDir(tmp, clean) {
+		return fmt.Errorf("refusing cleanup: %q is not inside temp %q", clean, tmp)
 	}
-	if !strings.HasPrefix(filepath.Base(staging), "dawnchat-update-") {
-		return fmt.Errorf("refusing: %q lacks the dawnchat-update- prefix", staging)
+	if !strings.HasPrefix(filepath.Base(clean), "dawnchat-update-") {
+		return fmt.Errorf("refusing cleanup: %q lacks the staging prefix", clean)
 	}
-	if depthBelowRoot(staging) < depthBelowRoot(tmp)+1 {
-		return fmt.Errorf("refusing: %q is shallower than expected inside temp", staging)
-	}
-	l.log("cleaning staging %q", staging)
-	return os.RemoveAll(staging)
+	return os.RemoveAll(clean)
 }

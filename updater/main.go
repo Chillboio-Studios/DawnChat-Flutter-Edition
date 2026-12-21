@@ -26,10 +26,15 @@ import (
 type Job struct {
 	PID          int    `json:"pid"`
 	InstallDir   string `json:"install_dir"`
-	PayloadDir   string `json:"payload_dir"`
+	AssetPath    string `json:"asset_path"`
 	StagingDir   string `json:"staging_dir"`
 	ExePath      string `json:"exe_path"`
 	AppImagePath string `json:"appimage_path,omitempty"`
+
+	// PayloadDir is never read from the job file: the helper derives it as
+	// <staging>/extracted after extracting the asset itself. Trusting a
+	// caller-supplied payload path is unnecessary attack surface.
+	PayloadDir string `json:"-"`
 }
 
 type logger struct{ f *os.File }
@@ -76,13 +81,30 @@ func main() {
 	// that reason; closeLog is called explicitly ahead of cleanupStaging.
 
 	l.log("updater starting (job %s)", *jobPath)
-	l.log("pid=%d install=%q payload=%q staging=%q exe=%q appimage=%q",
-		job.PID, job.InstallDir, job.PayloadDir, job.StagingDir, job.ExePath, job.AppImagePath)
+	l.log("pid=%d install=%q asset=%q staging=%q exe=%q appimage=%q",
+		job.PID, job.InstallDir, job.AssetPath, job.StagingDir, job.ExePath, job.AppImagePath)
 
 	if err := validateJob(&job); err != nil {
 		fatal(l, "validation refused the update: %v", err)
 	}
 	l.log("validation passed")
+
+	// Extraction happens inside this binary — pure stdlib, no external tools.
+	// Doing it here (rather than in the app) means no console-subsystem child
+	// processes are ever spawned from the GUI app, and no shell of any kind
+	// exists anywhere in the update chain.
+	extracted := filepath.Join(job.StagingDir, "extracted")
+	if err := os.MkdirAll(extracted, 0o755); err != nil {
+		fatal(l, "cannot create extraction dir: %v", err)
+	}
+	if err := extractAsset(l, job.AssetPath, extracted); err != nil {
+		fatal(l, "extraction failed: %v", err)
+	}
+	job.PayloadDir = extracted
+	if err := validatePayload(&job); err != nil {
+		fatal(l, "payload validation refused the update: %v", err)
+	}
+	l.log("extraction completed and validated")
 
 	waitForProcessExit(l, job.PID, 60*time.Second)
 

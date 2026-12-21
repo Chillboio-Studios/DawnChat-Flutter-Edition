@@ -19,10 +19,8 @@ const updaterRepoOwner = 'Chillboio-Studios';
 const updaterRepoName = 'DawnChat-Flutter-Edition';
 
 bool get updaterSupported {
-  // HARD DISABLED: the shell-script swapper destroyed user files (install dir
-  // and parent directory contents). No checks, no downloads, no applies until
-  // the updater is rewritten as a validated standalone binary.
-  return false;
+  if (kIsWeb) return false;
+  return Platform.isWindows || Platform.isMacOS || Platform.isLinux;
 }
 
 bool get isEdgeBuild => appVersionLabel.startsWith('BE-');
@@ -169,6 +167,7 @@ class DesktopUpdater extends ChangeNotifier {
   Timer? _timer;
   bool _disposed = false;
   Directory? _stagingDir;
+  String? _assetPath;
 
   static const _apiBase = 'https://api.github.com/repos';
 
@@ -309,7 +308,11 @@ class DesktopUpdater extends ChangeNotifier {
       }
       await sink.close();
       client.close();
-      await _extract(assetFile, tmp);
+      // No extraction here: the standalone Go helper extracts the archive
+      // itself (pure stdlib). Nothing in this process ever spawns tar/unzip
+      // or a shell — console-subsystem children of a GUI app flash a console
+      // window on Windows, which is exactly what the helper exists to avoid.
+      _assetPath = assetFile.path;
       status = UpdateStatus.readyToApply;
     } catch (e) {
       status = UpdateStatus.error;
@@ -319,30 +322,9 @@ class DesktopUpdater extends ChangeNotifier {
     _emit();
   }
 
-  Future<void> _extract(File asset, Directory staging) async {
-    final extractDir = Directory('${staging.path}${Platform.pathSeparator}extracted');
-    await extractDir.create();
-    final name = asset.path.toLowerCase();
-    if (name.endsWith('.appimage')) {
-      // No extraction: the file itself is the update payload.
-      await asset.rename('${extractDir.path}${Platform.pathSeparator}DawnChat.AppImage');
-      return;
-    }
-    // System tar handles zip and tar.gz on every supported desktop platform
-    // (Windows 10+ ships bsdtar as tar.exe).
-    final result = await Process.run(
-      'tar',
-      ['-xf', asset.path, '-C', extractDir.path],
-      runInShell: true,
-    );
-    if (result.exitCode != 0) {
-      throw StateError('extraction failed: ${result.stderr}');
-    }
-  }
-
-  /// Writes the platform swap script, launches it detached, and exits the
-  /// app. The script waits for this process to die, copies the staged files
-  /// over the install location, relaunches, and cleans up.
+  /// Launches the standalone updater helper and exits the app. The helper
+  /// waits for this process to die, overlay-copies the staged files over the
+  /// install location, relaunches, and cleans up.
   Future<void> applyAndRestart() async {
     if (status != UpdateStatus.readyToApply || _stagingDir == null) return;
     status = UpdateStatus.applying;
@@ -357,93 +339,61 @@ class DesktopUpdater extends ChangeNotifier {
     }
   }
 
-  String get _installDir => File(Platform.resolvedExecutable).parent.path;
-
   bool get _isAppImage =>
       Platform.isLinux && (Platform.environment['APPIMAGE'] ?? '').isNotEmpty;
 
+  /// Launches the standalone updater helper detached and exits the app. The
+  /// helper is a small Go binary shipped next to the application executable;
+  /// it validates every path, waits for this process to exit, overlay-copies
+  /// the payload, relaunches, and cleans staging — with no shell anywhere in
+  /// the chain. Copy-only semantics mean user data cannot be destroyed even
+  /// in the presence of bugs.
   Future<void> _launchSwapper() async {
     final staging = _stagingDir!;
-    final extracted = '${staging.path}${Platform.pathSeparator}extracted';
-    if (Platform.isWindows) {
-      final script = File('${staging.path}${Platform.pathSeparator}apply.ps1');
-      final exe = Platform.resolvedExecutable;
-      await script.writeAsString('''
-\$ErrorActionPreference = 'Stop'
-\$src = '${_psEscape(extracted)}'
-\$dst = '${_psEscape(_installDir)}'
-\$exe = '${_psEscape(exe)}'
-while (Get-Process -Id ${pidOfSelf()} -ErrorAction SilentlyContinue) {
-  Start-Sleep -Milliseconds 500
-}
-Copy-Item -Path "\$src\\*" -Destination \$dst -Recurse -Force
-Start-Process -FilePath \$exe -WorkingDirectory \$dst
-Remove-Item -Recurse -Force '${_psEscape(staging.path)}' -ErrorAction SilentlyContinue
-''');
-      await Process.start(
-        'powershell',
-        ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', script.path],
-        mode: ProcessStartMode.detached,
+    final assetPath = _assetPath;
+    if (assetPath == null) {
+      throw StateError('no downloaded asset in staging — cannot apply');
+    }
+
+    // The helper ships adjacent to the executable in every desktop package.
+    final helperName = Platform.isWindows ? 'dawnchat-updater.exe' : 'dawnchat-updater';
+    final exeDir = File(Platform.resolvedExecutable).parent.path;
+    final bundled = File('$exeDir${Platform.pathSeparator}$helperName');
+    if (!await bundled.exists()) {
+      throw StateError(
+        'the updater helper ($helperName) is missing next to the application — '
+        'install the current release manually once and self-updates will work from then on',
       );
-      return;
     }
 
-    if (Platform.isMacOS) {
-      // The executable lives inside <App>.app/Contents/MacOS; the update
-      // payload zip contains the .app bundle at its root.
-      final exeFile = File(Platform.resolvedExecutable);
-      final appBundle = exeFile.parent.parent.parent.path; // <name>.app
-      final parentDir = File(appBundle).parent.path;
-      final appName = appBundle.split(Platform.pathSeparator).last;
-      final script = File('${staging.path}/apply.sh');
-      await script.writeAsString('''
-#!/bin/bash
-while kill -0 ${pidOfSelf()} 2>/dev/null; do sleep 0.5; done
-APP_SRC="\$(find '${_shEscape(extracted)}' -maxdepth 2 -name '*.app' | head -1)"
-if [ -z "\$APP_SRC" ]; then exit 1; fi
-TARGET='${_shEscape(parentDir)}/$appName'
-BACKUP="\$TARGET.update-backup"
-rm -rf "\$BACKUP"
-mv "\$TARGET" "\$BACKUP" 2>/dev/null
-if ditto "\$APP_SRC" "\$TARGET"; then
-  rm -rf "\$BACKUP"
-else
-  rm -rf "\$TARGET"
-  mv "\$BACKUP" "\$TARGET" 2>/dev/null
-  exit 1
-fi
-open "\$TARGET"
-rm -rf '${_shEscape(staging.path)}'
-''');
-      await Process.start('chmod', ['+x', script.path]);
-      await Process.start('bash', [script.path], mode: ProcessStartMode.detached);
-      return;
+    // The helper runs from its own copy outside the staging tree, because on
+    // Windows a running executable cannot be deleted — and staging cleanup is
+    // one of its jobs.
+    final runCopy = File('${Directory.systemTemp.path}${Platform.pathSeparator}$helperName');
+    await bundled.copy(runCopy.path);
+    if (!Platform.isWindows) {
+      await Process.run('chmod', ['+x', runCopy.path]);
     }
 
-    // Linux
-    final script = File('${staging.path}/apply.sh');
-    if (_isAppImage) {
-      final imagePath = Platform.environment['APPIMAGE']!;
-      await script.writeAsString('''
-#!/bin/bash
-while kill -0 ${pidOfSelf()} 2>/dev/null; do sleep 0.5; done
-cp -f '${_shEscape(extracted)}/DawnChat.AppImage' '${_shEscape(imagePath)}'
-chmod +x '${_shEscape(imagePath)}'
-'${_shEscape(imagePath)}' &
-rm -rf '${_shEscape(staging.path)}'
-''');
-    } else {
-      final exe = Platform.resolvedExecutable;
-      await script.writeAsString('''
-#!/bin/bash
-while kill -0 ${pidOfSelf()} 2>/dev/null; do sleep 0.5; done
-cp -rf '${_shEscape(extracted)}'/* '${_shEscape(_installDir)}/'
-'${_shEscape(exe)}' &
-rm -rf '${_shEscape(staging.path)}'
-''');
-    }
-    await Process.start('chmod', ['+x', script.path]);
-    await Process.start('bash', [script.path], mode: ProcessStartMode.detached);
+    // Minimal job: the helper derives the install layout itself (exe dir,
+    // .app bundle, or AppImage single-file) and extracts the asset in pure
+    // Go. Fewer caller-supplied paths means less attack surface.
+    final appImagePath = _isAppImage ? Platform.environment['APPIMAGE']! : null;
+    final job = jsonEncode(<String, Object?>{
+      'pid': pid,
+      'exe_path': Platform.resolvedExecutable,
+      'asset_path': assetPath,
+      'staging_dir': staging.path,
+      'appimage_path': ?appImagePath,
+    });
+    final jobFile = File('${staging.path}${Platform.pathSeparator}job.json');
+    await jobFile.writeAsString(job);
+
+    await Process.start(
+      runCopy.path,
+      ['-job', jobFile.path],
+      mode: ProcessStartMode.detached,
+    );
   }
 
   Future<void> _cleanupStaging() async {
@@ -451,6 +401,7 @@ rm -rf '${_shEscape(staging.path)}'
       await _stagingDir?.delete(recursive: true);
     } catch (_) {}
     _stagingDir = null;
+    _assetPath = null;
   }
 
   @override
@@ -463,6 +414,4 @@ rm -rf '${_shEscape(staging.path)}'
 
 int pidOfSelf() => pid;
 
-String _psEscape(String path) => path.replaceAll("'", "''");
 
-String _shEscape(String path) => path.replaceAll("'", "'\\''");

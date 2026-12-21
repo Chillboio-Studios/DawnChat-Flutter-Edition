@@ -164,3 +164,27 @@ func copyFile(src, dst string, mode os.FileMode) error {
 	}
 	return nil
 }
+
+// writeFileAtomic writes a stream to dst using the same temp-then-rename
+// discipline as copyFile: a crash mid-extraction never leaves a truncated
+// file under its final name.
+func writeFileAtomic(dst string, in io.Reader, mode os.FileMode) error {
+	if mode == 0 {
+		mode = 0o644
+	}
+	tmp := dst + ".updater-partial"
+	out, err := os.OpenFile(tmp, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
+	if err != nil {
+		return err
+	}
+	if _, err := io.Copy(out, in); err != nil {
+		out.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := out.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
