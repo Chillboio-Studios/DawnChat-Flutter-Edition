@@ -677,10 +677,8 @@ class SettingsStore extends ChangeNotifier {
       _persistGlobal();
       await flushStorage();
     }
-    if (!alreadyMigrated || authChanged) {
-      await pruneOrphanedAccountData();
-      await flushStorage();
-    }
+    await pruneOrphanedAccountData();
+    await flushStorage();
 
     _openAccountScope(activeSessionFor(null)?.scope, notify: false);
   }
