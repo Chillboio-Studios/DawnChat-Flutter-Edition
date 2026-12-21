@@ -407,6 +407,11 @@ jobs:
             while IFS= read -r -d '' f; do sign_item "$f"; done
           find "$APP_PATH/Contents" \( -name "*.framework" -o -name "*.appex" -o -name "*.xpc" \) -print0 |
             while IFS= read -r -d '' item; do sign_item "$item"; done
+          # The updater helper is a nested standalone executable in Contents/MacOS —
+          # it matches neither the dylib nor the bundle globs above, and the final
+          # bundle seal fails with "code object is not signed at all" unless it is
+          # signed explicitly first.
+          [ ! -f "$APP_PATH/Contents/MacOS/dawnchat-updater" ] || sign_item "$APP_PATH/Contents/MacOS/dawnchat-updater"
           ENTITLEMENTS_FILE="$RUNNER_TEMP/DawnChat.Release.entitlements"
           cp macos/Runner/Release.entitlements "$ENTITLEMENTS_FILE"
           upsert_entitlement() {
