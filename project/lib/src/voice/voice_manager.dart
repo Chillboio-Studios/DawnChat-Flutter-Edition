@@ -95,6 +95,12 @@ class VoiceManager extends ChangeNotifier {
       toggleDeafen: toggleDeafen,
     );
     _lastInputMode = settings.inputMode;
+    _lastAudioInput = settings.audioInput;
+    _lastVideoInput = settings.videoInput;
+    _lastAudioOutput = settings.audioOutput;
+    _lastEchoCancellation = settings.echoCancellation;
+    _lastAutoGainControl = settings.autoGainControl;
+    _lastNoiseSuppression = settings.noiseSuppression;
     settings.addListener(_applySettings);
     CallService.listen(_onCallServiceEvent);
   }
@@ -133,13 +139,41 @@ class VoiceManager extends ChangeNotifier {
   bool showBar = true;
   final Set<String> speaking = {};
   final ValueNotifier<String?> lastError = ValueNotifier(null);
-  final Set<String> _screenShareTracks = {};
+  /// Participants whose screenshare the user has chosen to watch. Shares
+  /// are opt-in: video and share-audio stay unsubscribed (no bandwidth)
+  /// until the user clicks Watch Stream, like Discord.
+  final Set<String> _watching = {};
   Timer? _pushToTalkTimer;
   bool pushToTalkActive = false;
   bool pushToMuteActive = false;
   Future<void> _micSync = Future.value();
   int _connectGeneration = 0;
   String? _lastInputMode;
+  String? _lastAudioInput;
+  String? _lastVideoInput;
+  String? _lastAudioOutput;
+  bool _lastEchoCancellation = true;
+  bool _lastAutoGainControl = true;
+  String _lastNoiseSuppression = '';
+  bool _restartingMic = false;
+  bool _restartingCamera = false;
+  bool _micRestartDirty = false;
+  bool _cameraRestartDirty = false;
+
+  /// Capture options reflecting the current settings. Passed explicitly on
+  /// every (re)enable so mid-call settings changes apply to tracks started
+  /// later; the Room-level defaults captured at connect time would go stale.
+  AudioCaptureOptions _audioCaptureOptions() => AudioCaptureOptions(
+    deviceId: settings.audioInput,
+    echoCancellation: settings.echoCancellation,
+    noiseSuppression: settings.noiseSuppression != 'disabled',
+    autoGainControl: settings.autoGainControl,
+  );
+
+  CameraCaptureOptions _cameraCaptureOptions() => CameraCaptureOptions(
+    deviceId: settings.videoInput,
+    params: VideoParametersPresets.h720_169,
+  );
 
   bool get inCall => channelId != null && state != VoiceState.ready;
   bool get connected => state == VoiceState.connected;
@@ -254,16 +288,8 @@ class VoiceManager extends ChangeNotifier {
         roomOptions: RoomOptions(
           adaptiveStream: true,
           dynacast: true,
-          defaultAudioCaptureOptions: AudioCaptureOptions(
-            deviceId: settings.audioInput,
-            echoCancellation: settings.echoCancellation,
-            noiseSuppression: settings.noiseSuppression != 'disabled',
-            autoGainControl: settings.autoGainControl,
-          ),
-          defaultCameraCaptureOptions: CameraCaptureOptions(
-            deviceId: settings.videoInput,
-            params: VideoParametersPresets.h720_169,
-          ),
+          defaultAudioCaptureOptions: _audioCaptureOptions(),
+          defaultCameraCaptureOptions: _cameraCaptureOptions(),
           defaultVideoPublishOptions: const VideoPublishOptions(
             videoEncoding: VideoEncoding(maxBitrate: 1700000, maxFramerate: 30),
           ),
@@ -279,24 +305,28 @@ class VoiceManager extends ChangeNotifier {
           notifyListeners();
         })
         ..on<ParticipantConnectedEvent>((_) => sounds.play('userJoinVoice'))
-        ..on<ParticipantDisconnectedEvent>((_) => sounds.play('userLeaveVoice'))
+        ..on<ParticipantDisconnectedEvent>((e) {
+          _watching.remove(e.participant.sid);
+          sounds.play('userLeaveVoice');
+        })
         ..on<TrackPublishedEvent>((e) {
           final pub = e.publication;
-          if (pub.kind == TrackType.AUDIO) {
+          if (pub.source == TrackSource.screenShareVideo) {
+            sounds.play('streamStart');
+            // Screenshares are opt-in — only subscribe when the user has
+            // chosen to watch this participant's stream.
+            if (_watching.contains(e.participant.sid)) pub.subscribe();
+          } else if (pub.source == TrackSource.screenShareAudio) {
+            if (_watching.contains(e.participant.sid)) pub.subscribe();
+          } else if (pub.kind == TrackType.AUDIO) {
             if (!settings.deafen) pub.subscribe();
-          } else if (pub.source == TrackSource.screenShareVideo) {
-            pub.subscribe();
           }
         })
         ..on<TrackSubscribedEvent>((e) {
-          if (e.publication.source == TrackSource.screenShareVideo) {
-            _screenShareTracks.add(e.publication.sid);
-            sounds.play('streamStart');
-          }
           _applyVolumes();
         })
         ..on<TrackUnpublishedEvent>((e) {
-          if (_screenShareTracks.remove(e.publication.sid)) {
+          if (e.publication.source == TrackSource.screenShareVideo) {
             sounds.play('streamEnd');
           }
         })
@@ -330,21 +360,16 @@ class VoiceManager extends ChangeNotifier {
       _syncCallService();
       for (final p in r.remoteParticipants.values) {
         for (final pub in p.trackPublications.values) {
-          if (pub.kind == TrackType.AUDIO && !settings.deafen) pub.subscribe();
-          if (pub.source == TrackSource.screenShareVideo) {
-            _screenShareTracks.add(pub.sid);
+          if (pub.source == TrackSource.screenShareVideo ||
+              pub.source == TrackSource.screenShareAudio) {
+            if (_watching.contains(p.sid)) pub.subscribe();
+          } else if (pub.kind == TrackType.AUDIO && !settings.deafen) {
+            pub.subscribe();
           }
         }
       }
-      if (settings.audioOutput != null) {
-        final outs = await Hardware.instance.audioOutputs();
-        if (!current()) return;
-        final match = outs.where((d) => d.deviceId == settings.audioOutput);
-        if (match.isNotEmpty) {
-          await Hardware.instance.selectAudioOutput(match.first);
-        }
-        if (!current()) return;
-      }
+      await _selectConfiguredAudioOutput();
+      if (!current()) return;
       await _syncMicrophone();
       if (!current()) return;
       sounds.play('userJoinVoice');
@@ -371,7 +396,7 @@ class VoiceManager extends ChangeNotifier {
     layout = null;
     focusId = null;
     speaking.clear();
-    _screenShareTracks.clear();
+    _watching.clear();
     _listener?.dispose();
     _listener = null;
     r?.removeListener(_onRoomChanged);
@@ -412,7 +437,97 @@ class VoiceManager extends ChangeNotifier {
       _syncMicrophone();
       notifyListeners();
     }
+
+    // Voice/video device and processing changes apply immediately to the
+    // live call — requiring a rejoin was a frequent complaint. When the
+    // relevant track is not currently published there is nothing to
+    // restart; the fresh options are picked up the next time the track is
+    // enabled because every enable passes them explicitly.
+    final micRelevantChanged =
+        _lastAudioInput != settings.audioInput ||
+        _lastEchoCancellation != settings.echoCancellation ||
+        _lastNoiseSuppression != settings.noiseSuppression ||
+        _lastAutoGainControl != settings.autoGainControl;
+    if (micRelevantChanged) {
+      _lastAudioInput = settings.audioInput;
+      _lastEchoCancellation = settings.echoCancellation;
+      _lastNoiseSuppression = settings.noiseSuppression;
+      _lastAutoGainControl = settings.autoGainControl;
+      unawaited(_restartMicrophoneWithCurrentOptions());
+    }
+    if (_lastVideoInput != settings.videoInput) {
+      _lastVideoInput = settings.videoInput;
+      unawaited(_restartCameraWithCurrentOptions());
+    }
+    if (_lastAudioOutput != settings.audioOutput) {
+      _lastAudioOutput = settings.audioOutput;
+      unawaited(_selectConfiguredAudioOutput());
+    }
     _applyVolumes();
+  }
+
+  Future<void> _restartMicrophoneWithCurrentOptions() async {
+    if (_restartingMic) {
+      // A restart is in flight — mark dirty so it re-runs with the newest
+      // options once the current one settles.
+      _micRestartDirty = true;
+      return;
+    }
+    final track = room?.localParticipant?.audioTrackPublications
+        .where((p) => p.source == TrackSource.microphone)
+        .map((p) => p.track)
+        .whereType<LocalAudioTrack>()
+        .firstOrNull;
+    if (track == null) return;
+    _restartingMic = true;
+    try {
+      await track.restartTrack(_audioCaptureOptions());
+    } catch (e) {
+      _report(e);
+    } finally {
+      _restartingMic = false;
+    }
+    if (_micRestartDirty) {
+      _micRestartDirty = false;
+      unawaited(_restartMicrophoneWithCurrentOptions());
+    }
+  }
+
+  Future<void> _restartCameraWithCurrentOptions() async {
+    if (_restartingCamera) {
+      _cameraRestartDirty = true;
+      return;
+    }
+    final track = room?.localParticipant?.videoTrackPublications
+        .where((p) => p.source == TrackSource.camera)
+        .map((p) => p.track)
+        .whereType<LocalVideoTrack>()
+        .firstOrNull;
+    if (track == null) return;
+    _restartingCamera = true;
+    try {
+      await track.restartTrack(_cameraCaptureOptions());
+    } catch (e) {
+      _report(e);
+    } finally {
+      _restartingCamera = false;
+    }
+    if (_cameraRestartDirty) {
+      _cameraRestartDirty = false;
+      unawaited(_restartCameraWithCurrentOptions());
+    }
+  }
+
+  Future<void> _selectConfiguredAudioOutput() async {
+    final wanted = settings.audioOutput;
+    if (wanted == null) return;
+    try {
+      final outs = await Hardware.instance.audioOutputs();
+      final match = outs.where((d) => d.deviceId == wanted);
+      if (match.isNotEmpty) {
+        await Hardware.instance.selectAudioOutput(match.first);
+      }
+    } catch (_) {}
   }
 
   Future<void> _syncMicrophone() {
@@ -431,7 +546,10 @@ class VoiceManager extends ChangeNotifier {
             return;
           }
           try {
-            await r.localParticipant?.setMicrophoneEnabled(enabled);
+            await r.localParticipant?.setMicrophoneEnabled(
+              enabled,
+              audioCaptureOptions: _audioCaptureOptions(),
+            );
           } catch (e) {
             if (enabled) {
               settings.micOn = false;
@@ -514,9 +632,12 @@ class VoiceManager extends ChangeNotifier {
       if (fromMute) settings.micOn = true;
       for (final p in r.remoteParticipants.values) {
         for (final pub in p.audioTrackPublications) {
+          // Share audio stays gated behind the watch opt-in even when
+          // undeafening — only microphone audio is always live.
+          final shareAudio = pub.source == TrackSource.screenShareAudio;
           if (next) {
             await pub.unsubscribe();
-          } else {
+          } else if (!shareAudio || _watching.contains(p.sid)) {
             await pub.subscribe();
           }
         }
@@ -545,7 +666,10 @@ class VoiceManager extends ChangeNotifier {
     final r = room;
     if (r == null) return;
     try {
-      await r.localParticipant?.setCameraEnabled(!video);
+      await r.localParticipant?.setCameraEnabled(
+        !video,
+        cameraCaptureOptions: _cameraCaptureOptions(),
+      );
     } catch (e) {
       _report(e);
     }
@@ -572,6 +696,28 @@ class VoiceManager extends ChangeNotifier {
       ),
     );
     notifyListeners();
+  }
+
+  // Tracked parameters of the active screenshare so it can be reconfigured
+  // mid-share without forcing the user to start over.
+  String? _shareSourceId;
+  String _shareQuality = 'low';
+  bool _shareAudio = false;
+
+  /// The publication carrying the share's system-audio capture, if the
+  /// current share was started with audio.
+  LocalTrackPublication? _screenShareAudioPublication() {
+    for (final pub
+        in room?.localParticipant?.audioTrackPublications ?? const []) {
+      if (pub.source == TrackSource.screenShareAudio) return pub;
+    }
+    return null;
+  }
+
+  /// Whether share audio is currently audible to remote participants.
+  bool get screenShareAudioActive {
+    final pub = _screenShareAudioPublication();
+    return pub != null && !pub.muted;
   }
 
   Future<void> stopScreenshare() async {
@@ -622,9 +768,116 @@ class VoiceManager extends ChangeNotifier {
           maxFrameRate: quality == 'text' ? 5 : 30,
         ),
       );
+      _shareSourceId = sourceId;
+      _shareQuality = quality;
+      _shareAudio = audio;
+      if (audio) unawaited(_excludeOwnAudioFromShare());
       sounds.play('streamStart');
     } catch (e) {
       _report(e);
+    }
+    notifyListeners();
+  }
+
+  /// Current share parameters, for pre-filling the reconfiguration UI.
+  (String? sourceId, String quality, bool audio) get screenshareParams =>
+      (_shareSourceId, _shareQuality, _shareAudio);
+
+  /// Ask the capture pipeline to leave DawnChat's own audio out of the
+  /// shared system mix, so remote participants don't hear the call echoed
+  /// back through the share. On web this maps to the restrictOwnAudio
+  /// constrainable property (Chrome 141+); browsers that don't know it
+  /// ignore unknown constraints. On Windows desktop the loopback capturer
+  /// already excludes this process natively, making this a no-op there.
+  Future<void> _excludeOwnAudioFromShare() async {
+    final pub = _screenShareAudioPublication();
+    final track = pub?.track;
+    if (track == null) return;
+    try {
+      await track.mediaStreamTrack.applyConstraints({
+        'restrictOwnAudio': true,
+      });
+    } catch (_) {
+      // Platforms without support for the constraint throw or reject —
+      // capture still works, just without self-exclusion.
+    }
+  }
+
+  /// Toggle the share's system audio without interrupting the video. When
+  /// the share was started without audio there is no audio track to unmute,
+  /// so enabling audio then requires reconfiguring the share.
+  Future<void> toggleScreenShareAudio() async {
+    final pub = _screenShareAudioPublication();
+    if (pub == null) {
+      // No audio track exists — enabling audio means restarting the share.
+      await changeScreenshare(audio: true);
+      return;
+    }
+    try {
+      if (pub.muted) {
+        await pub.unmute(stopOnMute: false);
+      } else {
+        await pub.mute(stopOnMute: false);
+      }
+    } catch (e) {
+      _report(e);
+    }
+    notifyListeners();
+  }
+
+  /// Restart the active share with new parameters, preserving any not
+  /// specified. [newSourceId] replaces the capture source only when
+  /// non-null. The video blips for a moment — OS-level capture cannot
+  /// hot-swap sources — but the user stays in the call.
+  Future<void> changeScreenshare({
+    String? newSourceId,
+    String? quality,
+    bool? audio,
+  }) async {
+    if (!screenshare) return;
+    final nextAudio = audio ?? _shareAudio;
+    final nextQuality = quality ?? _shareQuality;
+    final nextSource = newSourceId ?? _shareSourceId;
+    await stopScreenshare();
+    if (!connected) return;
+    await startScreenshare(
+      sourceId: nextSource,
+      quality: nextQuality,
+      audio: nextAudio,
+    );
+  }
+
+  /// Whether the user has opted in to watching this participant's stream.
+  bool isWatching(String participantSid) => _watching.contains(participantSid);
+
+  /// Opt in to a remote screenshare: subscribes the video and share-audio
+  /// tracks so bandwidth only flows for streams actually being watched.
+  Future<void> watchStream(Participant participant) async {
+    if (participant is! RemoteParticipant) return;
+    _watching.add(participant.sid);
+    for (final pub in participant.trackPublications.values) {
+      if (pub.source == TrackSource.screenShareVideo ||
+          pub.source == TrackSource.screenShareAudio) {
+        try {
+          await pub.subscribe();
+        } catch (_) {}
+      }
+    }
+    notifyListeners();
+  }
+
+  /// Stop watching: unsubscribes the stream's tracks so no bandwidth is
+  /// consumed by a share nobody is looking at.
+  Future<void> stopWatching(Participant participant) async {
+    if (participant is! RemoteParticipant) return;
+    _watching.remove(participant.sid);
+    for (final pub in participant.trackPublications.values) {
+      if (pub.source == TrackSource.screenShareVideo ||
+          pub.source == TrackSource.screenShareAudio) {
+        try {
+          await pub.unsubscribe();
+        } catch (_) {}
+      }
     }
     notifyListeners();
   }

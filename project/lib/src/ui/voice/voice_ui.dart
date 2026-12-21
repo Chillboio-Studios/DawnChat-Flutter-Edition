@@ -19,6 +19,7 @@ import '../menus/user_menu.dart';
 import '../profile/profile.dart';
 import '../widgets.dart';
 import '../../core/i18n.dart';
+import 'source_picker.dart';
 
 enum BtnVariant { filled, tonal, standard, error }
 
@@ -295,7 +296,13 @@ Future<void> toggleScreenshareUi(
   VoiceManager voice,
 ) async {
   final settings = context.read<SettingsStore>();
-  if (voice.screenshare) return voice.stopScreenshare();
+  if (voice.screenshare) {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _ActiveShareControlDialog(voice: voice),
+    );
+    return;
+  }
   String? sourceId;
   final desktop =
       !kIsWeb &&
@@ -303,12 +310,9 @@ Future<void> toggleScreenshareUi(
           defaultTargetPlatform == TargetPlatform.windows ||
           defaultTargetPlatform == TargetPlatform.macOS);
   if (desktop) {
-    final source = await showDialog<dynamic>(
-      context: context,
-      builder: (_) => lk.ScreenSelectDialog(),
-    );
+    final source = await SourcePickerDialog.show(context);
     if (source == null) return;
-    sourceId = source.id as String?;
+    sourceId = source.id;
   }
   var quality = settings.screenShareQuality;
   var audio = settings.screenShareAudio;
@@ -424,6 +428,157 @@ class _ScreenShareSettingsDialogState
   );
 }
 
+/// Controls for an in-progress screenshare: toggling share audio applies
+/// instantly, while changing the capture quality or source stages a brief
+/// share restart until Apply is pressed.
+class _ActiveShareControlDialog extends StatefulWidget {
+  const _ActiveShareControlDialog({required this.voice});
+  final VoiceManager voice;
+
+  @override
+  State<_ActiveShareControlDialog> createState() =>
+      _ActiveShareControlDialogState();
+}
+
+class _ActiveShareControlDialogState extends State<_ActiveShareControlDialog> {
+  late String quality = widget.voice.screenshareParams.$2;
+  String? newSourceId;
+  String? newSourceName;
+  bool applying = false;
+
+  bool get restartNeeded =>
+      newSourceId != null || quality != widget.voice.screenshareParams.$2;
+
+  Future<void> pickSource() async {
+    final source = await SourcePickerDialog.show(context);
+    if (source != null && mounted) {
+      setState(() {
+        newSourceId = source.id;
+        newSourceName = source.name;
+      });
+    }
+  }
+
+  Future<void> apply() async {
+    if (applying) return;
+    setState(() => applying = true);
+    await widget.voice.changeScreenshare(
+      newSourceId: newSourceId,
+      quality: quality,
+    );
+    if (mounted) Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final desktop =
+        !kIsWeb &&
+        (defaultTargetPlatform == TargetPlatform.linux ||
+            defaultTargetPlatform == TargetPlatform.windows ||
+            defaultTargetPlatform == TargetPlatform.macOS);
+    final vr =
+        context.read<ClientStore>().api.config?.videoResolution ?? [0, 0];
+    return ListenableBuilder(
+      listenable: widget.voice,
+      builder: (context, _) {
+        final sharing = widget.voice.screenshare;
+        return AlertDialog(
+          title: Text(tr('Screen Share')),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (!sharing)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: Gap.sm),
+                  child: Text(tr('Screen sharing has ended.')),
+                ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                value: widget.voice.screenShareAudioActive,
+                onChanged: sharing
+                    ? (_) => widget.voice.toggleScreenShareAudio()
+                    : null,
+                title: Text(tr('Share audio')),
+              ),
+              const SizedBox(height: Gap.xs),
+              Text(
+                tr('Quality — applies after a brief restart'),
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              RadioGroup<String>(
+                groupValue: quality,
+                onChanged: (v) {
+                  if (sharing) setState(() => quality = v ?? quality);
+                },
+                child: Column(
+                  children: [
+                    const RadioListTile<String>(
+                      value: 'low',
+                      title: Text('720p at 30fps'),
+                    ),
+                    if ((vr[0] == 0 || vr[0] >= 1920) &&
+                        (vr[1] == 0 || vr[1] >= 1080)) ...[
+                      const RadioListTile<String>(
+                        value: 'high',
+                        title: Text('1080p at 30fps'),
+                      ),
+                      const RadioListTile<String>(
+                        value: 'text',
+                        title: Text('Source resolution at 5fps (text)'),
+                      ),
+                    ],
+                    if ((vr[0] == 0 || vr[0] >= 3840) &&
+                        (vr[1] == 0 || vr[1] >= 2160))
+                      const RadioListTile<String>(
+                        value: 'ultra',
+                        title: Text('4K at 30fps'),
+                      ),
+                  ],
+                ),
+              ),
+              if (desktop) ...[
+                const SizedBox(height: Gap.xs),
+                OutlinedButton.icon(
+                  onPressed: sharing ? pickSource : null,
+                  icon: const Icon(Icons.switch_access_shortcut, size: 18),
+                  label: Text(
+                    newSourceName == null
+                        ? tr('Change window or screen')
+                        : '${tr('New source')}: $newSourceName',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton.icon(
+              onPressed: sharing
+                  ? () {
+                      widget.voice.stopScreenshare();
+                      Navigator.pop(context);
+                    }
+                  : null,
+              icon: const Icon(Icons.stop_screen_share, size: 18),
+              label: Text(tr('Stop sharing')),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(tr('Close')),
+            ),
+            FilledButton(
+              onPressed: sharing && restartNeeded && !applying ? apply : null,
+              child: Text(tr('Apply')),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
 class VoiceActions extends StatelessWidget {
   const VoiceActions({super.key, this.xs = false});
   final bool xs;
@@ -504,7 +659,7 @@ class VoiceActions extends StatelessWidget {
         variant: video && v.screenshare ? BtnVariant.filled : BtnVariant.tonal,
         icon: v.screenshare ? Icons.stop_screen_share : Icons.screen_share,
         tooltip: video
-            ? (v.screenshare ? 'Stop sharing' : 'Share screen')
+            ? (v.screenshare ? 'Screen share options' : 'Share screen')
             : 'Coming soon! 👀',
         onPressed: video && (v.screenShareSupported || v.screenshare)
             ? () => toggleScreenshareUi(context, v)
@@ -667,7 +822,13 @@ class _ParticipantTileWidgetState extends State<ParticipantTileWidget> {
   void initState() {
     super.initState();
     final pub = widget.tile.publication;
-    if (pub is lk.RemoteTrackPublication && !pub.subscribed) pub.subscribe();
+    // Camera video subscribes on visibility; screenshares stay unsubscribed
+    // until the user opts in via Watch Stream to save bandwidth.
+    if (!widget.tile.isScreenshare &&
+        pub is lk.RemoteTrackPublication &&
+        !pub.subscribed) {
+      pub.subscribe();
+    }
   }
 
   @override
@@ -740,8 +901,14 @@ class _ParticipantTileWidgetState extends State<ParticipantTileWidget> {
       return const SizedBox.shrink();
     }
 
+    // Remote shares are opt-in: until the user chooses to watch, the tile
+    // shows a prompt instead of the (unsubscribed) video.
+    final remoteShare = isScreen && p is lk.RemoteParticipant;
+    final watching = remoteShare && v.isWatching(p.sid);
+    final watchPrompt = remoteShare && !watching;
+
     Widget? videoChild;
-    if (hasVideo) {
+    if (hasVideo && !watchPrompt) {
       final renderer = lk.VideoTrackRenderer(
         t.publication!.track as lk.VideoTrack,
         fit: lk.VideoViewFit.contain,
@@ -770,6 +937,7 @@ class _ParticipantTileWidgetState extends State<ParticipantTileWidget> {
 
     return GestureDetector(
       onTap: () {
+        if (watchPrompt) return;
         if (!hasVideo && !isScreen) return;
         v.toggleFocus(t);
       },
@@ -803,11 +971,44 @@ class _ParticipantTileWidgetState extends State<ParticipantTileWidget> {
           children: [
             if (videoChild != null)
               videoChild
+            else if (watchPrompt)
+              Center(
+                child: widget.compact
+                    ? IconButton.filled(
+                        iconSize: 20,
+                        tooltip: tr('Watch Stream'),
+                        onPressed: () => v.watchStream(p),
+                        icon: const Icon(Icons.play_arrow),
+                      )
+                    : Column(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: Gap.md,
+                        children: [
+                          UserAvatar(userId: p.identity, size: 48),
+                          FilledButton.icon(
+                            onPressed: () => v.watchStream(p),
+                            icon: const Icon(Icons.play_arrow, size: 18),
+                            label: Text(tr('Watch Stream')),
+                          ),
+                        ],
+                      ),
+              )
             else
               Center(
                 child: UserAvatar(
                   userId: p.identity,
                   size: widget.compact ? 32 : 48,
+                ),
+              ),
+            if (watching && !widget.compact)
+              Positioned(
+                top: Gap.sm,
+                right: Gap.sm,
+                child: VBtn(
+                  size: 28,
+                  icon: Icons.close,
+                  tooltip: tr('Stop watching'),
+                  onPressed: () => v.stopWatching(p),
                 ),
               ),
             Positioned(

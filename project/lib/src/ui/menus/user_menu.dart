@@ -1,4 +1,5 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:livekit_client/livekit_client.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
@@ -6,6 +7,7 @@ import '../../api/permissions.dart';
 import '../../router.dart';
 import '../../state/draft_store.dart';
 import '../../state/settings_store.dart';
+import '../../voice/voice_manager.dart';
 import '../modals/member_modals.dart';
 import '../modals/message_modals.dart';
 import '../profile/profile.dart';
@@ -137,6 +139,22 @@ List<MenuItem> userMenu(
   final member = sid == null ? null : store.members[sid]?[userId];
   final channelType = ch?['channel_type'];
 
+  // The remote participant sharing their screen, for the watch opt-in entry.
+  Participant? foundShareTarget;
+  var watchingShare = false;
+  if (isScreenshare && !self) {
+    final voice = context.read<VoiceManager>();
+    for (final p in voice.room?.remoteParticipants.values ??
+        const <RemoteParticipant>[]) {
+      if (p.identity == userId) {
+        foundShareTarget = p;
+        watchingShare = voice.isWatching(p.sid);
+        break;
+      }
+    }
+  }
+  final shareTarget = foundShareTarget;
+
   bool canEditIdentity() {
     if (member == null || sid == null) return false;
     return self
@@ -213,6 +231,22 @@ List<MenuItem> userMenu(
       const MenuItem.divider(),
     ],
     if (isScreenshare && !self) ...[
+      if (shareTarget != null)
+        MenuItem.button(
+          watchingShare ? tr('Stop watching') : tr('Watch Stream'),
+          icon: watchingShare
+              ? Icons.visibility_off_outlined
+              : Icons.play_arrow,
+          onTap: () {
+            final voice = context.read<VoiceManager>();
+            if (watchingShare) {
+              voice.stopWatching(shareTarget);
+            } else {
+              voice.watchStream(shareTarget);
+            }
+          },
+
+        ),
       MenuItem.custom(
         _VolumeSlider(
           label: tr('Screen Share Volume'),

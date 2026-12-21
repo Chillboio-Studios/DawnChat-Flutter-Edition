@@ -17,7 +17,6 @@ import 'server_rail.dart';
 import 'sidebars.dart';
 import '../../core/i18n.dart';
 import '../../core/updater.dart';
-import '../modals/app_dialog.dart';
 import '../quick_switcher.dart';
 import '../settings/settings_pages.dart';
 
@@ -351,75 +350,9 @@ class _InterfaceShellState extends State<InterfaceShell> {
       return;
     }
     _shownPolicyChanges = changes;
-    var confirm = false;
-    await showAppDialog<void>(
-      context,
-      title: tr('Review policy changes'),
-      content: StatefulBuilder(
-        builder: (c, set) => Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              tr(
-                'Click on the items below to learn more about different changes!',
-              ),
-            ),
-            const SizedBox(height: Gap.md),
-            for (final change in changes)
-              InkWell(
-                onTap: () => openUrl(change['url'] as String? ?? ''),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              change['description'] as String? ?? '',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                            if (change['effective_time'] != null)
-                              Text(
-                                'Effective ${change['effective_time']}',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: context.cs.onSurfaceVariant,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                      const Icon(Icons.open_in_new, size: 18),
-                    ],
-                  ),
-                ),
-              ),
-            CheckboxListTile(
-              value: confirm,
-              onChanged: (v) => set(() => confirm = v ?? false),
-              title: Text(tr("I've read and reviewed the changes.")),
-              controlAffinity: ListTileControlAffinity.leading,
-              contentPadding: EdgeInsets.zero,
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        DlgAction(tr('Close')),
-        DlgAction(
-          tr('Acknowledge'),
-          enabled: confirm,
-          onPressed: () async {
-            await store.acknowledgePolicies();
-            return null;
-          },
-        ),
-      ],
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _PolicyChangeDialog(store: store, changes: changes),
     );
   }
 
@@ -713,4 +646,114 @@ class _Offline extends StatelessWidget {
       ],
     ),
   );
+}
+
+/// Policy-change review dialog. Self-contained because the acknowledge
+/// button's enabled state depends on the checkbox — showAppDialog's action
+/// list is built once at construction, so a DlgAction there could never
+/// re-enable (the original bug: Acknowledge stayed disabled forever).
+class _PolicyChangeDialog extends StatefulWidget {
+  const _PolicyChangeDialog({required this.store, required this.changes});
+  final ClientStore store;
+  final List<Json> changes;
+
+  @override
+  State<_PolicyChangeDialog> createState() => _PolicyChangeDialogState();
+}
+
+class _PolicyChangeDialogState extends State<_PolicyChangeDialog> {
+  bool confirm = false;
+  bool busy = false;
+
+  Future<void> acknowledge() async {
+    if (busy) return;
+    setState(() => busy = true);
+    try {
+      await widget.store.acknowledgePolicies();
+      if (mounted) Navigator.pop(context);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => busy = false);
+      showSnack(context, errorText(e));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.cs;
+    return AlertDialog(
+      backgroundColor: cs.surfaceContainerHigh,
+      shape: RoundedRectangleBorder(borderRadius: br(Radii.xl)),
+      title: Text(tr('Review policy changes')),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 560),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                tr(
+                  'Click on the items below to learn more about different changes!',
+                ),
+              ),
+              const SizedBox(height: Gap.md),
+              for (final change in widget.changes)
+                InkWell(
+                  onTap: () => openUrl(change['url'] as String? ?? ''),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                change['description'] as String? ?? '',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              if (change['effective_time'] != null)
+                                Text(
+                                  'Effective ${change['effective_time']}',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        const Icon(Icons.open_in_new, size: 18),
+                      ],
+                    ),
+                  ),
+                ),
+              CheckboxListTile(
+                value: confirm,
+                onChanged: busy
+                    ? null
+                    : (v) => setState(() => confirm = v ?? false),
+                title: Text(tr("I've read and reviewed the changes.")),
+                controlAffinity: ListTileControlAffinity.leading,
+                contentPadding: EdgeInsets.zero,
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: busy ? null : () => Navigator.pop(context),
+          child: Text(tr('Close')),
+        ),
+        FilledButton(
+          onPressed: confirm && !busy ? acknowledge : null,
+          child: Text(tr('Acknowledge')),
+        ),
+      ],
+    );
+  }
 }
