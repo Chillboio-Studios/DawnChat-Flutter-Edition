@@ -11,6 +11,7 @@ import 'core/desktop_wrapper.dart';
 import 'core/i18n.dart';
 import 'core/image_cache.dart';
 import 'core/links.dart';
+import 'core/updater.dart';
 import 'desktop/desktop.dart';
 import 'push/push_service.dart';
 import 'router.dart';
@@ -39,6 +40,7 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
   late final _voice = VoiceManager(widget.store, widget.settings, _sounds);
   late final _push = PushService(widget.store, widget.settings);
   late final _drafts = AccountDraftStore(widget.settings);
+  late final _updater = DesktopUpdater();
   StreamSubscription<Uri>? _linkSub;
   StreamSubscription<Uri>? _forwardedLinkSub;
   int? _lastClientGeneration;
@@ -59,6 +61,7 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
     _push.sounds = _sounds;
     _push.voice = _voice;
     _push.init();
+    _updater.startBackgroundChecks();
     _listenForLinks();
   }
 
@@ -179,6 +182,7 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
         ChangeNotifierProvider.value(value: _voice),
         ChangeNotifierProvider.value(value: _push),
         ChangeNotifierProvider<DraftStore>.value(value: _drafts),
+        ChangeNotifierProvider<DesktopUpdater>.value(value: _updater),
       ],
       child: Consumer<SettingsStore>(
         builder: (context, s, _) {

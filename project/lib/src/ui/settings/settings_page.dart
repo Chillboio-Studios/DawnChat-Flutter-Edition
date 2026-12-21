@@ -14,6 +14,7 @@ import '../../theme/tokens.dart';
 import '../widgets.dart';
 import 'settings_pages.dart';
 import '../../core/i18n.dart';
+import 'update_card.dart';
 
 class SettingsEntry {
   const SettingsEntry({
@@ -350,6 +351,8 @@ class _Sidebar extends StatelessWidget {
             ),
           ),
         ),
+        const SizedBox(height: 8),
+        const UpdateCard(),
         if (store.api.config?.legalLinks.isNotEmpty ?? false)
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),

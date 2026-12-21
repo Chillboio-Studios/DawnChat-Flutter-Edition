@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../../api/client_store.dart';
 import '../../core/links.dart';
 import '../../core/device.dart';
+import '../../core/updater.dart';
 import '../../router.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
@@ -157,7 +158,31 @@ class HomePage extends StatelessWidget {
           ),
         );
 
+    final updater =
+        updaterSupported ? context.watch<DesktopUpdater?>() : null;
+    final updTag = updater?.update?.tag ?? '';
     final left = [
+      if (updater != null && updater.status == UpdateStatus.available)
+        tile(
+          Icons.system_update_alt,
+          tr('Update available: ') + updTag,
+          tr('Tap to download the update in the background.'),
+          updater.download,
+        ),
+      if (updater != null && updater.status == UpdateStatus.downloading)
+        tile(
+          Icons.downloading,
+          tr('Downloading update...'),
+          tr('You can keep using DawnChat while the update downloads.'),
+          () {},
+        ),
+      if (updater != null && updater.status == UpdateStatus.readyToApply)
+        tile(
+          Icons.restart_alt,
+          tr('Update ready to install'),
+          tr('Tap to restart DawnChat and apply the update.'),
+          updater.applyAndRestart,
+        ),
       tile(
         Icons.add_circle,
         tr('Create a group or server'),
