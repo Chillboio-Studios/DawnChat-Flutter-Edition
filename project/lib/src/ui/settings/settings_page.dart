@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../net_image.dart';
 
@@ -8,11 +8,13 @@ import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
 import '../../core/links.dart';
+import '../../core/device.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../widgets.dart';
 import 'settings_pages.dart';
 import '../../core/i18n.dart';
+import 'update_card.dart';
 
 class SettingsEntry {
   const SettingsEntry({
@@ -40,11 +42,12 @@ class SettingsCategory {
 }
 
 Future<void> showSettings(BuildContext context, {String? page}) {
+  final store = context.read<ClientStore>();
   return Navigator.of(context, rootNavigator: true).push(
     MaterialPageRoute<void>(
       fullscreenDialog: true,
       builder: (_) => ChangeNotifierProvider.value(
-        value: context.read<ClientStore>(),
+        value: store,
         child: SettingsPage(initialPage: page),
       ),
     ),
@@ -98,9 +101,19 @@ List<SettingsCategory> userSettingsList(BuildContext context) {
         title: video ? 'Voice & Video' : 'Voice',
       ),
       SettingsEntry(
+        id: 'keybinds',
+        icon: Icons.keyboard_outlined,
+        title: tr('Keybinds'),
+      ),
+      SettingsEntry(
         id: 'appearance',
         icon: Icons.palette_outlined,
         title: tr('Appearance'),
+      ),
+      SettingsEntry(
+        id: 'accessibility',
+        icon: Icons.accessibility_new_outlined,
+        title: tr('Accessibility'),
       ),
       SettingsEntry(
         id: 'notifications',
@@ -135,11 +148,12 @@ List<SettingsCategory> userSettingsList(BuildContext context) {
         icon: Icons.science_outlined,
         title: tr('Advanced'),
       ),
-      SettingsEntry(
-        icon: Icons.coffee_outlined,
-        title: tr('Donate'),
-        href: donationUrl,
-      ),
+      if (!isMetaQuest)
+        SettingsEntry(
+          icon: Icons.coffee_outlined,
+          title: tr('Donate'),
+          href: donationUrl,
+        ),
       SettingsEntry(
         icon: Icons.logout,
         title: tr('Log Out'),
@@ -164,6 +178,13 @@ String pageTitle(List<SettingsCategory> list, String id) {
   return '';
 }
 
+const double _settingsCompactWidth = 760;
+
+bool isCompactSettingsViewport(Size size) => size.width < _settingsCompactWidth;
+
+double settingsSidebarWidth(Size size) =>
+    (size.width * 0.24).clamp(220.0, 280.0);
+
 class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key, this.initialPage});
   final String? initialPage;
@@ -173,6 +194,7 @@ class SettingsPage extends StatefulWidget {
 }
 
 class _SettingsPageState extends State<SettingsPage> {
+  final _contentKey = GlobalKey();
   String? _page;
   bool _phoneDetail = false;
 
@@ -200,9 +222,8 @@ class _SettingsPageState extends State<SettingsPage> {
   Widget build(BuildContext context) {
     final cs = context.cs;
     final size = MediaQuery.sizeOf(context);
-    final sc = screenClassOf(size);
     final list = userSettingsList(context);
-    final phone = sc == ScreenClass.phone;
+    final phone = isCompactSettingsViewport(size);
     final current = _page ?? (phone ? null : 'account');
 
     final sidebar = _Sidebar(
@@ -214,6 +235,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final content = current == null
         ? const SizedBox.shrink()
         : _Content(
+            key: _contentKey,
             title: pageTitle(list, current),
             page: current,
             onBack: phone ? () => setState(() => _phoneDetail = false) : null,
@@ -230,20 +252,8 @@ class _SettingsPageState extends State<SettingsPage> {
             : Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(
-                    flex: 218,
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          minWidth: 230,
-                          maxWidth: 300,
-                        ),
-                        child: sidebar,
-                      ),
-                    ),
-                  ),
-                  Expanded(flex: 800, child: content),
+                  SizedBox(width: settingsSidebarWidth(size), child: sidebar),
+                  Expanded(child: content),
                 ],
               ),
       ),
@@ -267,7 +277,7 @@ class _Sidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = context.cs;
     final store = context.watch<ClientStore>();
-    final phone = MediaQuery.sizeOf(context).width <= 600;
+    final phone = isCompactSettingsViewport(MediaQuery.sizeOf(context));
     final info = PackageInfo.fromPlatform();
     return ListView(
       padding: EdgeInsets.fromLTRB(phone ? 12 : 8, phone ? 8 : 74, 8, 8),
@@ -341,6 +351,8 @@ class _Sidebar extends StatelessWidget {
             ),
           ),
         ),
+        const SizedBox(height: 8),
+        const UpdateCard(),
         if (store.api.config?.legalLinks.isNotEmpty ?? false)
           Padding(
             padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
@@ -395,9 +407,9 @@ class SettingsNavRow extends StatelessWidget {
         : (selected ? cs.onSecondaryContainer : cs.onSurfaceVariant);
     return Material(
       color: selected ? cs.secondaryContainer : Colors.transparent,
-      borderRadius: br(Radius_.xl),
+      borderRadius: br(Radii.xl),
       child: InkWell(
-        borderRadius: br(Radius_.xl),
+        borderRadius: br(Radii.xl),
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
@@ -436,7 +448,7 @@ class _AccountCard extends StatelessWidget {
     );
     return Material(
       color: selected ? cs.secondaryContainer : cs.surfaceContainerHighest,
-      borderRadius: br(Radius_.xl),
+      borderRadius: br(Radii.xl),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
@@ -492,6 +504,7 @@ class _AccountCard extends StatelessWidget {
 
 class _Content extends StatelessWidget {
   const _Content({
+    super.key,
     required this.title,
     required this.page,
     required this.onClose,
@@ -508,18 +521,16 @@ class _Content extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = context.cs;
-    final phone = MediaQuery.sizeOf(context).width <= 600;
-    final tablet =
-        screenClassOf(MediaQuery.sizeOf(context)) != ScreenClass.desktop;
+    final size = MediaQuery.sizeOf(context);
+    final phone = isCompactSettingsViewport(size);
+    final tablet = screenClassOf(size) != ScreenClass.desktop;
     final parts = page.split('/');
-    return Container(
+    return Material(
       clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerLow,
-        borderRadius: phone
-            ? null
-            : const BorderRadius.horizontal(left: Radius.circular(30)),
-      ),
+      color: cs.surfaceContainerLow,
+      borderRadius: phone
+          ? BorderRadius.zero
+          : const BorderRadius.horizontal(left: Radius.circular(30)),
       child: Stack(
         children: [
           SingleChildScrollView(

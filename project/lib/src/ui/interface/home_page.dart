@@ -1,9 +1,11 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
 import '../../core/links.dart';
+import '../../core/device.dart';
+import '../../core/updater.dart';
 import '../../router.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
@@ -25,31 +27,39 @@ class PageHeader extends StatelessWidget {
     this.actions = const [],
     this.subtitle,
     this.leading,
+    this.alwaysShowLeading = false,
   });
   final Widget icon;
   final Widget title;
   final Widget? subtitle;
   final List<Widget> actions;
 
-  /// Replaces the phone drawer button when set (e.g. a back button).
+  /// Replaces the drawer button when set (e.g. a back button).
   final Widget? leading;
+
+  /// Shows [leading] on desktop/tablet widths too. Most in-app headers only
+  /// need drawer-layout back affordances, while pushed flows such as Catch up need one
+  /// at every width.
+  final bool alwaysShowLeading;
 
   @override
   Widget build(BuildContext context) {
     final cs = context.cs;
-    final isPhone = MediaQuery.sizeOf(context).width <= 600;
+    final usesDrawer =
+        screenClassOf(MediaQuery.sizeOf(context)) != ScreenClass.desktop;
     return Container(
       height: 48,
       padding: const EdgeInsets.symmetric(horizontal: Gap.md),
       color: cs.surfaceContainerLow,
       child: Row(
         children: [
-          if (isPhone)
-            leading ??
-                IconButton(
-                  icon: const Icon(Icons.menu),
-                  onPressed: () => Scaffold.maybeOf(context)?.openDrawer(),
-                ),
+          if ((usesDrawer || alwaysShowLeading) && leading != null)
+            leading!
+          else if (usesDrawer)
+            IconButton(
+              icon: const Icon(Icons.menu),
+              onPressed: () => Scaffold.maybeOf(context)?.openDrawer(),
+            ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: Gap.md),
             child: IconTheme(
@@ -98,14 +108,17 @@ class HomePage extends StatelessWidget {
     final store = context.watch<ClientStore>();
     final cs = context.cs;
     final inLounge = store.servers.containsKey(loungeServerId);
+    final unreadCount = store.channels.values
+        .where((c) => store.isUnread(c['_id'] as String))
+        .length;
     final w = MediaQuery.sizeOf(context).width;
 
     Widget tile(IconData icon, String title, String desc, VoidCallback onTap) =>
         Material(
           color: cs.surfaceContainerHigh,
-          borderRadius: br(Radius_.md),
+          borderRadius: br(Radii.md),
           child: InkWell(
-            borderRadius: br(Radius_.md),
+            borderRadius: br(Radii.md),
             onTap: onTap,
             child: Padding(
               padding: const EdgeInsets.all(14),
@@ -116,7 +129,7 @@ class HomePage extends StatelessWidget {
                     height: 40,
                     decoration: BoxDecoration(
                       color: cs.primaryContainer,
-                      borderRadius: br(Radius_.md),
+                      borderRadius: br(Radii.md),
                     ),
                     child: Icon(icon, color: cs.onPrimaryContainer),
                   ),
@@ -145,7 +158,31 @@ class HomePage extends StatelessWidget {
           ),
         );
 
+    final updater =
+        updaterSupported ? context.watch<DesktopUpdater?>() : null;
+    final updTag = updater?.update?.tag ?? '';
     final left = [
+      if (updater != null && updater.status == UpdateStatus.available)
+        tile(
+          Icons.system_update_alt,
+          tr('Update available: ') + updTag,
+          tr('Tap to download the update in the background.'),
+          updater.download,
+        ),
+      if (updater != null && updater.status == UpdateStatus.downloading)
+        tile(
+          Icons.downloading,
+          tr('Downloading update...'),
+          tr('You can keep using DawnChat while the update downloads.'),
+          () {},
+        ),
+      if (updater != null && updater.status == UpdateStatus.readyToApply)
+        tile(
+          Icons.restart_alt,
+          tr('Update ready to install'),
+          tr('Tap to restart DawnChat and apply the update.'),
+          updater.applyAndRestart,
+        ),
       tile(
         Icons.add_circle,
         tr('Create a group or server'),
@@ -168,14 +205,25 @@ class HomePage extends StatelessWidget {
           }
         },
       ),
-      tile(
-        Icons.payments,
-        tr('Donate to DawnChat'),
-        tr('Support the project by donating - thank you!'),
-        () => openUrl(donationUrl),
-      ),
+      if (!isMetaQuest)
+        tile(
+          Icons.payments,
+          tr('Donate to DawnChat'),
+          tr('Support the project by donating - thank you!'),
+          () => openUrl(donationUrl),
+        ),
     ];
     final right = [
+      if (unreadCount > 0)
+        tile(
+          Icons.move_to_inbox_outlined,
+          tr('Catch up'),
+          tr(
+            '{count, plural, one {# conversation has unread messages} other {# conversations have unread messages}}',
+            {'count': unreadCount},
+          ),
+          () => context.goPath('/catchup'),
+        ),
       tile(
         Icons.explore,
         tr('Discover DawnChat'),
@@ -214,7 +262,7 @@ class HomePage extends StatelessWidget {
                       Colors.white.withValues(alpha: .12),
                       cs.surface,
                     ),
-                    borderRadius: br(Radius_.xl),
+                    borderRadius: br(Radii.xl),
                     border: Border.all(color: cs.outlineVariant),
                   ),
                   child: Wordmark(width: w * .78 < 480 ? w * .78 : 480),
@@ -229,7 +277,7 @@ class HomePage extends StatelessWidget {
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
                     color: cs.surfaceContainerLow,
-                    borderRadius: br(Radius_.md),
+                    borderRadius: br(Radii.md),
                     border: Border.all(color: cs.outlineVariant),
                   ),
                   child: w <= 640
@@ -304,7 +352,7 @@ class NotFoundPage extends StatelessWidget {
               decoration: BoxDecoration(
                 color: cs.errorContainer,
                 border: Border.all(color: cs.error),
-                borderRadius: br(Radius_.md),
+                borderRadius: br(Radii.md),
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -482,7 +530,11 @@ class _FriendsPageState extends State<FriendsPage> {
     if (isNarrow) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [header, const Divider(height: 1), Expanded(child: body)],
+        children: [
+          header,
+          const Divider(height: 1),
+          Expanded(child: body),
+        ],
       );
     }
 
@@ -515,7 +567,12 @@ class _FriendsPageState extends State<FriendsPage> {
         ),
         VerticalDivider(width: 1, color: cs.outlineVariant),
         Expanded(
-          child: Column(children: [header, Expanded(child: body)]),
+          child: Column(
+            children: [
+              header,
+              Expanded(child: body),
+            ],
+          ),
         ),
       ],
     );
@@ -545,9 +602,9 @@ class _RailChip extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 6),
       child: Material(
         color: selected ? cs.secondaryContainer : cs.surfaceContainerHighest,
-        borderRadius: br(Radius_.xl),
+        borderRadius: br(Radii.xl),
         child: InkWell(
-          borderRadius: br(Radius_.xl),
+          borderRadius: br(Radii.xl),
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -573,7 +630,7 @@ class _RailChip extends StatelessWidget {
                     ),
                     decoration: BoxDecoration(
                       color: cs.primary,
-                      borderRadius: br(Radius_.md),
+                      borderRadius: br(Radii.md),
                     ),
                     child: Text(
                       '$badge',
@@ -616,9 +673,9 @@ class _RailItem extends StatelessWidget {
       padding: const EdgeInsets.symmetric(vertical: 1),
       child: Material(
         color: selected ? cs.secondaryContainer : Colors.transparent,
-        borderRadius: br(Radius_.xl),
+        borderRadius: br(Radii.xl),
         child: InkWell(
-          borderRadius: br(Radius_.xl),
+          borderRadius: br(Radii.xl),
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -641,7 +698,7 @@ class _RailItem extends StatelessWidget {
                     ),
                     decoration: BoxDecoration(
                       color: cs.primary,
-                      borderRadius: br(Radius_.md),
+                      borderRadius: br(Radii.md),
                     ),
                     child: Text(
                       '$badge',
@@ -774,6 +831,11 @@ class ServerHome extends StatelessWidget {
         });
       }
       return const SizedBox.shrink();
+    }
+    // Upstream ServerHome does not redirect away during a role preview which
+    // hides every channel; it explains the empty server instead.
+    if (store.isPreviewingServer(serverId)) {
+      return Center(child: Text(tr("This role can't see any channels.")));
     }
     return const Center(child: Text('No channels!'));
   }

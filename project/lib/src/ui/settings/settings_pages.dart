@@ -1,6 +1,8 @@
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 
@@ -13,18 +15,25 @@ import 'package:provider/provider.dart';
 import '../../api/client_store.dart';
 import '../../router.dart';
 import '../profile/profile.dart' show showAddBot;
+import '../../core/image_cache.dart';
 import '../../core/languages.dart';
 import '../../core/links.dart';
 import '../../push/push_service.dart';
 import '../../state/settings_store.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
+import '../../voice/voice_keybinds.dart';
 import '../../voice/voice_manager.dart';
+import '../../voice/voice_utils.dart';
 import '../messaging/markdown_view.dart';
 import '../messaging/time_utils.dart';
 import '../modals/app_dialog.dart';
+import '../menus/account_switcher.dart';
 import '../widgets.dart';
+import '../font_scale.dart';
 import 'settings_page.dart' show isDesktopPlatform;
+import 'keybinds_page.dart';
+import 'permission_editor.dart';
 import 'profile_editor.dart';
 import '../../core/i18n.dart';
 
@@ -35,23 +44,27 @@ class SettingsBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (page.startsWith('bots/')) {
-      return BotView(id: page.substring(5), onBack: () => onNavigate('bots'));
-    }
-    return switch (page) {
-      'account' => const AccountPage(),
-      'profile' => ProfilePage(onNavigate: onNavigate),
-      'sessions' => const SessionsPage(),
-      'bots' => BotsPage(onOpen: (id) => onNavigate('bots/$id')),
-      'feedback' => const FeedbackPage(),
-      'voice' => const VoicePage(),
-      'appearance' => const AppearancePage(),
-      'notifications' => const NotificationsPage(),
-      'language' => const LanguagePage(),
-      'native' => const NativePage(),
-      'advanced' => const AdvancedPage(),
-      _ => const SizedBox.shrink(),
-    };
+    final body = page.startsWith('bots/')
+        ? BotView(id: page.substring(5), onBack: () => onNavigate('bots'))
+        : switch (page) {
+            'account' => const AccountPage(),
+            'profile' => ProfilePage(onNavigate: onNavigate),
+            'sessions' => const SessionsPage(),
+            'bots' => BotsPage(onOpen: (id) => onNavigate('bots/$id')),
+            'feedback' => const FeedbackPage(),
+            'voice' => const VoicePage(),
+            'keybinds' => KeybindsPage(onNavigate: onNavigate),
+            'appearance' => const AppearancePage(),
+            'accessibility' => const AccessibilityPage(),
+            'notifications' => const NotificationsPage(),
+            'language' => const LanguagePage(),
+            'native' => const NativePage(),
+            'advanced' => const AdvancedPage(),
+            _ => const SizedBox.shrink(),
+          };
+    // Owned integration surface for font scaling while `app.dart` (the root
+    // MaterialApp builder) is owned by parallel work. See ui/font_scale.dart.
+    return FontScale(child: body);
   }
 }
 
@@ -147,7 +160,7 @@ class _AccountPageState extends State<AccountPage> {
   Future<void> _loadMfa() async {
     try {
       final r = ((await context.read<ClientStore>().api.get(
-        '/auth/mfa/',
+        '/auth/mfa',
       )) as Map).cast<String, dynamic>();
       if (mounted) setState(() => _mfa = r);
     } catch (_) {}
@@ -166,7 +179,7 @@ class _AccountPageState extends State<AccountPage> {
     final store = context.watch<ClientStore>();
     final cs = context.cs;
     final me = store.me;
-    final badges = _badgeAssets((me?['badges'] as num?)?.toInt() ?? 0);
+    final badges = _badgeAssets((me?['badges'] as Map?) ?? const {});
     final stillOwn = store.servers.values.any(
       (s) => s['owner'] == store.userId,
     );
@@ -175,7 +188,7 @@ class _AccountPageState extends State<AccountPage> {
       try {
         await fn();
       } catch (e) {
-        if (mounted) showSnack(context, errorText(e));
+        if (context.mounted) showSnack(context, errorText(e));
       }
     }
 
@@ -186,7 +199,7 @@ class _AccountPageState extends State<AccountPage> {
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             color: cs.surfaceContainerHigh,
-            borderRadius: br(Radius_.lg),
+            borderRadius: br(Radii.lg),
           ),
           child: Row(
             children: [
@@ -232,6 +245,27 @@ class _AccountPageState extends State<AccountPage> {
         CategoryGroup(
           children: [
             CategoryButton(
+              icon: const Icon(Icons.switch_account_outlined),
+              title: Text(tr('Switch account')),
+              description: Text(
+                tr('Choose between accounts saved on this device'),
+              ),
+              action: const Icon(Icons.chevron_right),
+              onTap: () => showAccountSwitcher(context),
+            ),
+            CategoryButton(
+              icon: const Icon(Icons.group_add_outlined),
+              title: Text(tr('Add an account')),
+              description: Text(
+                tr('Add an additional account login for fast-switching'),
+              ),
+              action: const Icon(Icons.chevron_right),
+              onTap: () => guard(() async {
+                Navigator.of(context).pop();
+                await store.stowActiveAccount();
+              }),
+            ),
+            CategoryButton(
               icon: const Icon(Icons.alternate_email),
               title: Text(tr('Username')),
               description: Text('${me?['username']}'),
@@ -268,7 +302,7 @@ class _AccountPageState extends State<AccountPage> {
                       child: InkWell(
                         onTap: () async {
                           final r =
-                              await store.api.get('/auth/account/') as Map;
+                              await store.api.get('/auth/account') as Map;
                           if (mounted) {
                             setState(() => _email = r['email'] as String);
                           }
@@ -354,7 +388,7 @@ class _AccountPageState extends State<AccountPage> {
                           '/auth/mfa/recovery',
                           headers: {'x-mfa-ticket': ticket},
                         );
-                  if (!mounted) return;
+                  if (!context.mounted) return;
                   final list = (codes as List).cast<String>();
                   await showAppDialog<void>(
                     context,
@@ -390,7 +424,7 @@ class _AccountPageState extends State<AccountPage> {
                             '/auth/mfa/recovery',
                             headers: {'x-mfa-ticket': t2},
                           );
-                          if (!mounted) return false;
+                          if (!context.mounted) return false;
                           await showAppDialog<void>(
                             context,
                             title: tr('Your recovery codes'),
@@ -442,7 +476,7 @@ class _AccountPageState extends State<AccountPage> {
                               headers: hdr,
                             )) as Map)['secret']
                             as String;
-                    if (!mounted) return;
+                    if (!context.mounted) return;
                     final code = await promptText(
                       context,
                       'Enable authenticator',
@@ -545,23 +579,23 @@ Future<String?> _password(BuildContext context, String title) async {
   );
 }
 
-List<String> _badgeAssets(int bits) {
+List<String> _badgeAssets(Map<dynamic, dynamic> badges) {
   const map = {
-    1: 'developer',
-    2: 'translator',
-    4: 'supporter',
-    8: 'verified',
-    16: 'founder',
-    32: 'moderation',
-    128: 'paw',
-    256: 'early_adopter',
-    512: 'amog',
-    1024: 'amorbus',
-    2048: 'raccoon',
+    'com.dawnchat.badges.Developer': 'developer',
+    'com.dawnchat.badges.Translator': 'translator',
+    'com.dawnchat.badges.Supporter': 'supporter',
+    'com.dawnchat.badges.ResponsibleDisclosure': 'verified',
+    'com.dawnchat.badges.Founder': 'founder',
+    'com.dawnchat.badges.PlatformModeration': 'moderation',
+    'com.dawnchat.badges.ActiveSupporter': 'active_supporter',
+    'com.dawnchat.badges.Paw': 'paw',
+    'com.dawnchat.badges.EarlyAdopter': 'early_adopter',
+    'com.dawnchat.badges.ReservedRelevantJokeBadge1': 'amog',
+    'com.dawnchat.badges.ReservedRelevantJokeBadge2': 'amorbus',
   };
   return [
     for (final e in map.entries)
-      if (bits & e.key != 0) e.value,
+      if (badges[e.key] == true) e.value,
   ];
 }
 
@@ -628,7 +662,7 @@ class _SessionsPageState extends State<SessionsPage> {
               try {
                 await signOutAll();
               } catch (e) {
-                if (mounted) showSnack(context, errorText(e));
+                if (context.mounted) showSnack(context, errorText(e));
               }
             }
           },
@@ -666,16 +700,29 @@ class _SessionsPageState extends State<SessionsPage> {
                           });
                           _load();
                         } catch (e) {
-                          if (mounted) showSnack(context, errorText(e));
+                          if (context.mounted) showSnack(context, errorText(e));
                         }
                       },
                     ),
                     if (s['_id'] != current)
                       IconButton(
                         icon: Icon(Icons.logout, color: cs.error),
+                        tooltip: tr('Revoke session'),
                         onPressed: () async {
-                          await store.revokeSession(s['_id'] as String);
-                          _load();
+                          // Individual revocation requires a validated MFA
+                          // ticket, exactly like revoke-all (matches the
+                          // canonical Rust backend behaviour).
+                          try {
+                            final ticket = await mfaTicket();
+                            if (ticket == null || !mounted) return;
+                            await store.revokeSession(
+                              s['_id'] as String,
+                              mfaTicket: ticket,
+                            );
+                            _load();
+                          } catch (e) {
+                            if (context.mounted) showSnack(context, errorText(e));
+                          }
                         },
                       ),
                   ],
@@ -734,7 +781,7 @@ class _BotsPageState extends State<BotsPage> {
               await store.api.post('/bots/create', {'name': name});
               _load();
             } catch (e) {
-              if (mounted) showSnack(context, errorText(e));
+              if (context.mounted) showSnack(context, errorText(e));
             }
           },
         ),
@@ -770,6 +817,8 @@ class _BotViewState extends State<BotView> {
   String? _token;
   bool _public = false;
   bool _loading = true;
+  bool _editingPermissions = false;
+  PermissionValue _defaultPermissions = const PermissionValue({});
   String? _error;
 
   Future<void> _load() async {
@@ -787,16 +836,20 @@ class _BotViewState extends State<BotView> {
         setState(() {
           _token = bot['token'] as String?;
           _public = bot['public'] == true;
+          _defaultPermissions = PermissionValue.from(
+            bot['default_permissions'],
+          );
           _loading = false;
           _error = null;
         });
       }
     } catch (error) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _loading = false;
           _error = errorText(error);
         });
+      }
     }
   }
 
@@ -820,13 +873,67 @@ class _BotViewState extends State<BotView> {
     final store = context.read<ClientStore>();
     final cs = context.cs;
     if (_loading) return const Center(child: CircularProgressIndicator());
-    if (_error != null)
+    if (_error != null) {
       return Column(
         children: [
           Text(_error!),
           TextButton(onPressed: _load, child: Text(tr('Try again'))),
         ],
       );
+    }
+    if (_editingPermissions) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextButton.icon(
+            onPressed: () => setState(() => _editingPermissions = false),
+            icon: const Icon(Icons.arrow_back),
+            label: Text(tr('Bot settings')),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  tr('Permissions'),
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  tr('Permissions this bot is added to servers with'),
+                  style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+                ),
+              ],
+            ),
+          ),
+          PermissionSettings(
+            key: ValueKey('bot-permissions-${widget.id}'),
+            initial: _defaultPermissions.cached,
+            overrides: false,
+            server: true,
+            onSave: (value) async {
+              final response = await store.api.patch('/bots/${widget.id}', {
+                'default_permissions': value.payload,
+              });
+              Object? updated = value.cached;
+              if (response is Map) {
+                final bot = (response['bot'] as Map?) ?? response;
+                updated = bot['default_permissions'] ?? value.cached;
+              }
+              if (mounted) {
+                setState(
+                  () => _defaultPermissions = PermissionValue.from(updated),
+                );
+              }
+            },
+          ),
+        ],
+      );
+    }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -849,8 +956,9 @@ class _BotViewState extends State<BotView> {
                   label: tr('Username'),
                   initial: store.user(widget.id)?['username'] as String?,
                 );
-                if (name != null && name.trim().isNotEmpty)
+                if (name != null && name.trim().isNotEmpty) {
                   await _update({'name': name.trim()});
+                }
               },
             ),
             CategoryButton(
@@ -875,14 +983,24 @@ class _BotViewState extends State<BotView> {
               },
             ),
             CategoryButton(
+              icon: const Icon(Icons.admin_panel_settings_outlined),
+              title: Text(tr('Permissions')),
+              description: Text(
+                tr('Permissions this bot is added to servers with'),
+              ),
+              action: const Icon(Icons.chevron_right),
+              onTap: () => setState(() => _editingPermissions = true),
+            ),
+            CategoryButton(
               icon: const Icon(Icons.person_add_outlined),
               title: Text(tr('Invite Bot')),
               onTap: () async {
                 try {
                   final invite =
                       await store.api.get('/bots/${widget.id}/invite') as Map;
-                  if (context.mounted)
+                  if (context.mounted) {
                     await showAddBot(context, invite.cast<String, dynamic>());
+                  }
                 } catch (error) {
                   if (context.mounted) showSnack(context, errorText(error));
                 }
@@ -1048,6 +1166,7 @@ class _VoicePageState extends State<VoicePage> {
   @override
   Widget build(BuildContext context) {
     final s = context.watch<SettingsStore>();
+    final keybinds = context.read<VoiceManager>().keybinds;
     final video = context.read<ClientStore>().api.config?.video ?? true;
     String pct(double v) => '${(v * 100).round()}%';
     return Column(
@@ -1079,6 +1198,71 @@ class _VoicePageState extends State<VoicePage> {
               ),
           ],
         ),
+        if (voiceKeybindsSupported) ...[
+          SectionTitle(tr('Input Mode')),
+          CategoryGroup(
+            children: [
+              _Select<String>(
+                icon: Icons.settings_voice,
+                title: tr('Select input mode'),
+                value: s.inputMode,
+                options: const {
+                  'voice_activity': ('Voice Activity', null),
+                  'push_to_talk': (
+                    'Push to Talk',
+                    'Only send audio while you hold a key down',
+                  ),
+                },
+                onChanged: (v) => s.inputMode = v,
+              ),
+              VoiceKeybindSettingTile(
+                action: s.inputMode == 'push_to_talk'
+                    ? VoiceKeybindAction.pushToTalk
+                    : VoiceKeybindAction.pushToMute,
+                controller: keybinds,
+              ),
+              VoiceKeybindSettingTile(
+                action: VoiceKeybindAction.toggleMute,
+                controller: keybinds,
+              ),
+              VoiceKeybindSettingTile(
+                action: VoiceKeybindAction.toggleDeafen,
+                controller: keybinds,
+              ),
+            ],
+          ),
+          if (s.inputMode == 'push_to_talk') ...[
+            Text(
+              'Push to Talk Release Delay  ${s.pushToTalkReleaseDelay}ms',
+              style: context.tt.labelLarge,
+            ),
+            Slider(
+              value: s.pushToTalkReleaseDelay.toDouble(),
+              min: 0,
+              max: 1000,
+              divisions: 50,
+              onChanged: (v) => s.pushToTalkReleaseDelay = v.round(),
+            ),
+          ],
+        ],
+        if (doubleClickJoinAvailable) ...[
+          SectionTitle(tr('Voice Channels')),
+          CategoryGroup(
+            children: [
+              CategoryButton(
+                icon: const Icon(Icons.headset_mic_outlined),
+                title: Text(tr('Join voice channels with a double click')),
+                description: Text(
+                  tr(
+                    'Double-click a voice channel in the channel list to join it straight away.',
+                  ),
+                ),
+                action: _Check(s.joinOnDoubleClick),
+                onTap: () => s.joinOnDoubleClick = !s.joinOnDoubleClick,
+              ),
+            ],
+          ),
+        ],
         _gap(16),
         Text(
           'Input Volume  ${pct(s.inputVolume)}',
@@ -1175,20 +1359,23 @@ class AppearancePage extends StatelessWidget {
       T value,
       ValueChanged<T> onSel, {
       bool small = false,
-    }) => SegmentedButton<T>(
-      showSelectedIcon: false,
-      style: small
-          ? const ButtonStyle(
-              visualDensity: VisualDensity.compact,
-              textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 12)),
-            )
-          : null,
-      segments: [
-        for (final i in items)
-          ButtonSegment(value: i.$2, label: Text(tr(i.$1))),
-      ],
-      selected: {value},
-      onSelectionChanged: (v) => onSel(v.first),
+    }) => SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: SegmentedButton<T>(
+        showSelectedIcon: false,
+        style: small
+            ? const ButtonStyle(
+                visualDensity: VisualDensity.compact,
+                textStyle: WidgetStatePropertyAll(TextStyle(fontSize: 12)),
+              )
+            : null,
+        segments: [
+          for (final i in items)
+            ButtonSegment(value: i.$2, label: Text(tr(i.$1))),
+        ],
+        selected: {value},
+        onSelectionChanged: (v) => onSel(v.first),
+      ),
     );
 
     const accents = [
@@ -1207,7 +1394,9 @@ class AppearancePage extends StatelessWidget {
         Padding(
           padding: const EdgeInsets.all(Gap.md),
           child: Text(
-            'Welcome to the new appearance menu, custom themes are not available just yet but we are looking for feedback on how to best implement them!',
+            tr(
+              'Material You colours are generated from your accent colour. Advanced users can override individual semantic colours below.',
+            ),
           ),
         ),
         const SectionTitle('Colours', small: true),
@@ -1298,6 +1487,7 @@ class AppearancePage extends StatelessWidget {
             small: true,
           ),
         ),
+        _ThemeOverrideEditor(settings: s),
         SectionTitle(tr('Display & Text'), small: true),
         CheckboxListTile(
           contentPadding: EdgeInsets.zero,
@@ -1311,11 +1501,11 @@ class AppearancePage extends StatelessWidget {
           ),
         ),
         Container(
-          height: 126,
+          constraints: const BoxConstraints(minHeight: 126),
           clipBehavior: Clip.antiAlias,
           decoration: BoxDecoration(
             color: cs.surfaceContainerLowest,
-            borderRadius: br(Radius_.lg),
+            borderRadius: br(Radii.lg),
           ),
           padding: const EdgeInsets.all(Gap.md),
           child: Column(
@@ -1396,57 +1586,310 @@ class AppearancePage extends StatelessWidget {
           onChanged: (v) => s.messageGroupSpacing = v,
         ),
         _gap(8),
-        DropdownMenu<String>(
-          width: 320,
-          label: Text(tr('Interface Font')),
-          initialSelection: s.interfaceFont,
-          dropdownMenuEntries: [
-            for (final f in interfaceFonts)
-              DropdownMenuEntry(value: f, label: f),
-          ],
-          onSelected: (v) => v == null ? null : s.interfaceFont = v,
+        Text(tr('Profile Picture shape'), style: context.tt.labelLarge),
+        SizedBox(
+          width: double.infinity,
+          child: SegmentedButton<int>(
+            showSelectedIcon: false,
+            emptySelectionAllowed: true,
+            segments: [
+              ButtonSegment(value: 0, label: Text(tr('Sharp'))),
+              ButtonSegment(value: 15, label: Text(tr('Rounded'))),
+              ButtonSegment(value: 50, label: Text(tr('Circular'))),
+            ],
+            selected: const {0, 15, 50}.contains(s.avatarRadius.round())
+                ? {s.avatarRadius.round()}
+                : {},
+            onSelectionChanged: (v) => s.avatarRadius = v.first.toDouble(),
+          ),
         ),
-        _gap(16),
-        DropdownMenu<String>(
-          width: 320,
-          label: Text(tr('Monospace Font')),
-          initialSelection: s.monospaceFont,
-          dropdownMenuEntries: [
-            for (final f in monospaceFonts)
-              DropdownMenuEntry(value: f, label: f),
-          ],
-          onSelected: (v) => v == null ? null : s.monospaceFont = v,
-        ),
-        SectionTitle(tr('Chat Input'), small: true),
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          controlAffinity: ListTileControlAffinity.leading,
-          value: s.showSendButton,
-          onChanged: (v) => s.showSendButton = v ?? true,
-          title: Text(tr('Show send message button')),
+        Slider(
+          value: s.avatarRadius,
+          min: 0,
+          max: 50,
+          divisions: 50,
+          label: '${s.avatarRadius.round()}',
+          onChanged: (v) => s.avatarRadius = v,
         ),
         _gap(8),
-        DropdownMenu<String>(
-          width: 320,
-          label: Text(tr('Emoji Pack (affects your messages only)')),
-          initialSelection: s.unicodeEmoji,
-          dropdownMenuEntries: [
-            for (final p in unicodeEmojiPacks)
-              DropdownMenuEntry(
-                value: p,
-                label:
-                    const {
-                      'fluent-3d': 'Fluent 3D',
-                      'fluent-color': 'Fluent Color',
-                      'fluent-flat': 'Fluent Flat',
-                      'mutant': 'Mutant Remix',
-                      'noto': 'Noto',
-                      'twemoji': 'Twemoji',
-                    }[p] ??
-                    p,
-              ),
+        LayoutBuilder(
+          builder: (context, box) => DropdownMenu<String>(
+            width: math.min(320.0, box.maxWidth),
+            label: Text(tr('Interface Font')),
+            initialSelection: s.interfaceFont,
+            dropdownMenuEntries: [
+              for (final f in interfaceFonts)
+                DropdownMenuEntry(value: f, label: f),
+            ],
+            onSelected: (v) => v == null ? null : s.interfaceFont = v,
+          ),
+        ),
+        _gap(16),
+        LayoutBuilder(
+          builder: (context, box) => DropdownMenu<String>(
+            width: math.min(320.0, box.maxWidth),
+            label: Text(tr('Monospace Font')),
+            initialSelection: s.monospaceFont,
+            dropdownMenuEntries: [
+              for (final f in monospaceFonts)
+                DropdownMenuEntry(value: f, label: f),
+            ],
+            onSelected: (v) => v == null ? null : s.monospaceFont = v,
+          ),
+        ),
+        SectionTitle(tr('Chat Input'), small: true),
+        _gap(8),
+        LayoutBuilder(
+          builder: (context, box) => DropdownMenu<String>(
+            width: math.min(320.0, box.maxWidth),
+            label: Text(tr('Emoji Pack (affects your messages only)')),
+            initialSelection: s.unicodeEmoji,
+            dropdownMenuEntries: [
+              for (final p in unicodeEmojiPacks)
+                DropdownMenuEntry(
+                  value: p,
+                  label:
+                      const {
+                        'fluent-3d': 'Fluent 3D',
+                        'fluent-color': 'Fluent Color',
+                        'fluent-flat': 'Fluent Flat',
+                        'mutant': 'Mutant Remix',
+                        'noto': 'Noto',
+                        'twemoji': 'Twemoji',
+                      }[p] ??
+                      p,
+                ),
+            ],
+            onSelected: (v) => v == null ? null : s.unicodeEmoji = v,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _ThemeOverrideEditor extends StatelessWidget {
+  const _ThemeOverrideEditor({required this.settings});
+
+  final SettingsStore settings;
+
+  static final _hexRe = RegExp(r'^[0-9a-fA-F]{6}$');
+
+  static String? _normaliseHex(String input) {
+    var hex = input.trim();
+    if (hex.startsWith('#')) hex = hex.substring(1);
+    if (hex.length == 3) hex = hex.split('').map((c) => '$c$c').join();
+    if (!_hexRe.hasMatch(hex)) return null;
+    return '#${hex.toUpperCase()}';
+  }
+
+  Future<void> _editRole(
+    BuildContext context,
+    String role,
+    String label,
+  ) async {
+    final key = themeOverrideKey(role);
+    final input = await promptText(
+      context,
+      'Custom colour',
+      label: 'Hex colour (#RRGGBB, empty to reset)',
+      initial: settings.raw<String>(key) ?? '',
+    );
+    if (input == null || !context.mounted) return;
+    if (input.trim().isEmpty) {
+      settings.setRaw(key, null);
+      return;
+    }
+    final normalised = _normaliseHex(input);
+    if (normalised == null) {
+      showSnack(context, 'Enter a hex colour like #RRGGBB');
+      return;
+    }
+    settings.setRaw(key, normalised);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.cs;
+    final keys = [
+      for (final role in themeColorOverrideRoles.keys) themeOverrideKey(role),
+    ];
+    final hasOverrides = keys.any((key) => settings.raw<String>(key) != null);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SectionTitle(tr('Custom colour overrides'), small: true),
+        Padding(
+          padding: const EdgeInsets.only(bottom: Gap.sm),
+          child: Text(
+            tr(
+              'These scoped overrides replace individual generated Material colours. They are safer than arbitrary CSS: layout and component behaviour stay native to Flutter.',
+            ),
+            style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+          ),
+        ),
+        for (final entry in themeColorOverrideRoles.entries)
+          Builder(
+            builder: (context) {
+              final key = themeOverrideKey(entry.key);
+              final raw = settings.raw<String>(key);
+              final override = themeOverrideColor(settings, entry.key);
+              final effective = override ?? colorSchemeRole(cs, entry.key);
+              return ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                leading: Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: effective,
+                    borderRadius: br(Radii.md),
+                    border: Border.all(color: cs.outlineVariant),
+                  ),
+                ),
+                title: Text(tr(entry.value)),
+                subtitle: Text(
+                  raw == null
+                      ? tr('Generated from accent')
+                      : override == null
+                      ? tr('Invalid override')
+                      : raw.toUpperCase(),
+                ),
+                trailing: raw == null
+                    ? null
+                    : IconButton(
+                        tooltip: tr('Reset colour'),
+                        icon: const Icon(Icons.restart_alt),
+                        onPressed: () => settings.setRaw(key, null),
+                      ),
+                onTap: () => _editRole(context, entry.key, entry.value),
+              );
+            },
+          ),
+        if (hasOverrides)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(Icons.clear_all),
+              label: Text(tr('Reset all custom colours')),
+              onPressed: () {
+                for (final key in keys) {
+                  settings.setRaw(key, null);
+                }
+              },
+            ),
+          ),
+        _gap(12),
+      ],
+    );
+  }
+}
+
+// ---------------- Accessibility ----------------
+
+class AccessibilityPage extends StatelessWidget {
+  const AccessibilityPage({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final s = context.watch<SettingsStore>();
+
+    Widget toggle(
+      String title,
+      String? desc,
+      IconData icon,
+      bool v,
+      ValueChanged<bool> set,
+    ) => CategoryButton(
+      icon: Icon(icon),
+      title: Text(tr(title)),
+      description: desc == null ? null : Text(tr(desc)),
+      action: _Check(v),
+      onTap: () => set(!v),
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SectionTitle(tr('Chat Input'), small: true),
+        CategoryGroup(
+          children: [
+            toggle(
+              'Always show Send Message button',
+              'If disabled, the Send Message button will only appear on mobile',
+              Icons.send_outlined,
+              s.showSendButton,
+              (v) => s.showSendButton = v,
+            ),
           ],
-          onSelected: (v) => v == null ? null : s.unicodeEmoji = v,
+        ),
+        SectionTitle(tr('Text'), small: true),
+        CategoryGroup(
+          children: [
+            CategoryButton(
+              icon: const Icon(Icons.format_size),
+              title: Text(tr('Font size')),
+              description: Text(
+                tr(
+                  'Scale text throughout the app. System font scaling still applies.',
+                ),
+              ),
+              action: Text('${(s.fontScale * 100).round()}%'),
+            ),
+            Padding(
+              padding: const EdgeInsets.only(
+                left: Gap.l + 4,
+                right: Gap.sm,
+                bottom: Gap.sm,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Slider(
+                      value: s.fontScale,
+                      min: 0.8,
+                      max: 1.5,
+                      divisions: 14,
+                      label: '${(s.fontScale * 100).round()}%',
+                      onChanged: (v) => s.fontScale = v,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: tr('Reset'),
+                    onPressed: s.fontScale == 1.0
+                        ? null
+                        : () => s.fontScale = 1.0,
+                    icon: const Icon(Icons.restart_alt),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+        SectionTitle(tr('Motion'), small: true),
+        CategoryGroup(
+          children: [
+            toggle(
+              'Reduce motion',
+              'Disable animations and motion effects throughout the app',
+              Icons.motion_photos_off_outlined,
+              s.reducedMotion,
+              (v) => s.reducedMotion = v,
+            ),
+          ],
+        ),
+        SectionTitle(tr('Notifications'), small: true),
+        CategoryGroup(
+          children: [
+            toggle(
+              'Show unread conversations in server list',
+              null,
+              Icons.chat_bubble_outline,
+              s.showUnreadConversations,
+              (v) => s.showUnreadConversations = v,
+            ),
+          ],
         ),
       ],
     );
@@ -1747,13 +2190,50 @@ class _NativePageState extends State<NativePage> {
   }
 }
 
-// ---------------- Advanced ----------------
+// ---------------- Advanced / diagnostics ----------------
+
+String _megabytes(int bytes) =>
+    '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MiB';
 
 class AdvancedPage extends StatelessWidget {
   const AdvancedPage({super.key});
+
+  Future<void> _copyDiagnostics(BuildContext context) async {
+    final store = context.read<ClientStore>();
+    final info = await PackageInfo.fromPlatform();
+    final image = imageByteCacheStats();
+    final decoded = PaintingBinding.instance.imageCache;
+    final session = store.settings.activeSessionFor(store.host);
+    final lines = <String>[
+      'DawnChat ${info.version}+${info.buildNumber}',
+      'platform: ${kIsWeb ? 'web' : defaultTargetPlatform.name}',
+      'instance: ${store.host}',
+      'user: ${store.me?['_id'] ?? 'not signed in'}',
+      'session: ${session?.sessionId.isNotEmpty == true ? session!.sessionId : 'unknown'}',
+      'auth: ${store.authState.name}, gateway ready: ${store.ready}',
+      'downloaded image bytes: ${image.memoryEntries + image.webEntries} entries, ${_megabytes(image.memoryBytes + image.webBytes)}',
+      'decoded images: ${decoded.currentSize} entries, ${_megabytes(decoded.currentSizeBytes)}',
+      'image downloads active/queued: ${image.inFlight}',
+    ];
+    await Clipboard.setData(ClipboardData(text: lines.join('\n')));
+    if (context.mounted) showSnack(context, 'Diagnostics copied');
+  }
+
+  Future<void> _clearImageCaches(BuildContext context) async {
+    PaintingBinding.instance.imageCache.clear();
+    await clearDownloadedImageCaches();
+    if (context.mounted) showSnack(context, 'Image caches cleared');
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = context.watch<SettingsStore>();
+    final store = context.watch<ClientStore>();
+    final cs = context.cs;
+    final image = imageByteCacheStats();
+    final decoded = PaintingBinding.instance.imageCache;
+    final session = store.settings.activeSessionFor(store.host);
+
     Widget cb(String t, bool v, ValueChanged<bool> set) => CheckboxListTile(
       contentPadding: EdgeInsets.zero,
       controlAffinity: ListTileControlAffinity.leading,
@@ -1761,25 +2241,134 @@ class AdvancedPage extends StatelessWidget {
       onChanged: (x) => set(x ?? false),
       title: Text(tr(t)),
     );
+
+    Widget diagnostic(String label, String value) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: LayoutBuilder(
+        builder: (context, box) {
+          if (box.maxWidth < 400) {
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  tr(label),
+                  style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
+                ),
+                SelectableText(value, style: const TextStyle(fontSize: 12)),
+              ],
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 150,
+                child: Text(
+                  tr(label),
+                  style: TextStyle(color: cs.onSurfaceVariant, fontSize: 12),
+                ),
+              ),
+              Expanded(
+                child: SelectableText(
+                  value,
+                  style: const TextStyle(fontSize: 12),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        SectionTitle(tr('Advanced behaviour'), small: true),
         cb('Compact mode', s.compactMode, (v) => s.compactMode = v),
         cb("Show 'copy ID' in context menus", s.copyId, (v) => s.copyId = v),
-        _gap(24),
+        Padding(
+          padding: const EdgeInsets.only(bottom: Gap.md),
+          child: Text(
+            tr(
+              'DawnChat Flutter does not currently have hidden experiment flags; only settings that gate real behaviour are shown.',
+            ),
+            style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+          ),
+        ),
+        _gap(12),
+        SectionTitle(tr('Diagnostics'), small: true),
         CategoryGroup(
           children: [
-            CategoryButton(
-              title: const Text('GIF Picker Placeholder'),
-              description: const Text('Not available yet.'),
-              action: const _Check(false),
+            Padding(
+              padding: const EdgeInsets.all(Gap.md),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  FutureBuilder<PackageInfo>(
+                    future: PackageInfo.fromPlatform(),
+                    builder: (context, snap) => diagnostic(
+                      'Client',
+                      snap.hasData
+                          ? '${snap.data!.version}+${snap.data!.buildNumber}'
+                          : appVersionLabel,
+                    ),
+                  ),
+                  diagnostic(
+                    'Platform',
+                    kIsWeb ? 'web' : defaultTargetPlatform.name,
+                  ),
+                  diagnostic('Instance', store.host ?? 'default'),
+                  diagnostic(
+                    'User',
+                    store.me?['_id'] as String? ?? 'not signed in',
+                  ),
+                  diagnostic(
+                    'Session',
+                    session?.sessionId.isNotEmpty == true
+                        ? session!.sessionId
+                        : 'unknown',
+                  ),
+                  diagnostic(
+                    'Connection',
+                    'auth ${store.authState.name}; gateway ready: ${store.ready}',
+                  ),
+                  diagnostic(
+                    'Downloaded images',
+                    '${image.memoryEntries + image.webEntries} entries, ${_megabytes(image.memoryBytes + image.webBytes)}; ${image.inFlight} active/queued',
+                  ),
+                  diagnostic(
+                    'Decoded images',
+                    '${decoded.currentSize} entries, ${_megabytes(decoded.currentSizeBytes)}',
+                  ),
+                ],
+              ),
             ),
             CategoryButton(
-              title: const Text('Plugins v2 Placeholder'),
-              description: const Text('Not available yet.'),
-              action: const _Check(false),
+              icon: const Icon(Icons.copy_all_outlined),
+              title: Text(tr('Copy diagnostics')),
+              description: Text(
+                tr('Copies non-secret client, session and cache details.'),
+              ),
+              onTap: () => _copyDiagnostics(context),
+            ),
+            CategoryButton(
+              icon: const Icon(Icons.cleaning_services_outlined),
+              title: Text(tr('Clear image caches')),
+              description: Text(
+                tr('Clears decoded, memory and disk image caches.'),
+              ),
+              onTap: () => _clearImageCaches(context),
             ),
           ],
+        ),
+        Padding(
+          padding: const EdgeInsets.only(top: Gap.sm),
+          child: Text(
+            tr(
+              'Runtime logs are reported through the configured crash/reporting backend; this build does not keep a persistent local log buffer.',
+            ),
+            style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+          ),
         ),
       ],
     );
@@ -1811,8 +2400,8 @@ Future<void> showChangelogEntry(
     context: context,
     builder: (c) => AlertDialog(
       title: Text(data['title'] as String? ?? "What's New"),
-      content: SizedBox(
-        width: 520,
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
         child: SingleChildScrollView(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1838,10 +2427,7 @@ Future<void> showChangelogEntry(
         ),
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(c),
-          child: Text(tr('Close')),
-        ),
+        TextButton(onPressed: () => Navigator.pop(c), child: Text(tr('Close'))),
       ],
     ),
   );

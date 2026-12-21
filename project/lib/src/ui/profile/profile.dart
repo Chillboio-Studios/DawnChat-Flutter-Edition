@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../net_image.dart';
 
@@ -8,6 +8,7 @@ import 'package:provider/provider.dart';
 import '../../api/client_store.dart';
 import '../../api/permissions.dart';
 import '../../core/css_colour.dart';
+import '../../core/device.dart';
 import '../../router.dart';
 import '../../state/settings_store.dart';
 import '../../theme/app_theme.dart';
@@ -23,17 +24,17 @@ import '../settings/settings_page.dart';
 import '../widgets.dart';
 import '../../core/i18n.dart';
 
-// stoat.js UserBadges bit flags
-const _badgeDeveloper = 1,
-    _badgeTranslator = 2,
-    _badgeSupporter = 4,
-    _badgeResponsibleDisclosure = 8,
-    _badgeFounder = 16,
-    _badgeModeration = 32,
-    _badgeActiveSupporter = 64,
-    _badgePaw = 128,
-    _badgeEarlyAdopter = 256,
-    _badgeJoke1 = 512;
+// User badge wire keys
+const _badgeDeveloper = 'com.dawnchat.badges.Developer',
+    _badgeTranslator = 'com.dawnchat.badges.Translator',
+    _badgeSupporter = 'com.dawnchat.badges.Supporter',
+    _badgeResponsibleDisclosure = 'com.dawnchat.badges.ResponsibleDisclosure',
+    _badgeFounder = 'com.dawnchat.badges.Founder',
+    _badgeModeration = 'com.dawnchat.badges.PlatformModeration',
+    _badgeActiveSupporter = 'com.dawnchat.badges.ActiveSupporter',
+    _badgePaw = 'com.dawnchat.badges.Paw',
+    _badgeEarlyAdopter = 'com.dawnchat.badges.EarlyAdopter',
+    _badgeJoke1 = 'com.dawnchat.badges.ReservedRelevantJokeBadge1';
 
 /// Loads profile, mutuals and bot info for a user.
 class ProfileData extends ChangeNotifier {
@@ -44,6 +45,7 @@ class ProfileData extends ChangeNotifier {
   final String userId;
   Json? profile;
   List<String> mutualUsers = const [];
+  List<Json> mutualServers = const [];
   List<Json> mutualGroups = const [];
   Json? publicBot;
   bool _disposed = false;
@@ -66,17 +68,32 @@ class ProfileData extends ChangeNotifier {
         final r = (await store.api.get('/users/$userId/mutual')) as Map;
         mutualUsers = ((r['users'] as List?) ?? const [])
             .cast<String>()
-            .where(store.users.containsKey)
             .toList();
-        mutualGroups = [
+        mutualServers = [
           for (final s in ((r['servers'] as List?) ?? const []).cast<String>())
-            if (store.servers[s] != null)
-              {...store.servers[s]!, '_kind': 'server'},
-          for (final c in store.channels.values)
-            if (c['channel_type'] == 'Group' &&
-                ((c['recipients'] as List?) ?? const []).contains(userId))
-              {...c, '_kind': 'group'},
+            if (store.servers[s] != null) store.servers[s]!,
         ];
+        mutualGroups = [
+          for (final id
+              in ((r['channels'] as List?) ?? const []).cast<String>())
+            if (store.channels[id]?['channel_type'] == 'Group')
+              store.channels[id]!,
+        ];
+        // The wire returns ids only. Android renders entries that happen to
+        // be in its user cache; Flutter additionally fills missing users so
+        // mutual friends do not silently disappear on a cold cache.
+        final missing = mutualUsers
+            .where((id) => store.users[id] == null)
+            .toList();
+        if (missing.isNotEmpty) {
+          await Future.wait(
+            missing.map(
+              (id) => store
+                  .fetchUser(id)
+                  .catchError((_) => const <String, dynamic>{}),
+            ),
+          );
+        }
       } catch (_) {}
     }
     if (user['bot'] != null) {
@@ -149,7 +166,7 @@ class _Card extends StatelessWidget {
     final cs = context.cs;
     return Material(
       color: cs.surfaceContainerHighest.withValues(alpha: .6),
-      borderRadius: br(Radius_.lg),
+      borderRadius: br(Radii.lg),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onTap,
@@ -215,10 +232,14 @@ class _ProfileBannerState extends State<ProfileBanner> {
     final username = u['username'] as String? ?? '';
     final pr = member?['pronouns'] ?? u['pronouns'];
     final pronouns = pr is List ? pr.join('/') : pr as String?;
-    final avatarUrl = store.avatarUrl(widget.data.userId, size: 96);
+    final memberAvatarUrl = member?['avatar'] != null
+        ? store.api.fileUrl('avatars', member!['avatar'] as Map, width: 192)
+        : null;
+    final avatarUrl =
+        memberAvatarUrl ?? store.avatarUrl(widget.data.userId, size: 96);
 
     return Material(
-      borderRadius: br(Radius_.xl),
+      borderRadius: br(Radii.xl),
       clipBehavior: Clip.antiAlias,
       color: context.cs.primaryContainer,
       child: InkWell(
@@ -240,9 +261,7 @@ class _ProfileBannerState extends State<ProfileBanner> {
               color: Colors.white,
               fontSize: 14,
               height: 1.15,
-              shadows: [
-                Shadow(color: Color(0xB3000000), blurRadius: 10),
-              ],
+              shadows: [Shadow(color: Color(0xB3000000), blurRadius: 10)],
             ),
             child: Row(
               spacing: Gap.lg,
@@ -279,9 +298,7 @@ class _ProfileBannerState extends State<ProfileBanner> {
                             child: GestureDetector(
                               onTap: () async {
                                 await Clipboard.setData(
-                                  ClipboardData(
-                                    text: store.userTag(u),
-                                  ),
+                                  ClipboardData(text: store.userTag(u)),
                                 );
                                 setState(() => copied = true);
                                 Future.delayed(const Duration(seconds: 2), () {
@@ -366,7 +383,8 @@ class ProfileActions extends StatelessWidget {
             ? (store.canInServer(sid, Perm.changeNickname) ||
                   store.canInServer(sid, Perm.changeAvatar))
             : ((store.canInServer(sid, Perm.manageNicknames) ||
-                      store.canInServer(sid, Perm.removeAvatars)) &&
+                      (store.canInServer(sid, Perm.removeAvatars) &&
+                          store.members[sid]?[id]?['avatar'] != null)) &&
                   store.inferiorToMe(sid, id));
       }
       return self;
@@ -410,6 +428,12 @@ class ProfileActions extends StatelessWidget {
           FilledButton.tonal(
             onPressed: () => showAddBot(context, data.publicBot!),
             child: Text(tr('Add Bot')),
+          ),
+        if (data.user.isNotEmpty)
+          IconButton(
+            tooltip: tr('Identity options'),
+            icon: const Icon(Icons.badge_outlined, size: 16),
+            onPressed: () => showServerIdentityOptions(context, id),
           ),
         if (canEdit())
           IconButton(
@@ -503,9 +527,10 @@ ProfileCell? _status(BuildContext context, ProfileData d) {
 }
 
 ProfileCell? _badges(BuildContext context, ProfileData d) {
-  final bits = (d.user['badges'] as num?)?.toInt() ?? 0;
+  final badges = (d.user['badges'] as Map?) ?? const {};
+  bool bits(String key) => badges[key] == true;
   final raccoon = d.userId == '01EX2NCWQ0CHS3QJF0FEQS1GR4';
-  if (bits == 0 && !raccoon) return null;
+  if (badges.values.every((v) => v != true) && !raccoon) return null;
   final cs = context.cs;
   Widget b(String asset, String tip) => Tooltip(
     message: tip,
@@ -525,29 +550,30 @@ ProfileCell? _badges(BuildContext context, ProfileData d) {
           spacing: Gap.md,
           runSpacing: Gap.md,
           children: [
-            if (bits & _badgeFounder != 0) b('founder', 'DawnChat Founder'),
-            if (bits & _badgeDeveloper != 0)
-              b('developer', 'DawnChat Developer'),
-            if (bits & _badgeSupporter != 0)
-              b('supporter', 'Donated to DawnChat'),
-            if (bits & _badgeActiveSupporter != 0)
+            if (bits(_badgeFounder)) b('founder', 'DawnChat Founder'),
+            if (bits(_badgeDeveloper)) b('developer', 'DawnChat Developer'),
+            if (bits(_badgeSupporter))
+              b(
+                'supporter',
+                isMetaQuest ? 'DawnChat Supporter' : 'Donated to DawnChat',
+              ),
+            if (bits(_badgeActiveSupporter))
               b('active_supporter', 'Active DawnChat Supporter'),
-            if (bits & _badgeTranslator != 0)
+            if (bits(_badgeTranslator))
               b('translator', 'Helped translate DawnChat'),
-            if (bits & _badgeEarlyAdopter != 0)
+            if (bits(_badgeEarlyAdopter))
               b('early_adopter', 'One of the first 1000 users!'),
-            if (bits & _badgeModeration != 0)
-              b('moderation', 'Platform Moderator'),
-            if (bits & _badgeResponsibleDisclosure != 0)
+            if (bits(_badgeModeration)) b('moderation', 'Platform Moderator'),
+            if (bits(_badgeResponsibleDisclosure))
               Tooltip(
                 message: tr('Responsibly disclosed security issues'),
                 child: Icon(Icons.shield, size: 24, color: cs.onSurface),
               ),
-            if (bits & _badgeJoke1 != 0) ...[
+            if (bits(_badgeJoke1)) ...[
               b('amog', 'irrelevant joke badge 1'),
               b('amorbus', 'irrelevant joke badge 2'),
             ],
-            if (bits & _badgePaw != 0) b('paw', '🦊'),
+            if (bits(_badgePaw)) b('paw', '🦊'),
             if (raccoon) b('raccoon', '🦝'),
           ],
         ),
@@ -621,8 +647,9 @@ class _OwnerCardState extends State<_OwnerCard> {
   void initState() {
     super.initState();
     final store = context.read<ClientStore>();
-    if (store.users[widget.ownerId] == null)
+    if (store.users[widget.ownerId] == null) {
       store.fetchUser(widget.ownerId).catchError((_) => <String, dynamic>{});
+    }
   }
 
   @override
@@ -661,7 +688,7 @@ List<ProfileCell> _mutuals(BuildContext context, ProfileData d, String? sid) {
         span: 1,
         aspect: 1.2,
         child: _Card(
-          title: 'Mutuals',
+          title: 'Mutual Friends',
           onTap: () => showMutualFriends(context, d.mutualUsers, serverId: sid),
           child: SingleChildScrollView(
             child: Wrap(
@@ -674,12 +701,40 @@ List<ProfileCell> _mutuals(BuildContext context, ProfileData d, String? sid) {
           ),
         ),
       ),
+    if (d.mutualServers.isNotEmpty)
+      ProfileCell(
+        span: 1,
+        aspect: 1.2,
+        child: _Card(
+          title: 'Mutual Servers',
+          onTap: () => showMutualServers(context, d.mutualServers),
+          child: SingleChildScrollView(
+            child: Wrap(
+              spacing: Gap.md,
+              runSpacing: Gap.md,
+              children: [
+                for (final server in d.mutualServers)
+                  IconAvatar(
+                    url: store.api.fileUrl(
+                      'icons',
+                      server['icon'] as Map?,
+                      width: 40,
+                    ),
+                    name: server['name'] as String? ?? '?',
+                    size: 20,
+                    square: false,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
     if (d.mutualGroups.isNotEmpty)
       ProfileCell(
         span: 1,
         aspect: 1.2,
         child: _Card(
-          title: 'Groups',
+          title: 'Mutual Groups',
           onTap: () => showMutualGroups(context, d.mutualGroups),
           child: SingleChildScrollView(
             child: Wrap(
@@ -695,7 +750,7 @@ List<ProfileCell> _mutuals(BuildContext context, ProfileData d, String? sid) {
                     ),
                     name: g['name'] as String? ?? '?',
                     size: 20,
-                    square: g['_kind'] != 'server',
+                    square: true,
                   ),
               ],
             ),
@@ -725,7 +780,7 @@ ProfileCell? _bio(
         );
         return Material(
           color: c.cs.surfaceContainerHighest.withValues(alpha: .6),
-          borderRadius: br(Radius_.lg),
+          borderRadius: br(Radii.lg),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: onTap,
@@ -804,13 +859,16 @@ class _ProfileModalState extends State<_ProfileModal> {
 
   @override
   Widget build(BuildContext context) {
-    context.watch<ClientStore>();
+    final store = context.watch<ClientStore>();
     return ListenableBuilder(
       listenable: data,
       builder: (c, _) {
         final u = data.user;
+        final member = widget.serverId == null
+            ? null
+            : store.members[widget.serverId]?[widget.userId];
         final bgFile = data.profile?['background'] as Map?;
-        final avatarFile = u['avatar'] as Map?;
+        final avatarFile = (member?['avatar'] as Map?) ?? u['avatar'] as Map?;
         final urls = ApiClientUrls.of(c);
         final cells = <ProfileCell>[
           ProfileCell(
@@ -857,7 +915,7 @@ class _ProfileModalState extends State<_ProfileModal> {
         ];
         return Dialog(
           backgroundColor: c.cs.surfaceContainerHigh,
-          shape: RoundedRectangleBorder(borderRadius: br(Radius_.xl)),
+          shape: RoundedRectangleBorder(borderRadius: br(Radii.xl)),
           insetPadding: const EdgeInsets.all(16),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 560),
@@ -878,8 +936,9 @@ Future<void> showUserCard(
   String? serverId,
 }) {
   final size = MediaQuery.sizeOf(context);
-  if (screenClassOf(size) == ScreenClass.phone)
+  if (screenClassOf(size) == ScreenClass.phone) {
     return showUserProfile(context, userId, serverId: serverId);
+  }
   final store = context.read<ClientStore>();
   final settings = context.read<SettingsStore>();
   final box = context.findRenderObject();
@@ -907,6 +966,51 @@ Future<void> showUserCard(
       ),
     ),
   );
+}
+
+/// The shared 340px user-card body used by both the click-open card and the
+/// desktop hover preview.
+class UserCardView extends StatelessWidget {
+  const UserCardView({
+    super.key,
+    required this.data,
+    required this.serverId,
+    required this.onClose,
+    required this.onOpenFull,
+  });
+
+  final ProfileData data;
+  final String? serverId;
+  final VoidCallback onClose;
+  final VoidCallback onOpenFull;
+
+  @override
+  Widget build(BuildContext context) {
+    final cells = <ProfileCell>[
+      ProfileCell(
+        span: 2,
+        child: ProfileBanner(data: data, serverId: serverId, onTap: onOpenFull),
+      ),
+      ProfileCell(
+        span: 2,
+        child: ProfileActions(data: data, serverId: serverId, onClose: onClose),
+      ),
+      ?_roles(context, data, serverId),
+      ?_badges(context, data),
+      ?_status(context, data),
+      _joined(context, data, serverId),
+      ?_owner(context, data),
+      ?_bio(context, data, full: false, onTap: onOpenFull, cols: 2),
+    ];
+    return Material(
+      color: context.cs.surfaceContainerHigh,
+      elevation: 3,
+      shadowColor: context.cs.shadow,
+      borderRadius: br(Radii.xl),
+      clipBehavior: Clip.antiAlias,
+      child: SingleChildScrollView(child: ProfileGrid(cols: 2, cells: cells)),
+    );
+  }
 }
 
 class _CardHost extends StatefulWidget {
@@ -964,39 +1068,11 @@ class _CardHostState extends State<_CardHost> {
                   );
                 }
 
-                final cells = <ProfileCell>[
-                  ProfileCell(
-                    span: 2,
-                    child: ProfileBanner(
-                      data: data,
-                      serverId: widget.serverId,
-                      onTap: openFull,
-                    ),
-                  ),
-                  ProfileCell(
-                    span: 2,
-                    child: ProfileActions(
-                      data: data,
-                      serverId: widget.serverId,
-                      onClose: () => Navigator.of(c).maybePop(),
-                    ),
-                  ),
-                  ?_roles(c, data, widget.serverId),
-                  ?_badges(c, data),
-                  ?_status(c, data),
-                  _joined(c, data, widget.serverId),
-                  ?_owner(c, data),
-                  ?_bio(c, data, full: false, onTap: openFull, cols: 2),
-                ];
-                return Material(
-                  color: c.cs.surfaceContainerHigh,
-                  elevation: 3,
-                  shadowColor: c.cs.shadow,
-                  borderRadius: br(Radius_.xl),
-                  clipBehavior: Clip.antiAlias,
-                  child: SingleChildScrollView(
-                    child: ProfileGrid(cols: 2, cells: cells),
-                  ),
+                return UserCardView(
+                  data: data,
+                  serverId: widget.serverId,
+                  onClose: () => Navigator.of(c).maybePop(),
+                  onOpenFull: openFull,
                 );
               },
             ),
@@ -1028,10 +1104,55 @@ Future<void> showMutualFriends(
             ListTile(
               leading: UserAvatar(userId: u, size: 36),
               title: Text(
-                store.user(u)?['username'] as String? ?? '',
+                store.displayName(u, server: serverId),
+                overflow: TextOverflow.ellipsis,
+              ),
+              subtitle: Text(
+                '@${store.user(u)?['username'] as String? ?? u}',
                 overflow: TextOverflow.ellipsis,
               ),
               onTap: () => showUserProfile(context, u, serverId: serverId),
+            ),
+        ],
+      ),
+    ),
+  );
+}
+
+Future<void> showMutualServers(BuildContext context, List<Json> servers) {
+  final store = context.read<ClientStore>();
+  return showAppDialog<void>(
+    context,
+    title: tr('Mutual Servers'),
+    maxWidth: 420,
+    content: SizedBox(
+      width: 420,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (final server in servers)
+            ListTile(
+              leading: IconAvatar(
+                url: store.api.fileUrl(
+                  'icons',
+                  server['icon'] as Map?,
+                  width: 72,
+                ),
+                name: server['name'] as String? ?? '?',
+                size: 36,
+                square: false,
+              ),
+              title: Text(
+                server['name'] as String? ?? '',
+                overflow: TextOverflow.ellipsis,
+              ),
+              onTap: () {
+                Navigator.of(
+                  context,
+                  rootNavigator: true,
+                ).popUntil((r) => r.isFirst);
+                context.goPath('/server/${server['_id']}');
+              },
             ),
         ],
       ),
@@ -1108,8 +1229,6 @@ Future<void> showUserRoles(
           (a, b) =>
               ((a['rank'] as num?) ?? 0).compareTo((b['rank'] as num?) ?? 0),
         );
-  final myTop = store.memberRoles(serverId, store.userId).firstOrNull;
-
   return showAppDialog<void>(
     context,
     title: edit ? "Edit $display's roles" : "$display's roles",
@@ -1155,9 +1274,7 @@ Future<void> showUserRoles(
                 dense: true,
                 value: mine.contains(r['_id']),
                 onChanged:
-                    (server['owner'] != store.userId &&
-                        ((r['rank'] as num?) ?? 0) <
-                            ((myTop?['rank'] as num?) ?? 0))
+                    !store.canManageServerRole(serverId, r['_id'] as String)
                     ? null
                     : (v) async {
                         final next = [
@@ -1277,7 +1394,7 @@ Future<void> showAddBot(BuildContext context, Json bot) {
                 padding: const EdgeInsets.all(Gap.md),
                 decoration: BoxDecoration(
                   color: c.cs.secondaryContainer,
-                  borderRadius: br(Radius_.lg),
+                  borderRadius: br(Radii.lg),
                 ),
                 child: SingleChildScrollView(
                   child: RichContent(bot['description'] as String),

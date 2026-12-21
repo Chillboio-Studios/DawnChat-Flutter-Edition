@@ -1,10 +1,11 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 
 import '../../api/client_store.dart';
+import '../../api/permissions.dart';
 import '../../router.dart';
 import '../../state/settings_store.dart';
 import '../../theme/tokens.dart';
@@ -15,6 +16,21 @@ import '../../core/i18n.dart';
 class MessageListController {
   VoidCallback? _jumpToBottom;
   void jumpToBottom() => _jumpToBottom?.call();
+}
+
+/// Drops up to [over] rows from the newest end of [list], skipping
+/// pending/failed outgoing rows. Those sit at the newest end awaiting send;
+/// trimming them (combined with detached-channel event dropping in the
+/// store) would make a sent message vanish entirely. Fewer than [over] rows
+/// are removed when unsent rows make up part of the tail.
+void trimNewestEndExcludingUnsent(List<Json> list, int over) {
+  var toRemove = over;
+  for (var i = list.length - 1; i >= 0 && toRemove > 0; i--) {
+    final m = list[i];
+    if (m['pending'] == true || m['failed'] == true) continue;
+    list.removeAt(i);
+    toRemove--;
+  }
 }
 
 sealed class _Entry {}
@@ -68,7 +84,13 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
   bool _focused = true;
   bool _ackScheduled = false;
   String? _jumpedTo;
+  late bool _canReadHistory;
   List<_Entry> _entries = const [];
+
+  /// Whether the newest message row is visible in the reverse message list.
+  /// Acks are deliberately tied to this instead of only to history attachment:
+  /// scrolling up to read backlog must not mark live arrivals as read.
+  bool _atBottom = true;
 
   String get id => widget.channel['_id'] as String;
   String? get serverId => widget.channel['server'] as String?;
@@ -79,6 +101,10 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     widget.controller?._jumpToBottom = _jumpToBottom;
     _positions.itemPositions.addListener(_onPositions);
+    _canReadHistory = context.read<ClientStore>().can(
+      id,
+      Perm.readMessageHistory,
+    );
     _captureUnread();
     _initialLoad(widget.highlightId);
   }
@@ -91,6 +117,10 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
       _lastReadId = null;
       atStart = false;
       _jumpedTo = null;
+      _canReadHistory = context.read<ClientStore>().can(
+        id,
+        Perm.readMessageHistory,
+      );
       _captureUnread();
       _initialLoad(widget.highlightId);
     } else if (widget.highlightId != null &&
@@ -120,7 +150,7 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
 
   bool get _atEnd => !context.read<ClientStore>().detached.contains(id);
 
-  Future<void> _initialLoad(String? nearby) async {
+  Future<void> _initialLoad(String? nearby, {bool refresh = false}) async {
     final store = context.read<ClientStore>();
     setState(() {
       loading = true;
@@ -128,8 +158,28 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
     });
     try {
       final existing = store.messages[id];
-      if (nearby == null && existing != null && existing.isNotEmpty) {
-        atStart = existing.length < _initialLimit;
+      final canRead = store.can(id, Perm.readMessageHistory);
+      if (nearby == null &&
+          !refresh &&
+          existing != null &&
+          existing.isNotEmpty) {
+        // Conversation start is positive proof tracked by the store, never a
+        // length heuristic: a small merged preview window (catch-up deck)
+        // otherwise dead-ends history paging permanently.
+        atStart = !canRead || store.reachedConversationStart.contains(id);
+        if (canRead &&
+            !atStart &&
+            !store.detached.contains(id) &&
+            existing.length < _initialLimit) {
+          // The cached window is contiguous at the newest end but smaller
+          // than a full initial page (preview merge). Top it up; the merge
+          // is gapless because both ends anchor at the newest message.
+          final got = await store.loadMessages(id, limit: _initialLimit);
+          atStart = got.length < _initialLimit;
+        }
+      } else if (!canRead) {
+        atStart = true;
+        store.detached.remove(id);
       } else if (nearby != null) {
         await store.loadMessages(
           id,
@@ -146,6 +196,7 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
       failed = true;
     }
     if (!mounted) return;
+    _atBottom = nearby == null && _atEnd;
     setState(() => loading = false);
     widget.onAtEndChanged?.call(_atEnd);
     _maybeAck();
@@ -156,9 +207,9 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
     }
   }
 
-  void _maybeAck() {
+  void _maybeAck({bool force = false}) {
     final store = context.read<ClientStore>();
-    if (!_focused || !_atEnd) return;
+    if (!_focused || !_atEnd || (!_atBottom && !force)) return;
     final last = store.channels[id]?['last_message_id'] as String?;
     if (last != null && store.isUnread(id)) store.ack(id, last);
   }
@@ -177,6 +228,15 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
   void _onPositions() {
     final pos = _positions.itemPositions.value;
     if (pos.isEmpty || loading) return;
+    // In the reverse list index 0 is the newest message at the bottom. If it
+    // leaves the viewport, anything arriving afterwards is below the user and
+    // should surface in the unread jump callout rather than being acked.
+    final atBottom = pos.any((p) => p.index == 0);
+    if (atBottom != _atBottom) {
+      _atBottom = atBottom;
+      if (mounted) setState(() {});
+      if (atBottom) _scheduleAck();
+    }
     final maxIndex = pos.map((p) => p.index).reduce((a, b) => a > b ? a : b);
     final minIndex = pos.map((p) => p.index).reduce((a, b) => a < b ? a : b);
     if (maxIndex >= _entries.length - 3) _fetchUp();
@@ -184,8 +244,10 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
   }
 
   Future<void> _fetchUp() async {
-    if (atStart || fetchingUp || loading) return;
     final store = context.read<ClientStore>();
+    final cacheTrimmed = store.messageCacheTrimmed.contains(id);
+    if ((atStart && !cacheTrimmed) || fetchingUp || loading) return;
+    if (!store.can(id, Perm.readMessageHistory)) return;
     final list = store.messages[id];
     if (list == null || list.isEmpty) return;
     final oldest = list.firstWhere(
@@ -204,10 +266,10 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
       final over = (store.messages[id]?.length ?? 0) - _displayLimit;
       if (over > 0) {
         // Trim from the newest end; we are no longer attached to the present.
-        store.messages[id]!.removeRange(
-          store.messages[id]!.length - over,
-          store.messages[id]!.length,
-        );
+        // Pending/failed outgoing rows are exempt: they sit at the newest end
+        // awaiting send, and dropping them (combined with detached-channel
+        // event dropping in the store) would make a sent message vanish.
+        trimNewestEndExcludingUnsent(store.messages[id]!, over);
         store.detached.add(id);
         widget.onAtEndChanged?.call(false);
       }
@@ -219,6 +281,7 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
   Future<void> _fetchDown() async {
     if (fetchingDown || _atEnd) return;
     final store = context.read<ClientStore>();
+    if (!store.can(id, Perm.readMessageHistory)) return;
     final list = store.messages[id];
     if (list == null || list.isEmpty) return;
     fetchingDown = true;
@@ -245,9 +308,14 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
 
   Future<void> _jumpToBottom() async {
     final store = context.read<ClientStore>();
+    if (!store.can(id, Perm.readMessageHistory)) return;
     if (_atEnd) {
-      if (_scroll.isAttached)
+      _atBottom = true;
+      if (_scroll.isAttached) {
         _scroll.scrollTo(index: 0, duration: const Duration(milliseconds: 250));
+      }
+      _maybeAck(force: true);
+      if (mounted) setState(() {});
       return;
     }
     setState(() => loading = true);
@@ -261,9 +329,10 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
       store.detached.remove(id);
     } catch (_) {}
     if (!mounted) return;
+    _atBottom = true;
     setState(() => loading = false);
     widget.onAtEndChanged?.call(true);
-    _maybeAck();
+    _maybeAck(force: true);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.isAttached) _scroll.jumpTo(index: 0);
     });
@@ -271,6 +340,7 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
 
   Future<void> _jumpToMessage(String messageId) async {
     final store = context.read<ClientStore>();
+    if (!store.can(id, Perm.readMessageHistory)) return;
     if (store.messages[id]?.any((m) => m['_id'] == messageId) ?? false) {
       _scrollToMessage(messageId);
       return;
@@ -286,6 +356,7 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
       atStart = false;
     } catch (_) {}
     if (!mounted) return;
+    _atBottom = false;
     setState(() => loading = false);
     widget.onAtEndChanged?.call(_atEnd);
     WidgetsBinding.instance.addPostFrameCallback(
@@ -294,11 +365,33 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
   }
 
   void _scrollToMessage(String messageId) {
-    final idx = _entries.indexWhere(
+    var idx = _entries.indexWhere(
       (e) => e is _Msg && e.message['_id'] == messageId,
     );
+    final exact = idx >= 0;
+    if (!exact) {
+      // _entries is newest-first; scan oldest-first so the first ULID at or
+      // after the target is the closest newer message.
+      for (var i = _entries.length - 1; i >= 0; i--) {
+        final e = _entries[i];
+        if (e is _Msg &&
+            (e.message['_id'] as String).compareTo(messageId) >= 0) {
+          idx = i;
+          break;
+        }
+      }
+      // Everything loaded is older than the target, so use the newest message.
+      if (idx < 0) {
+        for (var i = 0; i < _entries.length; i++) {
+          if (_entries[i] is _Msg) {
+            idx = i;
+            break;
+          }
+        }
+      }
+    }
     if (idx < 0 || !_scroll.isAttached) return;
-    setState(() => _jumpedTo = messageId);
+    setState(() => _jumpedTo = exact ? messageId : null);
     _scroll.scrollTo(
       index: idx,
       alignment: .4,
@@ -400,6 +493,24 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
     final store = context.watch<ClientStore>();
     context.watch<SettingsStore>();
     final cs = Theme.of(context).colorScheme;
+    final canReadHistory = store.can(id, Perm.readMessageHistory);
+    if (canReadHistory != _canReadHistory) {
+      _canReadHistory = canReadHistory;
+      final channelId = id;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || channelId != id) return;
+        if (canReadHistory) {
+          _initialLoad(widget.highlightId, refresh: true);
+        } else {
+          setState(() {
+            loading = false;
+            failed = false;
+            fetchingUp = false;
+            fetchingDown = false;
+          });
+        }
+      });
+    }
     final list = store.messages[id] ?? const <Json>[];
     _entries = _build(store, list);
 
@@ -422,6 +533,8 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
 
     final itemCount = _entries.length + 1; // + header
     final detached = store.detached.contains(id);
+    final unreadJumpVisible = store.isUnread(id) && !_atBottom;
+    final unreadMentions = store.mentionCount(id);
 
     // Ack live arrivals: a message event may have marked this channel unread
     // while the user is sitting at the bottom looking at it.
@@ -435,7 +548,9 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
       itemCount: itemCount,
       itemBuilder: (c, i) {
         if (i == _entries.length) {
-          if (atStart) return ConversationStart(channel: widget.channel);
+          if (atStart && !store.messageCacheTrimmed.contains(id)) {
+            return ConversationStart(channel: widget.channel);
+          }
           return const Padding(
             padding: EdgeInsets.all(16),
             child: Center(
@@ -492,6 +607,18 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
               ),
             ),
           ),
+        if (unreadJumpVisible)
+          Positioned(
+            bottom: detached ? 64 : Gap.md,
+            left: 0,
+            right: 0,
+            child: Center(
+              child: _UnreadJumpCallout(
+                mentions: unreadMentions,
+                onTap: _jumpToBottom,
+              ),
+            ),
+          ),
         if (detached)
           Positioned(
             bottom: 0,
@@ -527,6 +654,61 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
   }
 }
 
+/// Floating pill shown when unread messages are below the visible viewport.
+/// Mirrors the web client's UnreadCallout visuals: primary for ordinary
+/// unreads, error-coloured when mentions are involved, and tapping scrolls to
+/// the nearest unread content (the latest message in this reverse list).
+class _UnreadJumpCallout extends StatelessWidget {
+  const _UnreadJumpCallout({required this.mentions, required this.onTap});
+
+  final int mentions;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final hasMentions = mentions > 0;
+    final background = hasMentions ? cs.error : cs.primary;
+    final foreground = hasMentions ? cs.onError : cs.onPrimary;
+    final label = hasMentions
+        ? tr('{count, plural, one {# new mention} other {# new mentions}}', {
+            'count': mentions,
+          })
+        : tr('New unreads');
+
+    return Material(
+      color: background,
+      borderRadius: BorderRadius.circular(999),
+      elevation: 3,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(
+            horizontal: Gap.md,
+            vertical: Gap.sm,
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: Gap.sm,
+            children: [
+              Icon(Icons.expand_more, size: 16, color: foreground),
+              Text(
+                label,
+                style: TextStyle(
+                  color: foreground,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _Indicator extends StatelessWidget {
   const _Indicator({
     required this.onTap,
@@ -545,9 +727,9 @@ class _Indicator extends StatelessWidget {
         cs.primary.withValues(alpha: .55),
         Colors.transparent,
       ).withValues(alpha: .55),
-      borderRadius: br(Radius_.lg),
+      borderRadius: br(Radii.lg),
       child: InkWell(
-        borderRadius: br(Radius_.lg),
+        borderRadius: br(Radii.lg),
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.all(Gap.md),

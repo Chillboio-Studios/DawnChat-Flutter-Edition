@@ -1,18 +1,13 @@
-import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
-import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../api/client_store.dart';
 import '../../core/links.dart';
 import '../../router.dart';
 import '../../state/settings_store.dart';
-import '../../theme/tokens.dart';
 import '../settings/settings_page.dart';
 import '../widgets.dart';
-import 'discover_embed_stub.dart'
-    if (dart.library.js_interop) 'discover_embed_web.dart';
 import 'home_page.dart';
 import '../../core/i18n.dart';
 
@@ -74,6 +69,9 @@ class BotRedirect extends StatelessWidget {
   Widget build(BuildContext context) =>
       _GoLast(onMount: (c) => _showBot(c, code));
 }
+
+Future<void> showInvitePrompt(BuildContext context, String code) =>
+    _showInvite(context, code);
 
 Future<void> _showInvite(BuildContext context, String code) async {
   final store = context.read<ClientStore>();
@@ -147,6 +145,9 @@ Future<void> _showInvite(BuildContext context, String code) async {
   }
 }
 
+Future<void> showBotPrompt(BuildContext context, String id) =>
+    _showBot(context, id);
+
 Future<void> _showBot(BuildContext context, String id) async {
   final store = context.read<ClientStore>();
   try {
@@ -196,126 +197,6 @@ Future<void> _showBot(BuildContext context, String id) async {
     }
   } catch (e) {
     if (context.mounted) showSnack(context, errorText(e));
-  }
-}
-
-class DiscoverPage extends StatefulWidget {
-  const DiscoverPage({super.key, required this.path});
-  final String path;
-
-  @override
-  State<DiscoverPage> createState() => _DiscoverPageState();
-}
-
-class _DiscoverPageState extends State<DiscoverPage> {
-  WebViewController? _controller;
-  late final String _src;
-
-  static bool get _nativeWebView =>
-      !kIsWeb &&
-      (defaultTargetPlatform == TargetPlatform.android ||
-          defaultTargetPlatform == TargetPlatform.iOS ||
-          defaultTargetPlatform == TargetPlatform.macOS);
-
-  @override
-  void initState() {
-    super.initState();
-    final uri = Uri.parse(widget.path);
-    final query = Map<String, String>.from(uri.queryParameters)
-      ..['embedded'] = 'true';
-    _src = Uri.parse('$discoverUrl${relPath(uri.path)}')
-        .replace(queryParameters: query)
-        .toString();
-    if (_nativeWebView) {
-      _controller = WebViewController()
-        ..setJavaScriptMode(JavaScriptMode.unrestricted)
-        ..setNavigationDelegate(
-          NavigationDelegate(
-            onNavigationRequest: (req) {
-              final u = Uri.parse(req.url);
-              final seg = u.pathSegments;
-              if (u.origin == discoverUrl &&
-                  seg.length == 2 &&
-                  (seg[0] == 'invite' || seg[0] == 'bot')) {
-                _open(seg[0], seg[1]);
-                return NavigationDecision.prevent;
-              }
-              if (u.origin != discoverUrl) {
-                openUrl(req.url);
-                return NavigationDecision.prevent;
-              }
-              return NavigationDecision.navigate;
-            },
-          ),
-        )
-        ..loadRequest(Uri.parse(_src));
-    }
-  }
-
-  void _open(String kind, String id) {
-    if (!mounted) return;
-    context.goPath('/$kind/$id');
-  }
-
-  void _onMessage(Map<String, dynamic> m) {
-    if (!mounted) return;
-    switch (m['type']) {
-      case 'path':
-        var p = m['path'] as String;
-        if (p.endsWith('?')) p = p.substring(0, p.length - 1);
-        context.read<SettingsStore>().lastActivePath = p;
-        context.go(context.href(p));
-      case 'navigate':
-        final u = Uri.tryParse(m['url'] as String? ?? '');
-        final seg = u?.pathSegments ?? const [];
-        if (seg.length >= 2 &&
-            (seg[seg.length - 2] == 'invite' || seg[seg.length - 2] == 'bot')) {
-          _open(seg[seg.length - 2], seg.last);
-        }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = context.cs;
-    final embed = kIsWeb ? buildWebEmbed(_src, _onMessage) : null;
-    return Column(
-      children: [
-        PageHeader(icon: Icon(Icons.explore), title: Text(tr('Discover'))),
-        Expanded(
-          child:
-              embed ??
-              (_controller != null
-                  ? WebViewWidget(controller: _controller!)
-                  : Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Wordmark(width: 240),
-                          const SizedBox(height: 16),
-                          Text(
-                            tr(
-                              'Find a community based on your hobbies or interests.',
-                            ),
-                            style: TextStyle(color: cs.onSurfaceVariant),
-                          ),
-                          const SizedBox(height: 16),
-                          FilledButton.icon(
-                            icon: const Icon(Icons.open_in_new),
-                            onPressed: () => openUrl(
-                              _src.replaceFirst(
-                                'embedded=true',
-                                'embedded=false',
-                              ),
-                            ),
-                            label: const Text('Open Discover'),
-                          ),
-                        ],
-                      ),
-                    )),
-        ),
-      ],
-    );
   }
 }
 

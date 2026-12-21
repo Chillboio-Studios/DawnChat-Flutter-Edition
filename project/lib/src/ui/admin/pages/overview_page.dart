@@ -1,5 +1,4 @@
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../../api/client_store.dart';
@@ -31,7 +30,7 @@ class _OverviewViewState extends State<OverviewView> {
     try {
       final stats = await api.get('/admin/overview') as Map;
       final audit = await api.get(
-        '/admin/audit-logs',
+        '/admin/audit',
         query: {'limit': '10'},
       ) as List;
       if (mounted) {

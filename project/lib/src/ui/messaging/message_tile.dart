@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../net_image.dart';
 
@@ -11,6 +11,7 @@ import 'package:provider/provider.dart';
 import '../../api/client_store.dart';
 import '../../api/permissions.dart';
 import '../../core/css_colour.dart';
+import '../../core/timeout_tracker.dart';
 import '../../media/voice_recorder.dart';
 import '../../router.dart';
 import '../../state/draft_store.dart';
@@ -20,8 +21,10 @@ import '../menus/context_menu.dart';
 import '../menus/message_menu.dart';
 import '../menus/user_menu.dart';
 import '../modals/message_modals.dart';
+import '../profile/hover_user_card.dart';
 import '../widgets.dart';
 import 'embeds.dart';
+import 'info_sheets.dart';
 import 'markdown_view.dart';
 import 'time_utils.dart';
 import 'voice_message_view.dart';
@@ -39,6 +42,38 @@ bool _isMobile(BuildContext context) =>
     defaultTargetPlatform == TargetPlatform.android ||
     defaultTargetPlatform == TargetPlatform.iOS ||
     MediaQuery.sizeOf(context).width <= 600;
+
+/// Avatar precedence used by Android messages: masquerade, webhook, member
+/// server avatar, then the account avatar. [ignoreServerAvatar] is the local
+/// per-user identity option and only suppresses the member-avatar tier.
+String? _messageAvatarUrl(
+  ClientStore store,
+  Json message,
+  String? serverId, {
+  bool ignoreServerAvatar = false,
+  double width = 72,
+}) {
+  final author = message['author'] as String?;
+  final masq = message['masquerade'] as Map?;
+  if (masq?['avatar'] != null) {
+    return '${store.api.config?.proxyUrl}/proxy?url=${Uri.encodeQueryComponent(masq!['avatar'] as String)}';
+  }
+  final webhook = message['webhook'] as Map?;
+  if (webhook?['avatar'] != null) {
+    return '${store.api.config?.filesUrl}/avatars/${webhook!['avatar']}';
+  }
+  if (!ignoreServerAvatar && serverId != null && author != null) {
+    final member = store.members[serverId]?[author];
+    if (member?['avatar'] != null) {
+      return store.api.fileUrl(
+        'avatars',
+        member!['avatar'] as Map,
+        width: width.round(),
+      );
+    }
+  }
+  return store.avatarUrl(author, size: width);
+}
 
 /// One message in a channel (`Message` + `MessageContainer` of the web client).
 class MessageTile extends StatefulWidget {
@@ -63,6 +98,15 @@ class MessageTile extends StatefulWidget {
 
 class _MessageTileState extends State<MessageTile> {
   bool hover = false;
+  late final _timeoutTracker = TimeoutTracker(() {
+    if (mounted) setState(() {});
+  });
+
+  @override
+  void dispose() {
+    _timeoutTracker.dispose();
+    super.dispose();
+  }
 
   Json get m => widget.message;
   String get channelId => m['channel'] as String;
@@ -119,13 +163,22 @@ class _MessageTileState extends State<MessageTile> {
         parseCssColour(masq?['colour'] as String?) ??
         store.roleColour(author, sid);
 
-    final avatarUrl = masq?['avatar'] != null
-        ? '${store.api.config?.januaryUrl}/proxy?url=${Uri.encodeQueryComponent(masq!['avatar'] as String)}'
-        : webhook?['avatar'] != null
-        ? '${store.api.config?.autumnUrl}/avatars/${webhook!['avatar']}'
-        : member?['avatar'] != null
-        ? store.api.fileUrl('avatars', member!['avatar'] as Map, width: 72)
-        : store.avatarUrl(author, size: 72);
+    final showUsernameDiscriminator =
+        author != null &&
+        settings.serverIdentityShowUsernameDiscriminator(author);
+    final ignoreServerAvatar =
+        author != null && settings.serverIdentityIgnoreAvatar(author);
+    final avatarUrl = _messageAvatarUrl(
+      store,
+      m,
+      sid,
+      ignoreServerAvatar: ignoreServerAvatar,
+    );
+
+    // Mentioned messages render on a primary-container background; text
+    // inside must switch to its matching on-colour or high-contrast themes
+    // can become unreadable (upstream stoatchat/for-web#1577).
+    final mentioned = _mentioned(store) && author != store.userId;
 
     final base = TextStyle(
       fontSize: settings.messageSize,
@@ -134,45 +187,80 @@ class _MessageTileState extends State<MessageTile> {
           ? cs.error
           : pending
           ? cs.outline
+          : mentioned
+          ? cs.onPrimaryContainer
           : cs.onSurface,
     );
 
-    void openCard() => openUserCard(context, author ?? '', serverId: sid);
+    void openCard() => webhook != null
+        ? showWebhookInfoSheet(context)
+        : openUserCard(context, author ?? '', serverId: sid);
     List<MenuItem> userItems() =>
         userMenu(context, author ?? '', serverId: sid, contextMessage: m);
 
-    Widget usernameWidget() => MouseRegion(
-      cursor: SystemMouseCursors.click,
-      child: GestureDetector(
-        onTap: author == null || isLink ? null : openCard,
-        onSecondaryTapUp: author == null
-            ? null
-            : (d) => showContextMenu(context, d.globalPosition, userItems()),
-        child: Text(
-          name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontWeight: FontWeight.w600,
-            color: colour ?? cs.onSurface,
-            fontSize: settings.messageSize,
+    final nameColour =
+        colour ?? (mentioned ? cs.onPrimaryContainer : cs.onSurface);
+    final identityTag = showUsernameDiscriminator && user != null
+        ? store.userTag(user)
+        : null;
+
+    Widget usernameWidget() => HoverUserCard(
+      userId: isLink || webhook != null ? null : author,
+      serverId: sid,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          onTap: author == null || isLink ? null : openCard,
+          onSecondaryTapUp: author == null || webhook != null
+              ? null
+              : (d) => showContextMenu(context, d.globalPosition, userItems()),
+          child: Text.rich(
+            TextSpan(
+              text: name,
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                color: identityTag == null
+                    ? nameColour
+                    : nameColour.withValues(alpha: .5),
+                decoration: identityTag == null
+                    ? TextDecoration.none
+                    : TextDecoration.lineThrough,
+                fontSize: settings.messageSize,
+              ),
+              children: [
+                if (identityTag != null)
+                  TextSpan(
+                    text: ' $identityTag',
+                    style: TextStyle(
+                      color: nameColour,
+                      decoration: TextDecoration.none,
+                    ),
+                  ),
+              ],
+            ),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
           ),
         ),
       ),
     );
 
-    final avatar = GestureDetector(
-      onTap: author == null || isLink ? null : openCard,
-      onSecondaryTapUp: author == null
-          ? null
-          : (d) => showContextMenu(context, d.globalPosition, userItems()),
-      child: MouseRegion(
-        cursor: SystemMouseCursors.click,
-        child: UserAvatar(
-          userId: author,
-          size: 36,
-          url: avatarUrl,
-          fallbackName: name,
+    final avatar = HoverUserCard(
+      userId: isLink || webhook != null ? null : author,
+      serverId: sid,
+      child: GestureDetector(
+        onTap: author == null || isLink ? null : openCard,
+        onSecondaryTapUp: author == null || webhook != null
+            ? null
+            : (d) => showContextMenu(context, d.globalPosition, userItems()),
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: UserAvatar(
+            userId: author,
+            size: 36,
+            url: avatarUrl,
+            fallbackName: name,
+          ),
         ),
       ),
     );
@@ -181,7 +269,11 @@ class _MessageTileState extends State<MessageTile> {
     final editedAt = m['edited'] != null
         ? DateTime.tryParse(m['edited'] as String)?.toLocal()
         : null;
-    final infoStyle = TextStyle(color: cs.outline, fontSize: 12, height: 1.4);
+    final infoStyle = TextStyle(
+      color: mentioned ? cs.onPrimaryContainer : cs.outline,
+      fontSize: 12,
+      height: 1.4,
+    );
 
     // Info icons next to the username.
     final iconRole = store.iconRole(author, sid);
@@ -216,11 +308,13 @@ class _MessageTileState extends State<MessageTile> {
       info = _infoIcon(Icons.smart_toy, 'Bot', cs.outline);
     } else if (webhook != null) {
       info = _infoIcon(Icons.cloud, 'Webhook', cs.outline);
-    } else if (((m['flags'] as num?)?.toInt() ?? 0) & 1 != 0) {
+    } else if (((m['flags'] as Map?) ??
+            const {})['com.dawnchat.flags.SuppressNotifications'] ==
+        true) {
       info = _infoIcon(Icons.notifications_off, 'Silent', cs.outline);
     } else if (_timedOut(member) &&
         sid != null &&
-        store.can(channelId, Perm.timeoutMembers)) {
+        store.canInServer(sid, Perm.timeoutMembers)) {
       info = _infoIcon(
         Icons.timer_off,
         'Timed Out until ${DateTime.parse(member!['timeout'] as String).toLocal()}',
@@ -322,6 +416,7 @@ class _MessageTileState extends State<MessageTile> {
                         store.messageById(channelId, r)?['author'],
                       ) ??
                       false,
+                  inMentioned: mentioned,
                 ),
             ],
           );
@@ -365,18 +460,18 @@ class _MessageTileState extends State<MessageTile> {
       if (voiceMeta == null)
         for (final a in attachments)
           Align(
-          alignment: Alignment.centerLeft,
-          child: AttachmentView(
-            file: a,
-            onSecondaryTap: widget.isLink == MessageLink.none
-                ? (p) => showContextMenu(
-                    context,
-                    p,
-                    messageMenu(context, m, file: a),
-                  )
-                : null,
+            alignment: Alignment.centerLeft,
+            child: AttachmentView(
+              file: a,
+              onSecondaryTap: widget.isLink == MessageLink.none
+                  ? (p) => showContextMenu(
+                      context,
+                      p,
+                      messageMenu(context, m, file: a),
+                    )
+                  : null,
+            ),
           ),
-        ),
       for (final e in embeds)
         Padding(
           padding: const EdgeInsets.only(top: 2),
@@ -455,8 +550,6 @@ class _MessageTileState extends State<MessageTile> {
       ],
     );
 
-    final mentioned = _mentioned(store) && author != store.userId;
-
     Widget row = Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -476,7 +569,7 @@ class _MessageTileState extends State<MessageTile> {
           : EdgeInsets.zero,
       padding: const EdgeInsets.symmetric(vertical: 2),
       decoration: BoxDecoration(
-        borderRadius: br(Radius_.md),
+        borderRadius: br(Radii.md),
         color: mentioned
             ? cs.primaryContainer
             : (hover && widget.isLink == MessageLink.none && !editing
@@ -497,7 +590,7 @@ class _MessageTileState extends State<MessageTile> {
         ),
         duration: const Duration(seconds: 3),
         builder: (c, v, child) => DecoratedBox(
-          decoration: BoxDecoration(color: v, borderRadius: br(Radius_.md)),
+          decoration: BoxDecoration(color: v, borderRadius: br(Radii.md)),
           child: child,
         ),
         child: tile,
@@ -506,7 +599,7 @@ class _MessageTileState extends State<MessageTile> {
 
     if (isLink) {
       return InkWell(
-        borderRadius: br(Radius_.md),
+        borderRadius: br(Radii.md),
         onTap: widget.onTapLink,
         child: IgnorePointer(child: tile),
       );
@@ -569,7 +662,7 @@ class _MessageTileState extends State<MessageTile> {
           padding: const EdgeInsets.only(left: Gap.xl),
           decoration: BoxDecoration(
             color: cs.primaryContainer,
-            borderRadius: br(Radius_.md),
+            borderRadius: br(Radii.md),
           ),
           child: Icon(Icons.reply, color: cs.primary),
         ),
@@ -590,12 +683,7 @@ class _MessageTileState extends State<MessageTile> {
   static double _ageDays(DateTime t) =>
       DateTime.now().difference(t).inHours / 24;
 
-  static bool _timedOut(Map? member) {
-    final t = member?['timeout'] as String?;
-    if (t == null) return false;
-    final d = DateTime.tryParse(t);
-    return d != null && d.isAfter(DateTime.now());
-  }
+  bool _timedOut(Map? member) => _timeoutTracker.isActive(member?['timeout']);
 
   static String? _pronouns(Map? member, Map? user) {
     final p = member?['pronouns'] ?? user?['pronouns'];
@@ -659,7 +747,7 @@ class MessageToolbar extends StatelessWidget {
       color: cs.secondaryContainer,
       elevation: 1,
       shadowColor: cs.shadow,
-      borderRadius: br(Radius_.xs),
+      borderRadius: br(Radii.xs),
       clipBehavior: Clip.antiAlias,
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -727,9 +815,9 @@ class _InlineEditorState extends State<InlineEditor> {
   void _cancel() => context.read<DraftStore>().setEditing(ch, null);
 
   Future<void> _save() async {
-    final text = _ctl.text.trim();
+    final text = _ctl.text;
     final store = context.read<ClientStore>();
-    if (text.isEmpty) {
+    if (text.trim().isEmpty) {
       await deleteMessageFlow(context, widget.message);
       return;
     }
@@ -759,7 +847,7 @@ class _InlineEditorState extends State<InlineEditor> {
           padding: const EdgeInsets.all(Gap.md),
           decoration: BoxDecoration(
             color: cs.surfaceContainerHighest,
-            borderRadius: br(Radius_.sm),
+            borderRadius: br(Radii.sm),
           ),
           child: CallbackShortcuts(
             bindings: {
@@ -826,10 +914,15 @@ class MessageReply extends StatefulWidget {
     this.serverId,
     this.mention = false,
     this.noDecorations = false,
+    this.inMentioned = false,
   });
   final String channelId, messageId;
   final String? serverId;
   final bool mention, noDecorations;
+
+  /// Rendered inside a mention-highlighted tile — text switches to the
+  /// container's on-colour so high-contrast themes stay readable.
+  final bool inMentioned;
   @override
   State<MessageReply> createState() => _MessageReplyState();
 }
@@ -852,9 +945,10 @@ class _MessageReplyState extends State<MessageReply> {
     final msg = store.messageById(widget.channelId, widget.messageId);
     final author = msg?['author'] as String?;
     final blocked = store.user(author)?['relationship'] == 'Blocked';
+    final fg = widget.inMentioned ? cs.onPrimaryContainer : cs.onSurface;
     final textStyle = TextStyle(
       fontSize: settings.messageSize,
-      color: cs.onSurface,
+      color: fg,
       height: 1.2,
     );
 
@@ -879,13 +973,17 @@ class _MessageReplyState extends State<MessageReply> {
       body = Row(
         spacing: 4,
         children: [
-          UserAvatar(userId: author, size: 14),
+          UserAvatar(
+            userId: author,
+            size: 14,
+            url: _messageAvatarUrl(store, msg, widget.serverId, width: 32),
+          ),
           Text(
             name,
             maxLines: 1,
             style: textStyle.copyWith(
               fontWeight: FontWeight.w600,
-              color: colour ?? cs.onSurface,
+              color: colour ?? fg,
             ),
           ),
           const SizedBox(width: 4),
@@ -916,7 +1014,12 @@ class _MessageReplyState extends State<MessageReply> {
       );
     }
 
-    final border = BorderSide(color: cs.outlineVariant, width: 2);
+    final border = BorderSide(
+      color: widget.inMentioned
+          ? cs.onPrimaryContainer.withValues(alpha: .25)
+          : cs.outlineVariant,
+      width: 2,
+    );
     return InkWell(
       onTap: () {
         final sid = widget.serverId;
@@ -1015,10 +1118,22 @@ class ReactionsBar extends StatelessWidget {
         ),
         child: Material(
           color: active ? cs.secondaryContainer : cs.surfaceContainerLow,
-          borderRadius: br(Radius_.md),
+          borderRadius: br(Radii.md),
           clipBehavior: Clip.antiAlias,
           child: InkWell(
             onTap: () => store.react(ch, id, key, !active),
+            onLongPress: () => showReactionInfoSheet(
+              context,
+              message,
+              key,
+              serverId: store.channels[ch]?['server'] as String?,
+            ),
+            onSecondaryTap: () => showReactionInfoSheet(
+              context,
+              message,
+              key,
+              serverId: store.channels[ch]?['server'] as String?,
+            ),
             child: Padding(
               padding: const EdgeInsets.all(Gap.md),
               child: Row(
@@ -1056,7 +1171,7 @@ class ReactionsBar extends StatelessWidget {
             opacity: hovering ? 1 : 0,
             child: Material(
               color: cs.surfaceBright,
-              borderRadius: br(Radius_.md),
+              borderRadius: br(Radii.md),
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 onTap: store.can(ch, Perm.react)
@@ -1256,7 +1371,7 @@ class SystemMessageView extends StatelessWidget {
                   padding: const EdgeInsets.symmetric(horizontal: 4),
                   decoration: BoxDecoration(
                     color: cs.surfaceContainerHighest,
-                    borderRadius: br(Radius_.sm),
+                    borderRadius: br(Radii.sm),
                   ),
                   child: Text(
                     formatRelative(
@@ -1320,7 +1435,7 @@ class MessageDivider extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: 5),
               decoration: BoxDecoration(
                 color: cs.surfaceContainerLowest,
-                borderRadius: br(Radius_.md),
+                borderRadius: br(Radii.md),
               ),
               child: Text(
                 date!,
@@ -1346,6 +1461,10 @@ class ConversationStart extends StatelessWidget {
     final store = context.watch<ClientStore>();
     final cs = context.cs;
     final saved = channel['channel_type'] == 'SavedMessages';
+    final canRead = store.can(
+      channel['_id'] as String,
+      Perm.readMessageHistory,
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 18, 16, 10),
       child: Column(
@@ -1357,7 +1476,9 @@ class ConversationStart extends StatelessWidget {
               style: TextStyle(fontSize: 32, color: cs.onSurface),
             ),
           Text(
-            saved
+            !canRead
+                ? "You don't have permission to see past messages."
+                : saved
                 ? 'This is the start of your notes.'
                 : 'This is the start of your conversation.',
             style: TextStyle(

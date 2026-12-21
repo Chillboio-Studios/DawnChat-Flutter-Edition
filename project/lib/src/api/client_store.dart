@@ -9,10 +9,14 @@ import '../core/css_colour.dart';
 import '../core/image_cache.dart';
 import '../core/json.dart';
 import '../core/links.dart';
+import '../core/timeout_tracker.dart';
 import '../state/server_ordering.dart';
 import '../state/settings_store.dart';
 import 'api_client.dart';
+import 'notification_settings.dart';
 import 'permissions.dart';
+import 'preview_guarded_api_client.dart';
+import 'role_preview.dart';
 import 'transport.dart';
 
 export '../core/json.dart';
@@ -37,11 +41,13 @@ Map<String, dynamic> _decodeEvent(String text) =>
 /// Holds all synced client state; the Dart equivalent of stoat.js `Client`.
 class ClientStore extends ChangeNotifier {
   ClientStore(this.settings, {String? host}) {
+    _notificationMuteTracker = ExpiryTracker(_notificationMutesExpired);
     _setHost(host);
     settings.onSyncQueued = _scheduleSyncSave;
   }
 
   Timer? _syncTimer;
+  late final ExpiryTracker _notificationMuteTracker;
 
   /// Downloads rail icons and avatars of people you talk to in parallel.
   void _prefetchImages() {
@@ -71,10 +77,16 @@ class ClientStore extends ChangeNotifier {
   }
 
   Future<void> _initialSync() async {
+    final generation = _clientGeneration;
+    final migrationToken = api.token;
+    var fetched = false;
     try {
       final res = await api.post('/sync/settings/fetch', {
         'keys': SettingsStore.syncKeys,
       }) as Map;
+      if (generation != _clientGeneration || api.token != migrationToken) {
+        return;
+      }
       for (final e in res.entries) {
         final v = e.value as List;
         settings.importSync(
@@ -83,13 +95,27 @@ class ClientStore extends ChangeNotifier {
           v[1] as String,
         );
       }
+      fetched = true;
       notifyListeners();
-      if (settings.syncQueue.isNotEmpty) _scheduleSyncSave();
+      if (settings.syncQueue.isNotEmpty) {
+        _scheduleSyncSave();
+      }
+    } catch (_) {}
+    if (!fetched || generation != _clientGeneration) {
+      return;
+    }
+    try {
+      await _migrateLegacyNotificationSettings();
     } catch (_) {}
   }
 
   Future<void> _saveSync() async {
     if (api.token == null || settings.syncQueue.isEmpty) return;
+    final syncScope = settings.accountScope;
+    // The payload is captured synchronously while the producing account is
+    // still open. The network completion may be much later, so failure must
+    // requeue into that captured scope rather than whichever account is active
+    // by then.
     final p = settings.takeSyncPayload();
     try {
       await api.request(
@@ -99,7 +125,106 @@ class ClientStore extends ChangeNotifier {
         body: p.payload,
       );
     } catch (_) {
-      settings.syncQueue.addAll(p.payload.keys);
+      settings.requeueSyncFor(syncScope, p.payload.keys);
+    }
+  }
+
+  Future<void> _migrateLegacyNotificationSettings() async {
+    final uid = userId;
+    if (uid == null || _legacyNotificationMigrationRunning) {
+      return;
+    }
+    final key = 'notifications.backendMigrated.${host ?? dawnchatHost}.$uid';
+    if (settings.raw<bool>(key) == true) {
+      return;
+    }
+
+    final migrationToken = api.token;
+    final generation = _clientGeneration;
+    _legacyNotificationMigrationRunning = true;
+    var complete = true;
+    try {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      for (final kind in const ['server', 'channel']) {
+        final levels = Map<String, dynamic>.from(
+          settings.raw<Map>('notif.$kind') ?? const {},
+        );
+        final mutes = Map<String, dynamic>.from(
+          settings.raw<Map>('mute.$kind') ?? const {},
+        );
+        final ids = <String>{...levels.keys, ...mutes.keys};
+        for (final id in ids) {
+          // The migration is fire-and-forget; abort rather than writing old
+          // account data if the user logs out or switches account mid-run.
+          if (generation != _clientGeneration ||
+              userId != uid ||
+              api.token != migrationToken) {
+            return;
+          }
+          final known = kind == 'server'
+              ? servers.containsKey(id)
+              : channels.containsKey(id);
+          if (!known) {
+            continue;
+          }
+          final existing = notificationSettings.forTarget(kind, id);
+
+          // A backend row holding Mentions exists only to carry its mute:
+          // Mentions-without-mute is deleted as the inherit/default value, so
+          // it is not evidence of an explicit cross-device level choice.
+          final backendHasExplicitPreference =
+              existing != null &&
+              existing.preference != NotificationSetting.mentions;
+          String? preference = !backendHasExplicitPreference
+              ? switch (levels[id]) {
+                  'all' => NotificationSetting.allMessages,
+                  'mention' => NotificationSetting.mentions,
+                  'none' => NotificationSetting.none,
+                  _ => null,
+                }
+              : null;
+          final until = (mutes[id] as num?)?.toInt();
+          // Very old clients encoded an indefinite mute as the pseudo-level
+          // "muted" before mutes moved to their own map.
+          final legacyForeverMute = levels[id] == 'muted' && until == null;
+          String? mutedUntil;
+          if (until == -1 || legacyForeverMute) {
+            // Forever mutes are represented as preference None, so they can
+            // coexist with (and outlast) an already-synced timed mute.
+            if (existing?.preference != NotificationSetting.none) {
+              preference = NotificationSetting.none;
+            }
+          } else if (!((existing?.muteActive()) ?? false) &&
+              until != null &&
+              until > now) {
+            mutedUntil = DateTime.fromMillisecondsSinceEpoch(
+              until,
+              isUtc: true,
+            ).toUtc().toIso8601String();
+          }
+          if ((preference == null ||
+                  preference == NotificationSetting.mentions) &&
+              mutedUntil == null) {
+            continue;
+          }
+
+          final ok = await updateNotificationSettings(
+            kind,
+            id,
+            preference: preference,
+            mutedUntil: mutedUntil,
+          );
+          complete = complete && ok;
+        }
+      }
+    } finally {
+      _legacyNotificationMigrationRunning = false;
+    }
+    if (complete &&
+        generation == _clientGeneration &&
+        userId == uid &&
+        api.token == migrationToken) {
+      settings.setRaw(key, true);
     }
   }
 
@@ -109,6 +234,30 @@ class ClientStore extends ChangeNotifier {
   final GatewayConnection _gateway = GatewayConnection();
   StreamSubscription<GatewayMessage>? _gwSub;
   Future<void> _eventDecodeQueue = Future.value();
+
+  /// Incremented every time the websocket/client state is torn down. Async
+  /// decodes and HTTP completions compare against this value before touching
+  /// collections, which prevents the previous account's late work from
+  /// mutating the newly active account.
+  int _clientGeneration = 0;
+  int get clientGeneration => _clientGeneration;
+
+  Future<void> _accountMutex = Future.value();
+
+  /// Hooked by PushService. It runs after local writes are drained but before
+  /// the active session/token changes, allowing the old account's push binding
+  /// to be unregistered and the new account to be bound cleanly.
+  Future<void> Function(AccountSession? previous, AccountSession? next)?
+  beforeActiveAccountChange;
+
+  /// Hooked by PushService. Invoked for an INACTIVE remembered session that
+  /// is about to be removed, while its token is still valid, so the account's
+  /// server-side push subscription and platform worker are unregistered
+  /// rather than stranded. The active-account teardown path already covers
+  /// this via [beforeActiveAccountChange].
+  Future<void> Function(AccountSession session)? beforeAccountRemoved;
+
+  bool switchingAccount = false;
 
   AuthState authState = AuthState.unknown;
   LinkState connection = LinkState.disconnected;
@@ -124,6 +273,11 @@ class ClientStore extends ChangeNotifier {
   final Map<String, Set<String>> typing = {};
   final Map<String, Json> unreads = {};
   final Map<String, Map<String, Json>> voiceStates = {};
+  final NotificationSettingsState notificationSettings =
+      NotificationSettingsState();
+  int _notificationMutationCounter = 0;
+  final Map<String, int> _notificationTargetVersions = {};
+  bool _legacyNotificationMigrationRunning = false;
 
   final _eventController = StreamController<Json>.broadcast();
   Stream<Json> get events => _eventController.stream;
@@ -133,46 +287,142 @@ class ClientStore extends ChangeNotifier {
 
   void _setHost(String? h) {
     host = h;
+    currentInstanceHost = h;
     final url = h == null || h == dawnchatHost ? dawnchatApiUrl : 'https://$h';
-    api = ApiClient(url);
+    api = PreviewGuardedApiClient(url, _blockedWhilePreviewing);
+    final client = api;
+    api.onInvalidSession = (token, _) =>
+        _expireActiveToken(token, client: client);
   }
 
-  Future<void> switchHost(String? h) async {
+  /// Retires the active session only when the caller can prove that exact
+  /// token was rejected. Requests and sockets from a torn-down account may
+  /// finish after a switch, so neither is allowed to sign out its replacement.
+  void _expireActiveToken(String? token, {ApiClient? client}) {
+    if (client != null && !identical(api, client)) return;
+    if (token == null || token != api.token) return;
+    if (settings.activeSessionFor(host)?.token != token) return;
+    // Stop the reconnect loop immediately, then revalidate inside the account
+    // mutex: duplicate invalid responses must not sign out the fallback account
+    // activated by the first expiry.
+    final subjectClient = api;
+    final subjectHost = host;
+    _gateway.close();
+    unawaited(
+      _serializeAccountOperation(() async {
+        if (!identical(api, subjectClient) || host != subjectHost) return;
+        if (token != api.token) return;
+        if (settings.activeSessionFor(host)?.token != token) return;
+        await _logoutActive(expired: true);
+      }),
+    );
+  }
+
+  /// Serialised with the other account operations: an in-flight login,
+  /// switch or logout must never interleave with a host change.
+  Future<void> switchHost(String? h) => _serializeAccountOperation((() async {
     if (h == host) return;
+    final previous = settings.activeSessionFor(host);
+    final next = settings.activeSessionFor(h);
+    if (previous?.scope != next?.scope) {
+      cacheActiveSessionProfile();
+      _syncTimer?.cancel();
+      await settings.flushStorage();
+      await beforeActiveAccountChange?.call(previous, next);
+    }
     _teardown();
     _setHost(h);
+    settings.openAccountScope(next?.scope);
     authState = AuthState.unknown;
     await init();
-  }
+  }));
 
-  /// Loads instance config and resumes the stored session if any.
+  /// Loads instance config and resumes the active stored session for this host.
   Future<void> init() async {
+    // init is deliberately outside the account mutex (app startup calls it
+    // before user interaction). Capture the host/client generation so a slow
+    // config fetch from a host or account that has since been replaced cannot
+    // bootstrap its stale session into the new client.
+    final initHost = host;
+    final initApi = api;
+    final generation = _clientGeneration;
+    bool current() =>
+        identical(api, initApi) &&
+        host == initHost &&
+        generation == _clientGeneration;
     try {
-      await api.fetchConfig();
+      await initApi.fetchConfig();
     } catch (_) {
+      if (!current()) return;
       connection = LinkState.offline;
       authState = AuthState.loggedOut;
       notifyListeners();
       return;
     }
-    final token = settings.tokenFor(host);
-    if (token != null) {
-      api.token = token;
-      userId = settings.userIdFor(host);
-      authState = AuthState.loggedIn;
-      notifyListeners();
-      _connect();
+    if (!current()) return;
+    final session = settings.activeSessionFor(host);
+    settings.openAccountScope(session?.scope);
+    if (session != null && session.token.isNotEmpty) {
+      _bootstrapSession(session);
     } else {
       authState = AuthState.loggedOut;
       notifyListeners();
     }
   }
 
-  // ----- auth -----
+  // ----- auth / account lifecycle -----
+
+  Future<T> _serializeAccountOperation<T>(Future<T> Function() action) {
+    final result = _accountMutex.then((_) => action());
+    _accountMutex = result.then<void>((_) {}, onError: (_) {});
+    return result;
+  }
+
+  static String _baseUrlForHost(String? h) =>
+      h == null || h == dawnchatHost ? dawnchatApiUrl : 'https://$h';
+
+  /// Revokes a session using that session's own token. Used for inactive
+  /// account removal and for cleaning up a duplicate password login before the
+  /// duplicate is rejected locally.
+  Future<void> revokeAccountSession(AccountSession session) async {
+    final client = ApiClient(_baseUrlForHost(session.host))
+      ..token = session.token;
+    await client.post('/auth/session/logout');
+  }
+
+  bool _loginContextCurrent(
+    String? loginHost,
+    ApiClient loginApi,
+    int generation,
+  ) =>
+      identical(api, loginApi) &&
+      host == loginHost &&
+      generation == _clientGeneration;
+
+  Future<void> _revokeInterruptedPasswordSession(
+    String? loginHost,
+    Json res,
+  ) async {
+    final token = res['token'];
+    if (token is! String || token.isEmpty) return;
+    try {
+      await (ApiClient(
+        _baseUrlForHost(loginHost),
+      )..token = token).post('/auth/session/logout');
+    } catch (_) {}
+  }
+
+  AccountAuthException _interruptedLogin() => const AccountAuthException(
+    AccountAuthException.loginInterrupted,
+    'The account or instance changed while signing in. Please try again.',
+  );
 
   /// Returns null on success, or the MFA ticket map when a second factor is required.
   Future<Json?> login(String email, String password, {String? captcha}) async {
-    final res = await api.post('/auth/session/login', {
+    final loginHost = host;
+    final loginApi = api;
+    final generation = _clientGeneration;
+    final res = await loginApi.post('/auth/session/login', {
       'email': email,
       'password': password,
       'friendly_name': 'DawnChat Flutter',
@@ -186,14 +436,26 @@ class ClientStore extends ChangeNotifier {
     }
     switch (res['result']) {
       case 'Success':
-        await _completeLogin(res.cast<String, dynamic>());
+        if (!_loginContextCurrent(loginHost, loginApi, generation)) {
+          await _revokeInterruptedPasswordSession(
+            loginHost,
+            res.cast<String, dynamic>(),
+          );
+          throw _interruptedLogin();
+        }
+        await _completeLogin(
+          res.cast<String, dynamic>(),
+          loginHost: loginHost,
+          loginApi: loginApi,
+          loginGeneration: generation,
+          revokeOnInterrupt: true,
+        );
         return null;
       case 'MFA':
         return res.cast<String, dynamic>();
       case 'AccountBanned':
         throw ApiException(403, 'AccountBanned', {
-          'message':
-              'Your account has been banned. Please check your email for more information.',
+          'message': 'Your account has been banned. Please check your email for more information.',
         });
       case 'Disabled':
         throw ApiException(403, 'AccountDisabled', {
@@ -205,40 +467,149 @@ class ClientStore extends ChangeNotifier {
   }
 
   Future<void> loginMfa(String ticket, Json response) async {
-    final res = await api.post('/auth/session/login', {
+    final loginHost = host;
+    final loginApi = api;
+    final generation = _clientGeneration;
+    final res = await loginApi.post('/auth/session/login', {
       'mfa_ticket': ticket,
       'mfa_response': response,
       'friendly_name': 'DawnChat Flutter',
     }) as Map;
-    await _completeLogin(res.cast<String, dynamic>());
+    if (!_loginContextCurrent(loginHost, loginApi, generation)) {
+      await _revokeInterruptedPasswordSession(
+        loginHost,
+        res.cast<String, dynamic>(),
+      );
+      throw _interruptedLogin();
+    }
+    await _completeLogin(
+      res.cast<String, dynamic>(),
+      loginHost: loginHost,
+      loginApi: loginApi,
+      loginGeneration: generation,
+      revokeOnInterrupt: true,
+    );
   }
 
   Future<void> loginWithToken(String token) async {
-    api.token = token;
-    final me = await api.get('/users/@me') as Map;
-    await _completeLogin({'token': token, '_id': '', 'user_id': me['_id']});
+    // Validate with a disposable client. Assigning the untested token to the
+    // active ApiClient first would break the current session if validation
+    // failed, and could leak one account's transport state into another.
+    final loginHost = host;
+    final loginApi = api;
+    final generation = _clientGeneration;
+    final probe = ApiClient(_baseUrlForHost(loginHost))..token = token;
+    final me = await probe.get('/users/@me') as Map;
+    if (!_loginContextCurrent(loginHost, loginApi, generation)) {
+      // Unlike a password login this token was not created by us, so it must
+      // not be revoked; only discard the now-misdirected local completion.
+      throw _interruptedLogin();
+    }
+    await _completeLogin(
+      {'token': token, '_id': '', 'user_id': me['_id']},
+      allowExisting: true,
+      loginHost: loginHost,
+      loginApi: loginApi,
+      loginGeneration: generation,
+    );
   }
 
-  Future<void> _completeLogin(Json res) async {
-    api.token = res['token'] as String;
-    userId = res['user_id'] as String?;
-    settings.setSession(host, api.token, res['_id'] as String?, userId);
+  Future<void> _completeLogin(
+    Json res, {
+    bool allowExisting = false,
+    String? loginHost,
+    ApiClient? loginApi,
+    int? loginGeneration,
+    bool revokeOnInterrupt = false,
+  }) {
+    final token = res['token'] as String?;
+    final newUserId = res['user_id'] as String?;
+    if (token == null || newUserId == null) {
+      throw ApiException(403, 'InvalidSession', res);
+    }
+    // Serialized with switch/logout: session storage and the active account
+    // must never be mutated while another account operation is in flight. The
+    // context is revalidated inside the mutex as well; checking only before
+    // enqueueing would miss a switch already ahead of this login in the queue.
+    return _serializeAccountOperation(() async {
+      if (loginApi != null &&
+          loginGeneration != null &&
+          !_loginContextCurrent(loginHost, loginApi, loginGeneration)) {
+        if (revokeOnInterrupt) {
+          await _revokeInterruptedPasswordSession(loginHost, res);
+        }
+        throw _interruptedLogin();
+      }
+      await _finishLogin(res, token, newUserId, allowExisting: allowExisting);
+    });
+  }
 
+  Future<void> _finishLogin(
+    Json res,
+    String token,
+    String newUserId, {
+    required bool allowExisting,
+  }) async {
+    final previous = settings.activeSessionFor(host);
+    final existing = settings.sessionFor(host, newUserId);
+    if (existing != null && !allowExisting) {
+      // The server session has already been created by the successful password
+      // login. Revoke that fresh token before rejecting the duplicate so we do
+      // not strand an invisible session server-side.
+      try {
+        await revokeAccountSession(
+          AccountSession(
+            scope: AccountScope.forHost(host, newUserId),
+            token: token,
+            sessionId: res['_id'] as String? ?? '',
+          ),
+        );
+      } catch (_) {}
+      throw const AccountAuthException(
+        AccountAuthException.duplicateLogin,
+        'That account is already saved on this device. Choose it from the account switcher instead.',
+      );
+    }
+
+    final session = existing != null
+        ? await settings.upsertSession(
+            host,
+            token,
+            res['_id'] as String?,
+            newUserId,
+          )
+        : await settings.addSession(
+            host,
+            token,
+            res['_id'] as String?,
+            newUserId,
+          );
+    // Token login can replace a different active account (upsertSession
+    // allows it), and re-login can replace the token of the SAME account.
+    // Either way the old session's push binding belongs to a token that is no
+    // longer active, so drain pending writes and move the binding exactly as
+    // an explicit switch would.
+    if (previous != null &&
+        (previous.scope != session.scope || previous.token != session.token)) {
+      cacheActiveSessionProfile();
+      _syncTimer?.cancel();
+      await settings.flushStorage();
+      await beforeActiveAccountChange?.call(previous, session);
+    }
+    _applyLimitTier(session.userId);
+    _bootstrapSession(session);
+  }
+
+  void _applyLimitTier(String forUserId) {
     // Pick the correct limit tier: accounts younger than `new_user_hours`
     // get the restricted `new_user` limits, everyone else gets `default`.
     final cfg = api.config;
-    if (cfg != null) {
-      final global =
-          (cfg.limits['global'] as Map?)?.cast<String, dynamic>() ?? {};
-      final hours = (global['new_user_hours'] as num?)?.toInt() ?? 72;
-      final created = _ulidTime(userId ?? '');
-      cfg.newUserAccount =
-          DateTime.now().difference(created).inHours < hours;
-    }
-
-    authState = AuthState.loggedIn;
-    notifyListeners();
-    _connect();
+    if (cfg == null) return;
+    final global =
+        (cfg.limits['global'] as Map?)?.cast<String, dynamic>() ?? {};
+    final hours = (global['new_user_hours'] as num?)?.toInt() ?? 72;
+    final created = _ulidTime(forUserId);
+    cfg.newUserAccount = DateTime.now().difference(created).inHours < hours;
   }
 
   /// ULID timestamp decoding (Crockford base32, first 10 chars).
@@ -251,6 +622,137 @@ class ClientStore extends ChangeNotifier {
     }
     return DateTime.fromMillisecondsSinceEpoch(ms);
   }
+
+  /// Tears down the old account state and bootstraps a remembered session as
+  /// a fresh client. This is intentionally the same path for login, switching
+  /// and logout fallback so no account-specific collection survives.
+  void _bootstrapSession(AccountSession session) {
+    _teardown();
+    api.token = session.token;
+    userId = session.userId;
+    sessionExpired = false;
+    _applyLimitTier(session.userId);
+    authState = AuthState.loggedIn;
+    notifyListeners();
+    _connect();
+  }
+
+  /// Caches the active user's label/avatar before the account becomes
+  /// inactive. Inactive user objects are not reliably fetchable, so the
+  /// switcher must not depend on live collections.
+  void cacheActiveSessionProfile() {
+    final uid = userId;
+    if (uid == null || users[uid] == null) return;
+    settings.cacheSessionProfile(
+      host,
+      uid,
+      displayName: displayName(uid),
+      avatarUrl: avatarUrl(uid, size: 128),
+    );
+  }
+
+  /// Switches to another remembered account on the current host without
+  /// passing through the logged-out router state.
+  Future<void> switchAccount(String userId) =>
+      _serializeAccountOperation((() async {
+        final target = settings.sessionFor(host, userId);
+        if (target == null) {
+          throw const AccountAuthException(
+            AccountAuthException.missingSession,
+            'That account is no longer saved on this device.',
+          );
+        }
+        if (settings.activeSessionFor(host)?.scope == target.scope &&
+            this.userId == target.userId) {
+          return;
+        }
+        final previous = settings.activeSessionFor(host);
+        cacheActiveSessionProfile();
+        _syncTimer?.cancel();
+        await settings.flushStorage();
+        switchingAccount = true;
+        try {
+          await beforeActiveAccountChange?.call(previous, target);
+          await settings.activateSession(host, target.userId);
+          _bootstrapSession(target);
+        } finally {
+          switchingAccount = false;
+        }
+      }));
+
+  /// Switches to a remembered account which may belong to another instance.
+  /// Unlike [switchHost], this chooses the target session before booting the
+  /// host client, so tapping a notification does not briefly sign into whatever
+  /// account happened to be active on that instance.
+  Future<void> switchToAccount(String? targetHost, String userId) {
+    if (targetHost == host) return switchAccount(userId);
+    return _serializeAccountOperation((() async {
+      final target = settings.sessionFor(targetHost, userId);
+      if (target == null) {
+        throw const AccountAuthException(
+          AccountAuthException.missingSession,
+          'That account is no longer saved on this device.',
+        );
+      }
+      final previous = settings.activeSessionFor(host);
+      cacheActiveSessionProfile();
+      _syncTimer?.cancel();
+      await settings.flushStorage();
+      switchingAccount = true;
+      try {
+        await beforeActiveAccountChange?.call(previous, target);
+        _teardown();
+        _setHost(targetHost);
+        await settings.activateSession(targetHost, target.userId);
+        // A host client may not have fetched its instance configuration yet,
+        // so use the normal init path rather than bootstrapping the socket
+        // directly with an unconfigured ApiClient.
+        await init();
+      } finally {
+        switchingAccount = false;
+      }
+    }));
+  }
+
+  /// Stows the active account locally and enters the logged-out flow so a
+  /// different account can be added. This deliberately does not revoke the
+  /// session server-side.
+  Future<void> stowActiveAccount() => _serializeAccountOperation((() async {
+    final active = settings.activeSessionFor(host);
+    if (active == null) return;
+    cacheActiveSessionProfile();
+    _syncTimer?.cancel();
+    await settings.flushStorage();
+    await beforeActiveAccountChange?.call(active, null);
+    settings.holdActiveSession(host);
+    _teardown();
+    authState = AuthState.loggedOut;
+    notifyListeners();
+  }));
+
+  /// Removes a locally remembered account. Inactive accounts are revoked
+  /// server-side best-effort; removing the active account is the normal
+  /// logout path and therefore falls back to the next saved account if any.
+  Future<void> removeAccount(String userId, {String? targetHost}) =>
+      _serializeAccountOperation((() async {
+        final removeHost = targetHost ?? host;
+        final target = settings.sessionFor(removeHost, userId);
+        if (target == null) return;
+        final active = settings.activeSessionFor(host);
+        if (removeHost == host && active?.scope == target.scope) {
+          await _logoutActive();
+          return;
+        }
+        // Unbind push while the session token is still valid; a stranded
+        // subscription would keep delivering pushes for a removed account.
+        try {
+          await beforeAccountRemoved?.call(target);
+        } catch (_) {}
+        try {
+          await revokeAccountSession(target);
+        } catch (_) {}
+        await settings.removeSession(removeHost, userId);
+      }));
 
   /// Pending policy changes pushed by the server (`PolicyChange` event).
   /// The UI shows the review dialog and calls [acknowledgePolicies] on accept.
@@ -267,22 +769,98 @@ class ClientStore extends ChangeNotifier {
   /// `InvalidSession` API error) so the UI can show the signed-out notice.
   bool sessionExpired = false;
 
-  Future<void> logout({bool expired = false}) async {
-    if (expired) sessionExpired = true;
+  Future<void> logout({bool expired = false}) =>
+      _serializeAccountOperation(() => _logoutActive(expired: expired));
+
+  Future<void> _logoutActive({bool expired = false}) async {
+    final active = settings.activeSessionFor(host);
+    if (active == null) {
+      _teardown();
+      sessionExpired = expired;
+      authState = AuthState.loggedOut;
+      notifyListeners();
+      return;
+    }
+    final fallback = settings.inactiveSessionsFor(host).firstOrNull;
+    _syncTimer?.cancel();
+    await settings.flushStorage();
+    await beforeActiveAccountChange?.call(active, fallback);
     try {
       await api.post('/auth/session/logout');
     } catch (_) {}
-    _teardown();
-    settings.setSession(host, null, null, null);
-    authState = AuthState.loggedOut;
-    notifyListeners();
+
+    // `removeSession` performs its in-memory auth-index mutation before its
+    // first await. Start orphan cleanup, activate the fallback once its own
+    // drained storage is ready, then await physical cleanup after booting.
+    final removal = settings.removeSession(host, active.userId);
+    if (fallback != null) {
+      sessionExpired = false;
+      await settings.activateSession(host, fallback.userId);
+      _bootstrapSession(fallback);
+    } else {
+      sessionExpired = expired;
+      _teardown();
+      authState = AuthState.loggedOut;
+      notifyListeners();
+    }
+    try {
+      await removal;
+    } catch (_) {}
   }
 
   /// Notifies listeners after in-place mutation of cached maps.
   void refresh() => notifyListeners();
 
+  void _syncNotificationMuteTracker() {
+    _notificationMuteTracker.sync(notificationSettings.activeMuteExpiries());
+  }
+
+  String _notificationTargetKey(String kind, String id) => '$kind:$id';
+
+  int _bumpNotificationTarget(String kind, String id) {
+    final version = ++_notificationMutationCounter;
+    _notificationTargetVersions[_notificationTargetKey(kind, id)] = version;
+    return version;
+  }
+
+  void _invalidateNotificationTargets() {
+    _notificationMutationCounter++;
+    _notificationTargetVersions.clear();
+  }
+
+  (String, String)? _notificationEventTarget(Json event) {
+    final channel = event['channel'];
+    if (channel is String && channel.isNotEmpty) {
+      return ('channel', channel);
+    }
+    final server = event['server'];
+    if (server is String && server.isNotEmpty) {
+      return ('server', server);
+    }
+    return null;
+  }
+
+  void _notificationMutesExpired() {
+    final affected = notificationSettings.sweepExpiredTargets();
+    for (final (kind, id) in affected) {
+      _bumpNotificationTarget(kind, id);
+    }
+    _syncNotificationMuteTracker();
+    if (affected.isNotEmpty) {
+      notifyListeners();
+    }
+  }
+
   void _teardown() {
+    _clientGeneration++;
+    _syncTimer?.cancel();
+    _syncTimer = null;
+    // Dirty sync keys remain parked in the producing account's scope inside
+    // SettingsStore. The timer/token generation above prevents them from being
+    // uploaded into the replacement account, and they resume when that account
+    // becomes active again.
     _gwSub?.cancel();
+    _gwSub = null;
     _gateway.close();
     users.clear();
     servers.clear();
@@ -293,6 +871,18 @@ class ClientStore extends ChangeNotifier {
     typing.clear();
     unreads.clear();
     voiceStates.clear();
+    notificationSettings.clear();
+    fetchedMessages.clear();
+    _fetching.clear();
+    detached.clear();
+    messageCacheTrimmed.clear();
+    reachedConversationStart.clear();
+    slowmodeUntil.clear();
+    policyChanges = null;
+    dmCall.value = null;
+    _viewAs = null;
+    _invalidateNotificationTargets();
+    _syncNotificationMuteTracker();
     ready = false;
     userId = null;
     api.token = null;
@@ -308,14 +898,32 @@ class ClientStore extends ChangeNotifier {
     notifyListeners();
     _gwSub?.cancel();
     _gwSub = _gateway.events.listen(_onGateway);
+    // Once any Ready field is requested, the gateway only sends the requested
+    // fields. Keep the default payload explicit while opting into the
+    // backend-synced notification settings extension.
+    final readyFields = [
+      'users',
+      'servers',
+      'channels',
+      'members',
+      'emojis',
+      'voice_states',
+      'policy_changes',
+      'notification_settings',
+    ].map((field) => 'ready=$field').join('&');
     _gateway.connect(
-      '${cfg.ws}/?version=1&format=json&token=${Uri.encodeQueryComponent(api.token!)}',
+      '${cfg.ws}/?version=1&format=json&token=${Uri.encodeQueryComponent(api.token!)}&$readyFields',
     );
   }
 
+  @visibleForTesting
+  void handleGatewayEventForTest(Json e) => _handle(e);
+
   void _onGateway(GatewayMessage m) {
+    final generation = _clientGeneration;
     if (m.isOpen) return;
     if (m.closedReason != null) {
+      if (generation != _clientGeneration) return;
       connection = LinkState.disconnected;
       notifyListeners();
       return;
@@ -323,8 +931,11 @@ class ClientStore extends ChangeNotifier {
     final text = m.text;
     if (text == null) return;
     // Decode off the UI isolate for large frames, serialised so events
-    // are still handled in arrival order.
+    // are still handled in arrival order. The generation is checked both
+    // sides of the asynchronous decode: a torn-down socket's late frames must
+    // never write into the next account's collections.
     _eventDecodeQueue = _eventDecodeQueue.then((_) async {
+      if (generation != _clientGeneration) return;
       Json event;
       try {
         event = text.length > _eventDecodeThreshold
@@ -333,8 +944,9 @@ class ClientStore extends ChangeNotifier {
       } catch (_) {
         return;
       }
+      if (generation != _clientGeneration) return;
       _handle(event);
-      _eventController.add(event);
+      if (generation == _clientGeneration) _eventController.add(event);
     });
   }
 
@@ -345,6 +957,15 @@ class ClientStore extends ChangeNotifier {
 
   void _handle(Json e) {
     switch (e['type']) {
+      case 'Error':
+        final data = e['data'];
+        final errorType = data is Map ? data['type'] : data;
+        if (errorType == 'InvalidSession') {
+          // The events service rejects bad tokens with an Error frame rather
+          // than a REST response. Without handling it here the socket layer
+          // would reconnect forever with the same dead session.
+          _expireActiveToken(api.token);
+        }
       case 'Ready':
         for (final u in (e['users'] as List? ?? [])) {
           users[u['_id']] = (u as Map).cast<String, dynamic>();
@@ -369,12 +990,26 @@ class ClientStore extends ChangeNotifier {
             m[p['id']] = (p as Map).cast<String, dynamic>();
           }
         }
+        notificationSettings.hydrate(e['notification_settings']);
+        _invalidateNotificationTargets();
+        _syncNotificationMuteTracker();
+        // Channels deleted or lost while this account was inactive never
+        // produce a live ChannelDelete event; prune their restored drafts at
+        // the authoritative Ready boundary instead of resurrecting them.
+        settings.pruneDraftsMissingChannels?.call(
+          (channelId) => channels.containsKey(channelId),
+        );
         // Unacknowledged policy changes arrive in the Ready payload.
         final pendingPolicies = e['policy_changes'] as List?;
         if (pendingPolicies != null && pendingPolicies.isNotEmpty) {
           policyChanges = [
             for (final c in pendingPolicies) (c as Map).cast<String, dynamic>(),
           ];
+        }
+        final uid = userId;
+        if (uid != null) {
+          settings.markSessionValid(host, uid);
+          cacheActiveSessionProfile();
         }
         ready = true;
         connection = LinkState.connected;
@@ -384,26 +1019,94 @@ class ClientStore extends ChangeNotifier {
       case 'UserSettingsUpdate':
         for (final entry in ((e['update'] as Map?) ?? const {}).entries) {
           final v = entry.value;
-          if (v is List && v.length >= 2)
+          if (v is List && v.length >= 2) {
             settings.importSync(
               entry.key as String,
               (v[0] as num).toInt(),
               v[1] as String,
             );
+          }
         }
+      case 'NotificationSettingsUpdate':
+        if (e['user'] != userId) {
+          return;
+        }
+        final target = _notificationEventTarget(e);
+        if (target == null) {
+          return;
+        }
+        // Even a no-op event is authoritative for this target (it may be the
+        // echo of a write whose HTTP response was lost), so it must disarm any
+        // pending optimistic rollback before the state comparison below.
+        _bumpNotificationTarget(target.$1, target.$2);
+        if (!notificationSettings.applyUpdate(e)) {
+          return;
+        }
+        _syncNotificationMuteTracker();
       case 'Message':
         final ch = e['channel'] as String;
         final list = messages[ch];
-        if (list != null &&
-            !detached.contains(ch) &&
-            !list.any((x) => x['_id'] == e['_id'])) {
-          list.removeWhere(
-            (x) => x['nonce'] != null && x['nonce'] == e['nonce'],
-          );
-          list.add(e);
+        if (list != null && !detached.contains(ch)) {
+          final existingIdx = list.indexWhere((x) => x['_id'] == e['_id']);
+          if (existingIdx >= 0) {
+            final existing = list[existingIdx];
+            final merged = <String, dynamic>{...existing, ...e};
+            if (e['embeds'] == null && existing['embeds'] != null) {
+              merged['embeds'] = existing['embeds'];
+            }
+            list[existingIdx] = merged;
+          } else {
+            var removedPending = false;
+            if (e['nonce'] != null) {
+              final before = list.length;
+              list.removeWhere(
+                (x) => x['nonce'] != null && x['nonce'] == e['nonce'],
+              );
+              removedPending = list.length != before;
+            }
+            if (!removedPending &&
+                e['author'] != null &&
+                e['author'] == userId) {
+              final incomingAttachments =
+                  (e['attachments'] as List?)?.length ?? 0;
+              final incomingReplies = (e['replies'] as List?) ?? const [];
+              final pendingIdx = list.indexWhere((x) {
+                if (x['pending'] != true ||
+                    x['author'] != userId ||
+                    x['content'] != e['content'] ||
+                    ((x['_attachments'] as List?)?.length ?? 0) !=
+                        incomingAttachments) {
+                  return false;
+                }
+                final pendingReplies = (x['replies'] as List?) ?? const [];
+                if (pendingReplies.length != incomingReplies.length) {
+                  return false;
+                }
+                for (var i = 0; i < pendingReplies.length; i++) {
+                  if (pendingReplies[i] != incomingReplies[i]) return false;
+                }
+                return true;
+              });
+              if (pendingIdx >= 0) list.removeAt(pendingIdx);
+            }
+            list.add(e);
+            _trimMessageCache(ch, list);
+          }
         }
-        channels[ch]?['last_message_id'] = e['_id'];
-        if (e['author'] != userId) _markUnread(ch, e);
+        final mid = e['_id'] as String;
+        final previousLast = channels[ch]?['last_message_id'] as String?;
+        final previousAck = unreads[ch]?['last_id'] as String?;
+        channels[ch]?['last_message_id'] = mid;
+        final own = e['author'] != null && e['author'] == userId;
+        if (own) {
+          // Own messages are read, but only advance a cursor that was at the
+          // channel tip; otherwise older messages from others are marked read.
+          if (previousAck != null && previousAck == previousLast) {
+            _applyAck(ch, mid);
+          }
+        } else {
+          _markUnread(ch, e);
+        }
         typing[ch]?.remove(e['author']);
       case 'MessageUpdate':
         final list = messages[e['channel']];
@@ -425,13 +1128,34 @@ class ClientStore extends ChangeNotifier {
       case 'ChannelUpdate':
         final c = channels[e['id']];
         if (c != null) {
-          c.addAll((e['data'] as Map).cast<String, dynamic>());
+          final data = Map<String, dynamic>.of(
+            (e['data'] as Map).cast<String, dynamic>(),
+          );
+          // role_permissions events carry only the edited role's entry, so a
+          // shallow addAll would wipe every sibling role's cached overrides.
+          // Merge one level deep: the per-role object is replaced wholesale
+          // (it is the complete new sparse override map for that role), but
+          // sibling roles survive. An empty object clears the role's entry.
+          final rp = data.remove('role_permissions');
+          if (rp is Map) {
+            final existing =
+                (c['role_permissions'] ??= <String, dynamic>{}) as Map;
+            rp.forEach((roleId, overrides) {
+              if (overrides is Map && overrides.isEmpty) {
+                existing.remove(roleId);
+              } else {
+                existing[roleId] = overrides;
+              }
+            });
+          }
+          c.addAll(data);
           for (final k in (e['clear'] as List? ?? [])) {
             c.remove(_clearKey(k as String));
           }
         }
       case 'ChannelDelete':
         channels.remove(e['id']);
+        settings.pruneChannelDraft?.call(e['id'] as String);
       case 'ChannelStartTyping':
         (typing[e['id']] ??= {}).add(e['user']);
       case 'ChannelStopTyping':
@@ -457,12 +1181,23 @@ class ClientStore extends ChangeNotifier {
         }
       case 'ServerDelete':
         servers.remove(e['id']);
+        final gone = [
+          for (final c in channels.values)
+            if (c['server'] == e['id']) c['_id'] as String,
+        ];
         channels.removeWhere((_, c) => c['server'] == e['id']);
+        for (final id in gone) {
+          settings.pruneChannelDraft?.call(id);
+        }
         members.remove(e['id']);
+        if (_viewAs?.serverId == e['id']) _viewAs = null;
       case 'ServerMemberJoin':
         loadMembers(e['id'] as String);
       case 'ServerMemberLeave':
         members[e['id']]?.remove(e['user']);
+        if (e['user'] == userId && _viewAs?.serverId == e['id']) {
+          _viewAs = null;
+        }
       case 'UserUpdate':
         final u = users[e['id']];
         if (u != null) {
@@ -470,6 +1205,7 @@ class ClientStore extends ChangeNotifier {
           for (final k in (e['clear'] as List? ?? [])) {
             u.remove(_clearKey(k as String));
           }
+          if (e['id'] == userId) cacheActiveSessionProfile();
         }
       case 'UserRelationship':
         final u = (e['user'] as Map).cast<String, dynamic>();
@@ -580,8 +1316,10 @@ class ClientStore extends ChangeNotifier {
   // ----- unreads -----
 
   Future<void> _loadUnreads() async {
+    final generation = _clientGeneration;
     try {
       final res = await api.get('/sync/unreads') as List;
+      if (generation != _clientGeneration) return;
       for (final u in res) {
         unreads[u['_id']['channel']] = (u as Map).cast<String, dynamic>();
       }
@@ -606,9 +1344,7 @@ class ClientStore extends ChangeNotifier {
     u.remove('unread');
     final mentions = u['mentions'];
     if (mentions is List) {
-      mentions.removeWhere(
-        (m) => m is String && m.compareTo(messageId) <= 0,
-      );
+      mentions.removeWhere((m) => m is String && m.compareTo(messageId) <= 0);
     }
   }
 
@@ -627,23 +1363,215 @@ class ClientStore extends ChangeNotifier {
     if (mentioned) (u['mentions'] as List).add(mid);
   }
 
-  bool isMuted(String channel) {
-    final c = channels[channel];
-    if (c == null) return false;
-    if (settings.isMuted('channel', channel)) return true;
-    final s = c['server'] as String?;
-    return s != null && settings.isMuted('server', s);
+  String? notificationPreferenceFor(String kind, String id) =>
+      notificationSettings.forTarget(kind, id)?.preference;
+
+  DateTime? notificationMuteUntil(String kind, String id) {
+    final setting = notificationSettings.forTarget(kind, id);
+    if (setting == null || !setting.muteActive()) {
+      return null;
+    }
+    return setting.muteExpiry;
   }
 
-  /// Effective notification level: all | mention | none.
-  String notifyLevel(String channel) {
-    final c = channels[channel];
-    final own = settings.notifFor('channel', channel);
-    if (own != null) return own;
-    final s = c?['server'] as String?;
-    if (s != null) return settings.notifFor('server', s) ?? 'mention';
-    return 'all';
+  bool isNotificationMuted(String kind, String id) =>
+      notificationSettings.forTarget(kind, id)?.muteActive() ?? false;
+
+  bool isServerMuted(String serverId) =>
+      isNotificationMuted('server', serverId);
+
+  NotificationSetting? _effectiveNotificationSetting(String channel) {
+    final direct = notificationSettings.channels[channel];
+    if (direct != null) {
+      return direct;
+    }
+    final server = channels[channel]?['server'] as String?;
+    return server == null ? null : notificationSettings.servers[server];
   }
+
+  bool isMuted(String channel) {
+    if (!channels.containsKey(channel)) {
+      return false;
+    }
+    return _effectiveNotificationSetting(channel)?.muteActive() ?? false;
+  }
+
+  /// Effective wire preference: AllMessages | Mentions | None.
+  ///
+  /// Cascade mirrors upstream's NotificationOptions.computeForChannel: a
+  /// channel override wins, then the server override, then the type default —
+  /// Mentions for server text channels, AllMessages for DMs, groups and saved
+  /// messages (matching the backend, which pushes every DM/group message).
+  String notifyLevel(String channel) {
+    final preference = _effectiveNotificationSetting(channel)?.preference;
+    if (preference != null) {
+      return preference;
+    }
+    final type = channels[channel]?['channel_type'];
+    if (type == 'DirectMessage' || type == 'Group' || type == 'SavedMessages') {
+      return NotificationSetting.allMessages;
+    }
+    return NotificationSetting.mentions;
+  }
+
+  /// Whether a message counts as mentioning the signed-in user using the
+  /// upstream semantics: direct user mentions, everyone/online flags, or a
+  /// mentioned role assigned to the user's member object.
+  bool messageMentionsUser(Json message) {
+    final uid = userId;
+    if (uid == null) {
+      return false;
+    }
+    final flags = (message['flags'] as Map?) ?? const {};
+    if (flags['com.dawnchat.flags.MentionsEveryone'] == true ||
+        flags['com.dawnchat.flags.MentionsOnline'] == true) {
+      return true;
+    }
+    if ((message['mentions'] as List?)?.contains(uid) ?? false) {
+      return true;
+    }
+    final roleMentions = (message['role_mentions'] as List?) ?? const [];
+    if (roleMentions.isEmpty) {
+      return false;
+    }
+    final server = channels[message['channel']]?['server'] as String?;
+    if (server == null) {
+      return false;
+    }
+    final assigned =
+        (members[server]?[uid]?['roles'] as List?)?.cast<String>() ??
+        const <String>[];
+    return roleMentions.any(assigned.contains);
+  }
+
+  /// Notification decision chain ported from upstream's NotificationsWorker:
+  /// own messages, blocked authors, muted targets and the effective
+  /// preference level, then the Busy/Focus presence suppressions.
+  bool shouldNotifyForMessage(Json message) {
+    final channel = message['channel'] as String?;
+    if (channel == null || !channels.containsKey(channel)) {
+      return false;
+    }
+    final author = message['author'];
+    if (author != null && author == userId) {
+      return false;
+    }
+    if (author is String && users[author]?['relationship'] == 'Blocked') {
+      return false;
+    }
+    // Sender-opted silent messages never notify; the backend already skips
+    // their push fanout, this covers the connected in-app path.
+    final flags = (message['flags'] as Map?) ?? const {};
+    if (flags['com.dawnchat.flags.SuppressNotifications'] == true) {
+      return false;
+    }
+    if (isMuted(channel)) {
+      return false;
+    }
+    final level = notifyLevel(channel);
+    if (level == NotificationSetting.none) {
+      return false;
+    }
+    final mentioned = messageMentionsUser(message);
+    if (level == NotificationSetting.mentions && !mentioned) {
+      return false;
+    }
+    final presence = me?['status']?['presence'];
+    if (presence == 'Busy' || (presence == 'Focus' && !mentioned)) {
+      return false;
+    }
+    return true;
+  }
+
+  Future<bool> updateNotificationSettings(
+    String kind,
+    String id, {
+    String? preference,
+    String? mutedUntil,
+  }) async {
+    if (kind != 'channel' && kind != 'server') {
+      throw ArgumentError.value(kind, 'kind');
+    }
+    if (preference != null &&
+        !NotificationSetting.validPreference(preference)) {
+      throw ArgumentError.value(preference, 'preference');
+    }
+    if (preference == null && mutedUntil == null) {
+      return false;
+    }
+
+    final previous = notificationSettings.forTarget(kind, id);
+    final resolvedPreference =
+        preference ?? previous?.preference ?? NotificationSetting.mentions;
+    final resolvedMute = mutedUntil == null
+        ? previous?.mutedUntil
+        : mutedUntil.isEmpty
+        ? null
+        : mutedUntil;
+    final changed = notificationSettings.setTarget(
+      kind,
+      id,
+      resolvedPreference,
+      resolvedMute,
+    );
+    final optimistic = notificationSettings.forTarget(kind, id);
+    final version = _bumpNotificationTarget(kind, id);
+    _syncNotificationMuteTracker();
+    if (changed) {
+      notifyListeners();
+    }
+
+    try {
+      if (kind == 'server') {
+        await api.setServerNotificationSettings(
+          id,
+          preference: preference,
+          mutedUntil: mutedUntil,
+        );
+      } else {
+        await api.setChannelNotificationSettings(
+          id,
+          preference: preference,
+          mutedUntil: mutedUntil,
+        );
+      }
+      return true;
+    } catch (_) {
+      final current = notificationSettings.forTarget(kind, id);
+      if (_notificationTargetVersions[_notificationTargetKey(kind, id)] ==
+              version &&
+          current == optimistic) {
+        final restored = notificationSettings.setEntry(kind, id, previous);
+        if (restored) {
+          _bumpNotificationTarget(kind, id);
+        }
+        _syncNotificationMuteTracker();
+        if (restored) {
+          notifyListeners();
+        }
+      }
+      return false;
+    }
+  }
+
+  Future<bool> setNotificationPreference(
+    String kind,
+    String id,
+    String preference,
+  ) => updateNotificationSettings(kind, id, preference: preference);
+
+  Future<bool> setNotificationMuteUntil(
+    String kind,
+    String id,
+    DateTime until,
+  ) => updateNotificationSettings(
+    kind,
+    id,
+    mutedUntil: until.toUtc().toIso8601String(),
+  );
+
+  Future<bool> clearNotificationMute(String kind, String id) =>
+      updateNotificationSettings(kind, id, mutedUntil: '');
 
   bool isUnread(String channel) {
     final c = channels[channel];
@@ -657,10 +1585,24 @@ class ClientStore extends ChangeNotifier {
     return seen == null || seen.compareTo(last) < 0;
   }
 
-  int mentionCount(String channel) =>
-      (unreads[channel]?['mentions'] as List?)?.length ?? 0;
+  int mentionCount(String channel) => isUnread(channel)
+      ? (unreads[channel]?['mentions'] as List?)?.length ?? 0
+      : 0;
+
+  /// Channels currently contributing an unread indicator. The sync API does
+  /// not expose per-channel unread message counts, so desktop badges use this
+  /// channel count as the non-mention unread count.
+  int get unreadChannelCount =>
+      channels.keys.where(isUnread).length;
+
+  /// Total mention badges across every unmuted channel.
+  int get unreadMentionCount => channels.keys.fold<int>(
+    0,
+    (total, channel) => total + mentionCount(channel),
+  );
 
   Future<void> ack(String channel, String messageId) async {
+    final generation = _clientGeneration;
     try {
       await api.put('/channels/$channel/ack/$messageId');
     } catch (_) {
@@ -668,6 +1610,7 @@ class ClientStore extends ChangeNotifier {
       // and a later ack/sync will retry.
       return;
     }
+    if (generation != _clientGeneration) return;
     // Only clear if no newer message arrived while the request was in flight.
     final last = channels[channel]?['last_message_id'] as String?;
     if (last == null || last.compareTo(messageId) <= 0) {
@@ -679,6 +1622,113 @@ class ClientStore extends ChangeNotifier {
   // ----- data access -----
 
   Json? get me => users[userId];
+
+  // ----- view-as-role preview -----
+
+  RolePreviewState? _viewAs;
+
+  /// Active role preview, if any. Only one server can be previewed at a time,
+  /// matching stoat.js `Client.viewAs`.
+  RolePreviewState? get viewAs => _viewAs;
+
+  /// Calculate permissions in [serverId] as if the current member held only
+  /// [roleIds]. Pass no server (or a null server id) to leave preview mode.
+  void setViewAs([String? serverId, Iterable<String> roleIds = const []]) {
+    final next = serverId == null ? null : RolePreviewState(serverId, roleIds);
+    if (next == null && _viewAs == null) return;
+    _viewAs = next;
+    notifyListeners();
+  }
+
+  bool isPreviewingServer(String serverId) => _viewAs?.serverId == serverId;
+
+  /// Null means no preview; an empty list means previewing with no roles.
+  List<String>? previewRoleIdsFor(String serverId) =>
+      isPreviewingServer(serverId) ? _viewAs!.roleIds : null;
+
+  /// Servers are read-only for the entire duration of a role preview.
+  bool serverReadOnly(String serverId) => isPreviewingServer(serverId);
+
+  /// Owner grant-all access, suspended while that server is being previewed.
+  bool hasOwnerPrivileges(String serverId) =>
+      servers[serverId]?['owner'] == userId && !isPreviewingServer(serverId);
+
+  /// Previewed roles present on the server, ordered lowest-to-highest priority
+  /// like stoat.js `Server.previewRoles`.
+  List<Json> previewRoles(String serverId) {
+    final ids = previewRoleIdsFor(serverId);
+    if (ids == null) return const [];
+    final roles =
+        (servers[serverId]?['roles'] as Map?)?.cast<String, dynamic>() ??
+        const {};
+    double rank(Json role) => ((role['rank'] as num?) ?? 0).toDouble();
+    final out = [
+      for (final id in ids)
+        if (roles[id] is Map)
+          {...(roles[id] as Map).cast<String, dynamic>(), '_id': id},
+    ]..sort((a, b) => rank(b).compareTo(rank(a)));
+    return out;
+  }
+
+  /// Lower is more powerful; the owner outranks everyone. This deliberately
+  /// ignores any active preview and is used to decide what may be previewed.
+  double realMemberRank(String? serverId, String? userId) {
+    if (serverId == null) return double.infinity;
+    if (servers[serverId]?['owner'] == userId) {
+      return double.negativeInfinity;
+    }
+    final roles = memberRoles(serverId, userId);
+    return roles.isEmpty
+        ? double.infinity
+        : ((roles.first['rank'] as num?) ?? 0).toDouble();
+  }
+
+  /// Whether the current user's real (non-preview) permissions allow them to
+  /// preview [roleId], or everyone/default permissions when no role is given.
+  bool canPreviewRole(String serverId, [String? roleId]) {
+    final server = servers[serverId];
+    final uid = userId;
+    if (server == null || uid == null) return false;
+    final member = members[serverId]?[uid];
+    if (member == null) return false;
+
+    final permissions = serverPermissions(
+      server: server,
+      member: member,
+      userId: uid,
+      privileged: me?['privileged'] == true,
+    );
+    if (!permissions.contains(Perm.manageRole)) return false;
+    if (roleId == null) return true;
+
+    final role = ((server['roles'] as Map?)?.cast<String, dynamic>())?[roleId];
+    final rank = (role as Map?)?['rank'];
+    if (rank is! num) return false;
+    return rank.toDouble() > realMemberRank(serverId, uid);
+  }
+
+  /// Whether a channel remains visible under the active preview. Outside a
+  /// preview every synced channel is visible exactly as before.
+  bool channelVisible(String channelId) {
+    final channel = channels[channelId];
+    if (channel == null) return false;
+    final serverId = channel['server'] as String?;
+    if (serverId == null || !isPreviewingServer(serverId)) return true;
+    return can(channelId, Perm.viewChannel);
+  }
+
+  bool _blockedWhilePreviewing(String method, String path, Object? body) {
+    final preview = _viewAs;
+    if (preview == null) return false;
+    return rolePreviewBlocksRequest(
+      method: method,
+      path: path,
+      serverId: preview.serverId,
+      body: body,
+      channelById: (id) => channels[id],
+      emojiById: (id) => emojis[id],
+    );
+  }
 
   /// Server roles a member holds, highest ranked first.
   List<Json> memberRoles(String? serverId, String? userId) {
@@ -700,27 +1750,95 @@ class ClientStore extends ChangeNotifier {
     return out;
   }
 
-  /// Lower is more powerful; the owner outranks everyone.
+  /// Lower is more powerful; the owner outranks everyone. For the current
+  /// user this follows the previewed role hierarchy while a preview is active,
+  /// matching stoat.js `ServerMember.ranking`.
   double memberRank(String? serverId, String? userId) {
     if (serverId == null) return double.infinity;
-    if (servers[serverId]?['owner'] == userId) return double.negativeInfinity;
-    final roles = memberRoles(serverId, userId);
-    return roles.isEmpty
-        ? double.infinity
-        : ((roles.first['rank'] as num?) ?? 0).toDouble();
+    if (userId == this.userId && isPreviewingServer(serverId)) {
+      final preview = previewRoles(serverId);
+      if (preview.isEmpty) return double.infinity;
+      // previewRoles is lowest-to-highest priority, so the last entry is the
+      // top previewed role.
+      return ((preview.last['rank'] as num?) ?? 0).toDouble();
+    }
+    return realMemberRank(serverId, userId);
   }
 
   /// Whether [userId] ranks below the current user in [serverId].
   bool inferiorToMe(String serverId, String userId) =>
       memberRank(serverId, userId) > memberRank(serverId, this.userId);
 
+  /// Whether the current user may move, edit, or delete [roleId].
+  ///
+  /// Roles exactly at the user's own highest rank are locked too: hierarchy
+  /// management only reaches roles strictly below the user's own rank. The
+  /// server owner outranks every role through [memberRank].
+  bool canManageServerRole(String serverId, String roleId) {
+    final role = ((servers[serverId]?['roles'] as Map?)
+        ?.cast<String, dynamic>())?[roleId];
+    // The owner outranks every role — including legacy/imported roles whose
+    // rank is missing or non-numeric. The type guard below must not lock the
+    // owner out of managing their own unranked roles. memberRank yields
+    // negative infinity for the owner only outside an active role preview,
+    // so previewed hierarchy behaviour is preserved.
+    final uid = userId;
+    final myRank = memberRank(serverId, uid);
+    if (myRank == double.negativeInfinity) return true;
+    final rank = (role as Map?)?['rank'];
+    final numeric = rank is num
+        ? rank.toDouble()
+        : rank is String
+        ? double.tryParse(rank)
+        : null;
+    if (numeric == null) return false;
+    return numeric > myRank;
+  }
+
+  /// Server-level permission keys held by the current user.
+  Set<String> serverPermissionKeys(String serverId) {
+    final s = servers[serverId];
+    final uid = userId;
+    if (s == null || uid == null) return const {};
+    return serverPermissions(
+      server: s,
+      member: members[serverId]?[uid],
+      userId: uid,
+      privileged: me?['privileged'] == true,
+      previewRoleIds: previewRoleIdsFor(serverId),
+    );
+  }
+
+  /// Permission keys held by the current user in [channelId].
+  Set<String> channelPermissionKeys(String channelId) {
+    final c = channels[channelId];
+    final uid = userId;
+    if (c == null || uid == null) return const {};
+    final sid = c['server'] as String?;
+    return channelPermissions(
+      channel: c,
+      server: sid == null ? null : servers[sid],
+      member: sid == null ? null : members[sid]?[uid],
+      userId: uid,
+      privileged: me?['privileged'] == true,
+      previewRoleIds: sid == null ? null : previewRoleIdsFor(sid),
+    );
+  }
+
   /// Server-level permission check for the current user (ignores channel overrides).
-  bool canInServer(String serverId, BigInt perm) {
+  /// An active preview substitutes the stand-in role set and suspends owner /
+  /// privileged grant-all shortcuts inside [serverPermissions].
+  bool canInServer(String serverId, String perm) {
     final s = servers[serverId];
     if (s == null || userId == null) return false;
-    if (s['owner'] == userId) return true;
-    final p = serverPermissions(server: s, member: members[serverId]?[userId]);
-    return (p & perm) == perm;
+    final p = serverPermissions(
+      server: s,
+      member: members[serverId]?[userId],
+      userId: userId,
+      privileged: me?['privileged'] == true,
+      previewRoleIds: previewRoleIdsFor(serverId),
+    );
+    return p.contains(perm);
   }
 
   /// Colour of the member's highest-ranked coloured role.
@@ -761,8 +1879,10 @@ class ClientStore extends ChangeNotifier {
         : (roles[withIcon.first] as Map).cast<String, dynamic>();
   }
 
-  /// Whether the current user holds a permission in a channel.
-  bool can(String channelId, BigInt perm) {
+  /// Whether the current user holds a permission in a channel. In a server's
+  /// role preview this is the permission of the stand-in member, not the real
+  /// owner/privileged user.
+  bool can(String channelId, String perm) {
     final c = channels[channelId];
     if (c == null || userId == null) return false;
     final sid = c['server'] as String?;
@@ -771,33 +1891,36 @@ class ClientStore extends ChangeNotifier {
       server: sid == null ? null : servers[sid],
       member: sid == null ? null : members[sid]?[userId],
       userId: userId!,
+      privileged: me?['privileged'] == true,
+      previewRoleIds: sid == null ? null : previewRoleIdsFor(sid),
     );
-    return (p & perm) == perm;
+    return p.contains(perm);
   }
 
-  /// Admin panel permission bitfield of the current user (0 if none).
-  /// Mirrors the backend `perms` constants in `routes/admin`.
-  int get adminPerms => (me?['admin_permissions'] as num?)?.toInt() ?? 0;
+  /// Admin panel permissions of the current user as a wire key map.
+  Map<String, dynamic> get adminPerms =>
+      ((me?['admin_permissions'] as Map?) ?? const {}).cast<String, dynamic>();
 
   /// Whether the current user can see the admin panel at all.
-  bool get isAdmin => me?['privileged'] == true || adminPerms != 0;
+  bool get isAdmin =>
+      me?['privileged'] == true || adminPerms.values.any((v) => v == true);
 
-  /// Admin permission bits (must match backend `routes/admin/mod.rs`).
-  static const adminViewUsers = 1 << 0;
-  static const adminEditUsers = 1 << 1;
-  static const adminBanUsers = 1 << 2;
-  static const adminViewReports = 1 << 3;
-  static const adminManageReports = 1 << 4;
-  static const adminViewAudit = 1 << 5;
-  static const adminViewServers = 1 << 6;
-  static const adminEditServers = 1 << 7;
-  static const adminBroadcast = 1 << 8;
+  /// Admin permission keys (must match backend `models/permissions.go`).
+  static const adminViewUsers = 'com.dawnchat.admin.ViewUsers';
+  static const adminEditUsers = 'com.dawnchat.admin.EditUsers';
+  static const adminBanUsers = 'com.dawnchat.admin.BanUsers';
+  static const adminViewReports = 'com.dawnchat.admin.ViewReports';
+  static const adminManageReports = 'com.dawnchat.admin.ManageReports';
+  static const adminViewAudit = 'com.dawnchat.admin.ViewAudit';
+  static const adminViewServers = 'com.dawnchat.admin.ViewServers';
+  static const adminEditServers = 'com.dawnchat.admin.EditServers';
+  static const adminBroadcast = 'com.dawnchat.admin.Broadcast';
 
   /// Whether the current user holds an admin panel permission.
-  bool canAdmin(int perm) =>
-      me?['privileged'] == true || adminPerms & perm == perm;
+  bool canAdmin(String perm) =>
+      me?['privileged'] == true || adminPerms[perm] == true;
 
-  bool canAny(String channelId, List<BigInt> perms) =>
+  bool canAny(String channelId, List<String> perms) =>
       perms.any((p) => can(channelId, p));
 
   /// Channels that support calls: voice-enabled text channels, legacy voice channels, DMs and groups.
@@ -809,11 +1932,12 @@ class ClientStore extends ChangeNotifier {
 
   Json? user(String? id) => id == null ? null : users[id];
 
-  /// Whether this user account has been deleted (flag bit 2, or the
+  /// Whether this user account has been deleted (the Deleted flag key, or the
   /// backend's "Deleted User {id}" placeholder username).
   bool isDeletedUser(Json? u) =>
       u != null &&
-      (((u['flags'] as num?)?.toInt() ?? 0) & 2 != 0 ||
+      (((u['flags'] as Map?) ?? const {})['com.dawnchat.flags.Deleted'] ==
+              true ||
           '${u['username'] ?? ''}'.startsWith('Deleted User'));
 
   /// `username#discriminator` tag, or `Deleted User` for deleted accounts.
@@ -856,7 +1980,18 @@ class ClientStore extends ChangeNotifier {
   List<Json> channelsOfServer(String serverId) {
     final s = servers[serverId];
     final ids = (s?['channels'] as List?)?.cast<String>() ?? [];
-    return ids.map((i) => channels[i]).whereType<Json>().toList();
+    return ids
+        .map((i) => channels[i])
+        .whereType<Json>()
+        // Upstream view-as semantics hide inaccessible channels rather than
+        // rendering them locked. Keeping the filter here also removes their
+        // unread/mention badges from the server rail and quick switcher.
+        .where(
+          (channel) =>
+              !isPreviewingServer(serverId) ||
+              channelVisible(channel['_id'] as String),
+        )
+        .toList();
   }
 
   List<Json> get dmList {
@@ -909,6 +2044,34 @@ class ClientStore extends ChangeNotifier {
   /// Channels whose loaded list does not reach the newest message.
   final Set<String> detached = {};
 
+  /// Live message lists are a cache window, not an unbounded transcript.
+  /// 250 leaves several 50-message pages around the viewport while bounding
+  /// memory and duplicate-scan cost for channels left open in busy servers.
+  static const messageCacheLimit = 250;
+
+  /// Channels whose oldest cached messages were dropped by the live-cache
+  /// bound. This is distinct from ordinary paging: a list that previously
+  /// reached the conversation start no longer does once these rows drop.
+  final Set<String> messageCacheTrimmed = {};
+
+  /// Channels whose cache verifiably begins at the first message of the
+  /// conversation — the inverse of [messageCacheTrimmed]. Set only on
+  /// positive proof (a backwards or newest-first page returning fewer
+  /// messages than requested) and cleared whenever the oldest cached rows
+  /// are dropped or a fresh window replaces the list. List length is never
+  /// a substitute: a small merged preview window (e.g. the catch-up deck's
+  /// 5-message prefetch) must not read as a complete history.
+  final Set<String> reachedConversationStart = {};
+
+  void _trimMessageCache(String channel, List<Json> list) {
+    final over = list.length - messageCacheLimit;
+    if (over <= 0) return;
+    list.removeRange(0, over);
+    messageCacheTrimmed.add(channel);
+    // The proof of conversation start dies with the rows it was about.
+    reachedConversationStart.remove(channel);
+  }
+
   Json? messageById(String channel, String id) {
     final list = messages[channel];
     if (list != null) {
@@ -925,9 +2088,11 @@ class ClientStore extends ChangeNotifier {
 
   Future<void> fetchMessage(String channel, String id) async {
     if (fetchedMessages.containsKey(id) || !_fetching.add(id)) return;
+    final generation = _clientGeneration;
     try {
       final m = (await api.get('/channels/$channel/messages/$id') as Map)
           .cast<String, dynamic>();
+      if (generation != _clientGeneration) return;
       fetchedMessages[id] = m;
       if (fetchedMessages.length > 500) {
         fetchedMessages.remove(fetchedMessages.keys.first);
@@ -937,7 +2102,7 @@ class ClientStore extends ChangeNotifier {
           await fetchUser(m['author'] as String);
         } catch (_) {}
       }
-      notifyListeners();
+      if (generation == _clientGeneration) notifyListeners();
     } catch (_) {
     } finally {
       _fetching.remove(id);
@@ -953,6 +2118,7 @@ class ClientStore extends ChangeNotifier {
     int limit = 50,
     bool replace = false,
   }) async {
+    final generation = _clientGeneration;
     final res = await api.get(
       '/channels/$channel/messages',
       query: {
@@ -964,6 +2130,7 @@ class ClientStore extends ChangeNotifier {
         'before': ?before,
       },
     ) as Map;
+    if (generation != _clientGeneration) return const [];
     final msgs = (res['messages'] as List)
         .cast<Map>()
         .map((m) => m.cast<String, dynamic>())
@@ -980,11 +2147,36 @@ class ClientStore extends ChangeNotifier {
           .cast<String, dynamic>();
     }
     final list = messages[channel] ??= [];
-    if (replace)
+    if (replace) {
       list.removeWhere((m) => m['pending'] != true && m['failed'] != true);
+    }
     final ids = list.map((m) => m['_id']).toSet();
     list.addAll(msgs.where((m) => !ids.contains(m['_id'])));
     list.sort((a, b) => (a['_id'] as String).compareTo(b['_id'] as String));
+    // History paging deliberately does not trim here: when the user moves
+    // backwards, MessageList drops the newest end instead and marks the list
+    // detached. The live-message bound below only applies to rows appended at
+    // the newest end.
+    // A replace starts a fresh contiguous window, and a short backwards page
+    // proves the current oldest row is the conversation start. Either clears
+    // the dropped-oldest-cache marker.
+    if (replace || (before != null && msgs.length < limit)) {
+      messageCacheTrimmed.remove(channel);
+    }
+    if (replace) {
+      // A fresh window re-proves everything; a stale start proof from a
+      // previous viewing session must not leak into it.
+      reachedConversationStart.remove(channel);
+    }
+    // Positive proof of conversation start: a backwards page returning fewer
+    // messages than requested means nothing older exists, and a short
+    // newest-first page means the whole history fits inside the window. A
+    // full page proves nothing either way, so partial windows merged by
+    // small preview fetches (catch-up deck) can never masquerade as complete.
+    if (msgs.length < limit &&
+        (before != null || (after == null && nearby == null))) {
+      reachedConversationStart.add(channel);
+    }
     final last = channels[channel]?['last_message_id'];
     if (replace || nearby != null) {
       if (last == null || list.any((m) => m['_id'] == last)) {
@@ -1005,6 +2197,7 @@ class ClientStore extends ChangeNotifier {
     List<String> attachments = const [],
     List<Json> replies = const [],
   }) async {
+    final generation = _clientGeneration;
     final nonce = _nonce();
     final pending = <String, dynamic>{
       '_id': nonce,
@@ -1017,7 +2210,9 @@ class ClientStore extends ChangeNotifier {
       '_replies': replies,
       if (replies.isNotEmpty) 'replies': replies.map((r) => r['id']).toList(),
     };
-    (messages[channel] ??= []).add(pending);
+    final pendingList = messages[channel] ??= [];
+    pendingList.add(pending);
+    _trimMessageCache(channel, pendingList);
     notifyListeners();
     try {
       final res = await api.request(
@@ -1030,12 +2225,26 @@ class ClientStore extends ChangeNotifier {
           if (replies.isNotEmpty) 'replies': replies,
         },
       ) as Map;
+      if (generation != _clientGeneration) return;
+      final resMap = res.cast<String, dynamic>();
       final list = messages[channel]!;
-      final i = list.indexWhere((m) => m['nonce'] == nonce);
-      if (i >= 0) {
-        list[i] = (res).cast<String, dynamic>();
-      } else if (!list.any((m) => m['_id'] == res['_id'])) {
-        list.add(res.cast<String, dynamic>());
+      final pendingIdx = list.indexWhere((m) => m['nonce'] == nonce);
+      final existingIdx = list.indexWhere((m) => m['_id'] == resMap['_id']);
+      if (existingIdx >= 0) {
+        final existing = list[existingIdx];
+        final merged = <String, dynamic>{...resMap, ...existing};
+        if (existing['embeds'] == null && resMap['embeds'] != null) {
+          merged['embeds'] = resMap['embeds'];
+        }
+        list[existingIdx] = merged;
+        if (pendingIdx >= 0 && pendingIdx != existingIdx) {
+          list.removeAt(pendingIdx);
+        }
+      } else if (pendingIdx >= 0) {
+        list[pendingIdx] = resMap;
+      } else {
+        list.add(resMap);
+        _trimMessageCache(channel, list);
       }
       final slow = (channels[channel]?['slowmode'] as num?)?.toInt() ?? 0;
       if (slow > 0 && !can(channel, Perm.bypassSlowmode)) {
@@ -1043,20 +2252,22 @@ class ClientStore extends ChangeNotifier {
       }
       notifyListeners();
     } catch (e) {
-      if (e is ApiException &&
-          e.status == 429 &&
-          e.body is Map &&
-          (e.body as Map)['retry_after'] is num) {
-        slowmodeUntil[channel] = DateTime.now().add(
-          Duration(
-            milliseconds:
-                ((e.body as Map)['retry_after'] as num).toInt() * 1000,
-          ),
-        );
+      if (generation == _clientGeneration) {
+        if (e is ApiException &&
+            e.status == 429 &&
+            e.body is Map &&
+            (e.body as Map)['retry_after'] is num) {
+          slowmodeUntil[channel] = DateTime.now().add(
+            Duration(
+              milliseconds:
+                  ((e.body as Map)['retry_after'] as num).toInt() * 1000,
+            ),
+          );
+        }
+        pending['failed'] = true;
+        pending.remove('pending');
+        notifyListeners();
       }
-      pending['failed'] = true;
-      pending.remove('pending');
-      notifyListeners();
       rethrow;
     }
   }
@@ -1096,6 +2307,7 @@ class ClientStore extends ChangeNotifier {
     bool pinned = false,
     String sort = 'Latest',
   }) async {
+    final generation = _clientGeneration;
     final res = await api.post('/channels/$channel/search', {
       'query': ?query,
       if (pinned) 'pinned': true,
@@ -1103,6 +2315,7 @@ class ClientStore extends ChangeNotifier {
       'limit': 50,
       'include_users': true,
     }) as Map;
+    if (generation != _clientGeneration) return const [];
     for (final u in (res['users'] as List? ?? [])) {
       users[u['_id']] = {
         ...?users[u['_id']],
@@ -1138,6 +2351,7 @@ class ClientStore extends ChangeNotifier {
 
   /// Marks a message and everything after it as unread.
   Future<void> markUnreadFrom(String channel, String id) async {
+    final generation = _clientGeneration;
     final list = messages[channel] ?? const [];
     final i = list.indexWhere((m) => m['_id'] == id);
     final prev = i > 0 ? list[i - 1]['_id'] as String : null;
@@ -1150,7 +2364,8 @@ class ClientStore extends ChangeNotifier {
     if (prev != null) {
       try {
         await api.put('/channels/$channel/ack/$prev');
-        unreads[channel]!['last_id'] = prev;
+        if (generation != _clientGeneration) return;
+        unreads[channel]?['last_id'] = prev;
         notifyListeners();
       } catch (_) {}
     }
@@ -1167,10 +2382,12 @@ class ClientStore extends ChangeNotifier {
   // ----- servers / members / social -----
 
   Future<void> loadMembers(String serverId) async {
+    final generation = _clientGeneration;
     final res = await api.get(
       '/servers/$serverId/members',
       query: {'exclude_offline': false},
     ) as Map;
+    if (generation != _clientGeneration) return;
     final map = members[serverId] ??= {};
     for (final m in (res['members'] as List)) {
       map[(m['_id'] as Map)['user']] = (m as Map).cast<String, dynamic>();
@@ -1185,15 +2402,19 @@ class ClientStore extends ChangeNotifier {
   }
 
   Future<Json> fetchUser(String id) async {
+    final generation = _clientGeneration;
     final u = ((await api.get('/users/$id')) as Map).cast<String, dynamic>();
+    if (generation != _clientGeneration) return u;
     users[id] = {...?users[id], ...u};
     notifyListeners();
     return u;
   }
 
   Future<Json> openDm(String userId) async {
+    final generation = _clientGeneration;
     final c = ((await api.get('/users/$userId/dm')) as Map)
         .cast<String, dynamic>();
+    if (generation != _clientGeneration) return c;
     channels[c['_id']] = c;
     notifyListeners();
     return c;
@@ -1251,8 +2472,14 @@ class ClientStore extends ChangeNotifier {
           .map((e) => (e as Map).cast<String, dynamic>())
           .toList();
 
-  Future<void> revokeSession(String id) async {
-    await api.delete('/auth/session/$id');
+  /// Revokes an individual session. The backend requires a validated MFA
+  /// ticket for this (same as revoke-all), passed as the x-mfa-ticket header.
+  Future<void> revokeSession(String id, {String? mfaTicket}) async {
+    await api.request(
+      'DELETE',
+      '/auth/session/$id',
+      headers: {'x-mfa-ticket': ?mfaTicket},
+    );
   }
 
   Future<void> revokeAllSessions() async {
@@ -1260,7 +2487,13 @@ class ClientStore extends ChangeNotifier {
   }
 
   Future<List<Json>> myBots() async {
+    final generation = _clientGeneration;
     final res = await api.get('/bots/@me') as Map;
+    if (generation != _clientGeneration) {
+      return (res['bots'] as List)
+          .map((b) => (b as Map).cast<String, dynamic>())
+          .toList();
+    }
     for (final u in (res['users'] as List)) {
       users[u['_id']] = (u as Map).cast<String, dynamic>();
     }
@@ -1283,8 +2516,11 @@ class ClientStore extends ChangeNotifier {
 
   @override
   void dispose() {
+    _clientGeneration++;
+    _syncTimer?.cancel();
     _gwSub?.cancel();
     _gateway.close();
+    _notificationMuteTracker.dispose();
     _eventController.close();
     super.dispose();
   }

@@ -2,7 +2,7 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:provider/provider.dart';
 
@@ -13,6 +13,7 @@ import '../../state/settings_store.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../../voice/voice_manager.dart';
+import '../../voice/voice_utils.dart';
 import '../menus/context_menu.dart';
 import '../menus/user_menu.dart';
 import '../profile/profile.dart';
@@ -20,6 +21,41 @@ import '../widgets.dart';
 import '../../core/i18n.dart';
 
 enum BtnVariant { filled, tonal, standard, error }
+
+class DoubleClickJoinListener extends StatefulWidget {
+  const DoubleClickJoinListener({
+    super.key,
+    required this.tapKey,
+    required this.onDoubleTap,
+    required this.child,
+  });
+  final Object tapKey;
+  final VoidCallback onDoubleTap;
+  final Widget child;
+
+  @override
+  State<DoubleClickJoinListener> createState() =>
+      _DoubleClickJoinListenerState();
+}
+
+class _DoubleClickJoinListenerState extends State<DoubleClickJoinListener> {
+  static final Map<Object, DateTime> _lastTaps = {};
+
+  void _pointerDown(PointerDownEvent _) {
+    final now = DateTime.now();
+    final last = _lastTaps[widget.tapKey];
+    if (last != null && now.difference(last) < kDoubleTapTimeout) {
+      _lastTaps.remove(widget.tapKey);
+      widget.onDoubleTap();
+    } else {
+      _lastTaps[widget.tapKey] = now;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      Listener(onPointerDown: _pointerDown, child: widget.child);
+}
 
 /// Material 3 icon button used across the call UI (`IconButton` variants of the web client).
 class VBtn extends StatelessWidget {
@@ -84,6 +120,10 @@ class VoiceStatefulIcons extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = context.cs;
     final byUser = context.watch<SettingsStore>().userMuted(userId);
+    final status = participantVoiceStatus(
+      camera: camera,
+      screenshare: screenshare,
+    );
     return Row(
       mainAxisSize: MainAxisSize.min,
       spacing: 4,
@@ -96,8 +136,8 @@ class VoiceStatefulIcons extends StatelessWidget {
         else if (muted)
           const Icon(Icons.mic_off, size: 16),
         if (deafened) const Icon(Icons.headset_off, size: 16),
-        if (camera) const Icon(Icons.videocam, size: 16),
-        if (screenshare) const Icon(Icons.screen_share, size: 16),
+        if (status != VoiceStatus.voice)
+          Icon(voiceStatusIcon(status), size: 16),
       ],
     );
   }
@@ -132,7 +172,7 @@ class VoiceChannelPreview extends StatelessWidget {
     }) {
       final name = store.displayName(userId, server: serverId);
       return InkWell(
-        borderRadius: br(Radius_.md),
+        borderRadius: br(Radii.md),
         onTap: () => showUserProfile(context, userId, serverId: serverId),
         child: Padding(
           padding: const EdgeInsets.all(Gap.sm),
@@ -228,7 +268,9 @@ class VoiceCallCardStatus extends StatelessWidget {
     return TweenAnimationBuilder<double>(
       key: ValueKey(v.state),
       tween: Tween(begin: 1, end: connected ? 0 : 1),
-      duration: const Duration(milliseconds: 300),
+      duration: context.watch<SettingsStore>().reduceMotion(context)
+          ? Duration.zero
+          : const Duration(milliseconds: 300),
       curve: const Interval(0, 1),
       builder: (c, t, _) => Row(
         mainAxisSize: MainAxisSize.min,
@@ -285,6 +327,7 @@ Future<void> toggleScreenshareUi(
     audio = res.$2;
   }
   // Clamp the chosen quality to what this account's limits allow.
+  if (!context.mounted) return;
   final vr = context.read<ClientStore>().api.config?.videoResolution ?? [0, 0];
   bool allows(int w, int h) =>
       (vr[0] == 0 || vr[0] >= w) && (vr[1] == 0 || vr[1] >= h);
@@ -550,13 +593,13 @@ class VoiceCallPreviewCard extends StatelessWidget {
         margin: const EdgeInsets.all(Gap.md),
         decoration: BoxDecoration(
           color: cs.secondaryContainer,
-          borderRadius: br(Radius_.lg),
+          borderRadius: br(Radii.lg),
         ),
         child: Material(
           type: MaterialType.transparency,
-          borderRadius: br(Radius_.lg),
+          borderRadius: br(Radii.lg),
           child: InkWell(
-            borderRadius: br(Radius_.lg),
+            borderRadius: br(Radii.lg),
             onTap: store.can(id, Perm.connect) ? () => voice.connect(id) : null,
             child: Padding(
               padding: const EdgeInsets.all(Gap.lg),
@@ -693,8 +736,9 @@ class _ParticipantTileWidgetState extends State<ParticipantTileWidget> {
       _zoomController.value = Matrix4.identity();
     }
 
-    if (isScreen && (t.publication?.muted ?? true))
+    if (isScreen && (t.publication?.muted ?? true)) {
       return const SizedBox.shrink();
+    }
 
     Widget? videoChild;
     if (hasVideo) {
@@ -742,10 +786,12 @@ class _ParticipantTileWidgetState extends State<ParticipantTileWidget> {
         screenshare: isScreen,
       ),
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 300),
+        duration: settings.reduceMotion(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 300),
         decoration: BoxDecoration(
           color: const Color(0x22000000),
-          borderRadius: br(Radius_.lg),
+          borderRadius: br(Radii.lg),
           border: Border.all(
             color: speaking ? cs.primary : Colors.transparent,
             width: 3,
@@ -804,6 +850,7 @@ class _ParticipantTileWidgetState extends State<ParticipantTileWidget> {
                           userId: p.identity,
                           muted: p.isMuted,
                           camera: p.isCameraEnabled(),
+                          screenshare: p.isScreenShareEnabled(),
                         ),
                     ],
                   ),
@@ -1053,16 +1100,17 @@ class _Participants extends StatelessWidget {
         }
 
         final w = box.maxWidth;
+        final h = box.maxHeight;
         final phone = MediaQuery.sizeOf(context).width <= 640;
-        final minW = phone
-            ? min(MediaQuery.sizeOf(context).width * .42, 180.0)
-            : 250.0;
-        final count = max(1, tiles.length);
-        var tileW = max(minW, w / count - Gap.md);
-        if (fullscreen) tileW = min(w, max(minW, w / min(count, 3) - Gap.lg));
-        tileW = min(tileW, w);
-        return SingleChildScrollView(
-          child: Center(
+        final tileW = computeVoiceTileWidth(
+          maxWidth: w,
+          maxHeight: h,
+          count: tiles.length,
+          phone: phone,
+          fullscreen: fullscreen,
+        );
+        return Center(
+          child: SingleChildScrollView(
             child: Wrap(
               alignment: WrapAlignment.center,
               spacing: Gap.md,
@@ -1088,6 +1136,44 @@ class _Participants extends StatelessWidget {
   }
 }
 
+/// Computes the 16:9 tile width for [count] participant cards inside a
+/// container of size ([maxWidth], [maxHeight]) so cards resize cleanly without
+/// overflowing the voice modal.
+double computeVoiceTileWidth({
+  required double maxWidth,
+  required double maxHeight,
+  required int count,
+  required bool phone,
+  required bool fullscreen,
+  double spacing = Gap.md,
+}) {
+  if (maxWidth <= 0) return 0;
+  final n = max(1, count);
+  if (maxHeight.isFinite && maxHeight > 0) {
+    var bestW = 0.0;
+    for (var cols = 1; cols <= n; cols++) {
+      final rows = (n / cols).ceil();
+      final availW = (maxWidth - spacing * (cols - 1)) / cols;
+      final availH = (maxHeight - spacing * (rows - 1)) / rows;
+      if (availW <= 0 || availH <= 0) continue;
+      final fitW = min(availW, availH * 16 / 9);
+      if (fitW > bestW) bestW = fitW;
+    }
+    final minScrollW = min(maxWidth, phone ? 120.0 : 160.0);
+    if (bestW >= minScrollW) return min(bestW, maxWidth);
+    // Keep tiles wide enough to display participant names and status icons;
+    // VoiceActiveRoom wraps the tile grid in a SingleChildScrollView so short
+    // windows scroll instead of crushing cards below readable width.
+    return minScrollW;
+  }
+  final minW = phone ? min(maxWidth * .42, 180.0) : 250.0;
+  var tileW = max(minW, maxWidth / n - spacing);
+  if (fullscreen) {
+    tileW = min(maxWidth, max(minW, maxWidth / min(n, 3) - Gap.lg));
+  }
+  return min(tileW, maxWidth);
+}
+
 /// Call card placed at the top of a channel page, mirroring `VoiceChannelCallCardMount`.
 class VoiceCallCardSlot extends StatelessWidget {
   const VoiceCallCardSlot({super.key, required this.channel});
@@ -1106,20 +1192,24 @@ class VoiceCallCardSlot extends StatelessWidget {
     if (v.layout == VoiceLayout.fullscreen) {
       return const SizedBox.shrink();
     }
-    final h = MediaQuery.sizeOf(context).height;
-    final height = v.layout == VoiceLayout.collapsed ? 56.0 : (h * .4);
+    final height = v.layout == VoiceLayout.collapsed
+        ? 56.0
+        : MediaQuery.sizeOf(context).height * .4;
     return Padding(
       padding: const EdgeInsets.all(Gap.md),
       child: SizedBox(
         height: height,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: v.layout == VoiceLayout.collapsed
-                ? Colors.transparent
-                : cs.secondaryContainer,
-            borderRadius: br(Radius_.lg),
+        child: ClipRRect(
+          borderRadius: br(Radii.lg),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: v.layout == VoiceLayout.collapsed
+                  ? Colors.transparent
+                  : cs.secondaryContainer,
+              borderRadius: br(Radii.lg),
+            ),
+            child: const VoiceActiveRoom(),
           ),
-          child: const VoiceActiveRoom(),
         ),
       ),
     );
@@ -1156,6 +1246,16 @@ class _VoiceOverlayState extends State<VoiceOverlay> {
         widget.currentChannelId != v.channelId;
     final w = min(300.0, size.width - 24);
     const h = 170.0;
+
+    // The fullscreen room covers every route, so a channel switch would
+    // otherwise happen invisibly behind it. Drop back to the PiP instead.
+    if (v.inCall &&
+        v.layout == VoiceLayout.fullscreen &&
+        widget.currentChannelId != v.channelId) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) v.resetLayout();
+      });
+    }
 
     return Stack(
       children: [
@@ -1208,6 +1308,19 @@ class _VoiceOverlayState extends State<VoiceOverlay> {
 class _PipCard extends StatelessWidget {
   const _PipCard();
 
+  void _expand(BuildContext context, VoiceManager voice) {
+    final store = context.read<ClientStore>();
+    final channelId = voice.channelId;
+    if (channelId == null) return;
+    final serverId = store.channels[channelId]?['server'] as String?;
+    voice.resetLayout();
+    context.goPath(
+      serverId == null
+          ? '/channel/$channelId'
+          : '/server/$serverId/channel/$channelId',
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final v = context.watch<VoiceManager>();
@@ -1216,7 +1329,7 @@ class _PipCard extends StatelessWidget {
     final store = context.watch<ClientStore>();
     return Material(
       color: cs.secondaryContainer,
-      borderRadius: br(Radius_.lg),
+      borderRadius: br(Radii.lg),
       elevation: 6,
       clipBehavior: Clip.antiAlias,
       child: Stack(
@@ -1261,6 +1374,16 @@ class _PipCard extends StatelessWidget {
                 ),
               ),
             ),
+          // Tapping the non-interactive part of the floating card re-enters
+          // and expands the call, matching the floating-call PiP behaviour of
+          // the other clients. This layer intentionally sits below the status
+          // and action controls so those buttons keep their normal gestures.
+          Positioned.fill(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => _expand(context, v),
+            ),
+          ),
           const Positioned(
             left: Gap.md,
             top: Gap.md,

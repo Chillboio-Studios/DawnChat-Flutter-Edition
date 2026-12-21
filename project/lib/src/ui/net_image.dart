@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:cached_network_image/cached_network_image.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../core/image_cache.dart';
@@ -125,9 +125,10 @@ class NetSvg extends StatelessWidget {
             errorBuilder: errorBuilder,
           );
         }
-        if (snap.hasError)
+        if (snap.hasError) {
           return errorBuilder?.call(c, snap.error!, snap.stackTrace) ??
               const SizedBox.shrink();
+        }
         return placeholderBuilder?.call(c) ??
             SizedBox(width: width, height: height);
       },

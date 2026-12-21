@@ -1,25 +1,28 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
 import '../../api/permissions.dart';
 import '../../core/css_colour.dart';
 import '../net_image.dart';
-import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../image_cropper.dart';
 import '../widgets.dart';
+import '../font_scale.dart';
+import '../modals/app_dialog.dart';
 import '../modals/member_modals.dart';
 import '../../core/i18n.dart';
 import 'permission_editor.dart';
-import 'settings_page.dart' show SettingsNavRow;
+import 'settings_page.dart'
+    show SettingsNavRow, isCompactSettingsViewport, settingsSidebarWidth;
 
 Future<void> showChannelSettings(BuildContext context, String channelId) {
+  final store = context.read<ClientStore>();
   return Navigator.of(context, rootNavigator: true).push(
     MaterialPageRoute<void>(
       fullscreenDialog: true,
       builder: (_) => ChangeNotifierProvider.value(
-        value: context.read<ClientStore>(),
+        value: store,
         child: ChannelSettingsPage(channelId: channelId),
       ),
     ),
@@ -34,6 +37,7 @@ class ChannelSettingsPage extends StatefulWidget {
 }
 
 class _ChannelSettingsPageState extends State<ChannelSettingsPage> {
+  final _bodyKey = GlobalKey();
   String _page = 'overview';
 
   @override
@@ -44,8 +48,8 @@ class _ChannelSettingsPageState extends State<ChannelSettingsPage> {
     if (c == null) {
       return const Scaffold(body: Center(child: Text('Channel not found')));
     }
-    final phone =
-        screenClassOf(MediaQuery.sizeOf(context)) == ScreenClass.phone;
+    final size = MediaQuery.sizeOf(context);
+    final phone = isCompactSettingsViewport(size);
     final type = c['channel_type'] as String? ?? '';
     final isServer = c['server'] != null;
     final isGroup = type == 'Group';
@@ -64,6 +68,24 @@ class _ChannelSettingsPageState extends State<ChannelSettingsPage> {
     ];
     // Web only offers delete for non-Group channels with ManageChannel.
     final showDelete = !isGroup && canManageChannel;
+
+    Future<void> deleteChannel() async {
+      if (await confirm(
+        context,
+        'Delete channel?',
+        'This cannot be undone.',
+        action: tr('Delete'),
+      )) {
+        try {
+          await store.api.delete('/channels/${widget.channelId}');
+          store.channels.remove(widget.channelId);
+          store.refresh();
+          if (context.mounted) Navigator.pop(context);
+        } catch (e) {
+          if (context.mounted) showSnack(context, errorText(e));
+        }
+      }
+    }
 
     final nav = ListView(
       padding: const EdgeInsets.all(8),
@@ -101,29 +123,14 @@ class _ChannelSettingsPageState extends State<ChannelSettingsPage> {
               title: tr('Delete Channel'),
               selected: false,
               destructive: true,
-              onTap: () async {
-                if (await confirm(
-                  context,
-                  'Delete channel?',
-                  'This cannot be undone.',
-                  action: tr('Delete'),
-                )) {
-                  try {
-                    await store.api.delete('/channels/${widget.channelId}');
-                    store.channels.remove(widget.channelId);
-                    store.refresh();
-                    if (context.mounted) Navigator.pop(context);
-                  } catch (e) {
-                    if (context.mounted) showSnack(context, errorText(e));
-                  }
-                }
-              },
+              onTap: deleteChannel,
             ),
           ),
       ],
     );
 
     final body = Material(
+      key: _bodyKey,
       clipBehavior: Clip.antiAlias,
       color: cs.surfaceContainerLow,
       borderRadius: phone
@@ -141,9 +148,13 @@ class _ChannelSettingsPageState extends State<ChannelSettingsPage> {
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 740),
             child: switch (_page) {
-              'permissions' => _Permissions(channelId: widget.channelId),
-              'webhooks' => _Webhooks(channelId: widget.channelId),
-              _ => _Overview(channelId: widget.channelId),
+              'permissions' => FontScale(
+                child: _Permissions(channelId: widget.channelId),
+              ),
+              'webhooks' => FontScale(
+                child: _Webhooks(channelId: widget.channelId),
+              ),
+              _ => FontScale(child: _Overview(channelId: widget.channelId)),
             },
           ),
         ),
@@ -160,39 +171,45 @@ class _ChannelSettingsPageState extends State<ChannelSettingsPage> {
                 onPressed: () => Navigator.pop(context),
               ),
               actions: [
-                if (pages.length > 1)
+                if (pages.length > 1 || showDelete)
                   PopupMenuButton<String>(
-                    onSelected: (v) => setState(() => _page = v),
+                    onSelected: (v) {
+                      if (v == '__delete__') {
+                        deleteChannel();
+                      } else {
+                        setState(() => _page = v);
+                      }
+                    },
                     itemBuilder: (_) => [
                       for (final p in pages)
                         PopupMenuItem(value: p.$1, child: Text(tr(p.$2))),
+                      if (showDelete) ...[
+                        const PopupMenuDivider(),
+                        PopupMenuItem(
+                          value: '__delete__',
+                          child: Text(
+                            tr('Delete Channel'),
+                            style: TextStyle(color: cs.error),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
               ],
             )
           : null,
       body: SafeArea(
-        child: phone
-            ? body
-            : Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    flex: 218,
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          minWidth: 230,
-                          maxWidth: 300,
-                        ),
-                        child: nav,
-                      ),
-                    ),
-                  ),
-                  Expanded(flex: 800, child: body),
-                ],
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!phone)
+              SizedBox(
+                width: settingsSidebarWidth(size),
+                child: nav,
               ),
+            Expanded(child: body),
+          ],
+        ),
       ),
     );
   }
@@ -248,10 +265,11 @@ class _OverviewState extends State<_Overview> {
         '/channels/${widget.channelId}',
         body,
       );
-      if (response is Map)
+      if (response is Map) {
         store.channels[widget.channelId]!.addAll(
           response.cast<String, dynamic>(),
         );
+      }
       if (remove) store.channels[widget.channelId]!.remove('icon');
       store.refresh();
     } catch (error) {
@@ -264,6 +282,126 @@ class _OverviewState extends State<_Overview> {
     _name.dispose();
     _desc.dispose();
     super.dispose();
+  }
+
+  /// Pick a group member and confirm the upstream ownership-transfer action.
+  /// The wire call is the same as the web client: `PATCH /channels/<id>` with
+  /// `{owner: userId}`.
+  Future<void> _transferOwnership() async {
+    final store = context.read<ClientStore>();
+    final channel = store.channels[widget.channelId];
+    if (channel == null) return;
+    final recipients = ((channel['recipients'] as List?) ?? const [])
+        .whereType<String>()
+        .where((id) => id != store.userId)
+        .toList();
+    if (recipients.isEmpty) {
+      showSnack(context, tr('There is nobody else in this group.'));
+      return;
+    }
+
+    // Group recipients are normally present in the user cache. Fetch any
+    // missing profiles so the picker never degrades to bare ULIDs.
+    for (final id in recipients) {
+      if (store.users[id] == null) {
+        try {
+          await store.fetchUser(id);
+        } catch (_) {}
+      }
+    }
+    if (!mounted) return;
+
+    // Both the Rust and Go backends reject bot owners (IsBot), so bot
+    // recipients are shown disabled rather than producing a predictable error.
+    final candidates = recipients
+        .where((id) => store.user(id)?['bot'] == null)
+        .toList();
+    if (candidates.isEmpty) {
+      showSnack(context, tr('There is no eligible member to transfer to.'));
+      return;
+    }
+
+    final target = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 420),
+          child: ListView(
+            shrinkWrap: true,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Text(
+                  tr('Transfer Ownership'),
+                  style: const TextStyle(
+                    fontSize: 18,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              for (final id in recipients)
+                ListTile(
+                  enabled: candidates.contains(id),
+                  leading: UserAvatar(userId: id, size: 36),
+                  title: Text(store.displayName(id)),
+                  subtitle: Text(
+                    store.user(id)?['bot'] != null
+                        ? tr('Bots cannot own groups')
+                        : store.userTag(store.user(id)),
+                  ),
+                  onTap: candidates.contains(id)
+                      ? () => Navigator.pop(sheetContext, id)
+                      : null,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (target == null || !mounted) return;
+
+    final targetName = store.displayName(target);
+    await showAppDialog<void>(
+      context,
+      title: tr('Transfer Ownership'),
+      maxWidth: 420,
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          UserAvatar(userId: target, size: 64),
+          const SizedBox(height: 16),
+          Text(
+            tr(
+              'Are you sure you want to transfer ownership to {name}?',
+              {'name': targetName},
+            ),
+            textAlign: TextAlign.center,
+          ),
+        ],
+      ),
+      actions: [
+        DlgAction(tr('Cancel')),
+        DlgAction(
+          tr('Confirm'),
+          onPressed: () async {
+            final response = await store.api.patch(
+              '/channels/${widget.channelId}',
+              {'owner': target},
+            );
+            final current = store.channels[widget.channelId];
+            if (response is Map) {
+              current?.addAll(response.cast<String, dynamic>());
+            }
+            // Rust returns the updated channel, but make the ownership change
+            // locally even if a compatible backend returns an empty body.
+            current?['owner'] = target;
+            store.refresh();
+            return null;
+          },
+        ),
+      ],
+    );
   }
 
   @override
@@ -351,7 +489,9 @@ class _OverviewState extends State<_Overview> {
             onChanged: (next) => setState(() => _slowmode = next ?? 0),
           ),
         const SizedBox(height: 16),
-        Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
           children: [
             TextButton(
               onPressed: () => setState(() {
@@ -362,7 +502,6 @@ class _OverviewState extends State<_Overview> {
               }),
               child: Text(tr('Reset')),
             ),
-            const SizedBox(width: 8),
             FilledButton(
               onPressed: () => _save(context, channel),
               child: Text(tr('Save')),
@@ -413,6 +552,35 @@ class _OverviewState extends State<_Overview> {
                 : tr('Mark as Mature'),
           ),
         ),
+        if (channel['channel_type'] == 'Group' &&
+            channel['owner'] == store.userId) ...[
+          const SizedBox(height: 24),
+          const Divider(),
+          const SizedBox(height: 16),
+          Text(
+            tr('Transfer Ownership'),
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            tr(
+              'Give ownership of this group to another member. You will remain in the group, but will no longer be its owner.',
+            ),
+            style: TextStyle(fontSize: 13, color: context.cs.onSurfaceVariant),
+          ),
+          const SizedBox(height: 12),
+          CategoryGroup(
+            children: [
+              CategoryButton(
+                icon: const Icon(Icons.person_add_alt),
+                title: Text(tr('Transfer Ownership')),
+                description: Text(tr('Choose the new group owner')),
+                destructive: true,
+                onTap: _transferOwnership,
+              ),
+            ],
+          ),
+        ],
       ],
     );
   }
@@ -436,7 +604,8 @@ class _OverviewState extends State<_Overview> {
         'nsfw': _nsfw,
         'slowmode': _slowmode,
       };
-      await context.read<ClientStore>().api.patch(
+      final store = context.read<ClientStore>();
+      await store.api.patch(
         '/channels/${widget.channelId}',
         body,
       );
@@ -446,7 +615,7 @@ class _OverviewState extends State<_Overview> {
         'nsfw': _nsfw,
         'slowmode': _slowmode,
       });
-      context.read<ClientStore>().refresh();
+      store.refresh();
       if (context.mounted) showSnack(context, 'Saved');
     } catch (e) {
       if (context.mounted) showSnack(context, errorText(e));
@@ -466,13 +635,6 @@ class _PermissionsState extends State<_Permissions> {
   // ChannelPermissionsOverview + permissions/<target> sub-pages.
   String target = 'overview';
 
-  static int _bitCount(int v) {
-    var bits = 0;
-    for (var i = 0; i < 64; i++) {
-      if ((v >> i) & 1 == 1) bits++;
-    }
-    return bits;
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -518,9 +680,8 @@ class _PermissionsState extends State<_Permissions> {
     final withOverrides = <String>[], without = <String>[];
     for (final id in ordered) {
       final o = overrideOf(id);
-      final allow = (o?['a'] as num?)?.toInt() ?? 0;
-      final deny = (o?['d'] as num?)?.toInt() ?? 0;
-      (allow != 0 || deny != 0 ? withOverrides : without).add(id);
+      final entries = (o ?? const {}).values.whereType<bool>().length;
+      (entries > 0 ? withOverrides : without).add(id);
     }
 
     Widget roleButton(String id, String? description) => CategoryButton(
@@ -562,7 +723,7 @@ class _PermissionsState extends State<_Permissions> {
             roleButton(
               id,
               tr(
-                'Grants ${_bitCount((overrideOf(id)?['a'] as num?)?.toInt() ?? 0)} permissions and denies ${_bitCount((overrideOf(id)?['d'] as num?)?.toInt() ?? 0)} permissions',
+                'Grants ${(overrideOf(id) ?? const {}).values.where((v) => v == true).length} permissions and denies ${(overrideOf(id) ?? const {}).values.where((v) => v == false).length} permissions',
               ),
             ),
         Text(
@@ -593,13 +754,20 @@ class _PermissionsState extends State<_Permissions> {
   }) {
     final store = context.read<ClientStore>();
     final initial = group
-        ? channel['permissions'] ?? Perm.dmDefault.toInt()
+        ? channel['permissions'] ??
+              {for (final key in Perm.dmDefault) key: true}
         : target == 'default'
         ? channel['default_permissions']
         : (channel['role_permissions'] as Map?)?[target];
     final title = target == 'default'
         ? tr('Everyone')
         : (roles[target] as Map?)?['name'] as String? ?? '';
+    final serverId = channel['server'] as String?;
+    final lockedRole =
+        !group &&
+        target != 'default' &&
+        serverId != null &&
+        !store.canManageServerRole(serverId, target);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -611,18 +779,33 @@ class _PermissionsState extends State<_Permissions> {
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
           ),
+        if (lockedRole)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(
+              tr(
+                "You can't edit overrides for a role at or above your highest role.",
+              ),
+              style: TextStyle(color: context.cs.onSurfaceVariant),
+            ),
+          ),
         PermissionSettings(
           key: ValueKey('$group-$target'),
           initial: initial,
           overrides: !group,
           server: false,
+          enabled: !lockedRole,
+          availablePermissions: store.channelPermissionKeys(widget.channelId),
           onSave: (value) async {
             await store.api.put(
               '/channels/${widget.channelId}/permissions/$target',
-              {'permissions': group ? value.allow.toInt() : value.payload},
+              {'permissions': value.payload},
             );
             if (group) {
-              channel['permissions'] = value.allow.toInt();
+              channel['permissions'] = {
+                for (final e in value.cached.entries)
+                  if (e.value) e.key: true,
+              };
             } else if (target == 'default') {
               channel['default_permissions'] = value.cached;
             } else {
@@ -692,7 +875,7 @@ class _WebhooksState extends State<_Webhooks> {
       });
       await _load();
     } catch (e) {
-      if (context.mounted) showSnack(context, errorText(e));
+      if (mounted) showSnack(context, errorText(e));
     }
   }
 
@@ -892,11 +1075,12 @@ class _WebhookViewState extends State<_WebhookView> {
                         shape: CropShape.circle,
                         name: 'avatar',
                       );
-                      if (mounted && picked != null)
+                      if (mounted && picked != null) {
                         setState(() {
                           _avatar = picked;
                           _removeAvatar = false;
                         });
+                      }
                     },
             ),
             if (webhook['avatar'] != null || _avatar != null)

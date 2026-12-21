@@ -100,7 +100,10 @@ uses a real mobile navigation model that the Flutter app lacks:
 
 9. **Share target** — `ShareTargetActivity.kt` + manifest `SEND`/
    `SEND_MULTIPLE` intent filters let users share text/links/media into a
-   channel. Flutter `AndroidManifest.xml` has no share intent-filter.
+   channel. **Implemented** in `12ac7de`: Android text/image/video/audio share
+   intents open a channel picker filtered by messaging/upload permissions,
+   then merge text and attachments into that channel's composer draft for
+   explicit user review before sending.
 
 10. **Voice messages** — `AndroidVoiceRecorder.kt`, `VoiceMessagePlayer.kt`,
     mic button in `MessageField.kt`: record, send, and play voice-message
@@ -169,19 +172,30 @@ uses a real mobile navigation model that the Flutter app lacks:
 
 3. **Unread count badges** — `Dawnchat-For-DESKTOP/src/native/badges.ts`:
    overlay icon on Windows/Linux taskbar + Unity/dock badge on Linux.
-   Flutter has no equivalent (would need `window_manager`/`tray_manager`
-   APIs or platform channels).
+   **Implemented** in `fcf47f4`: nativeapi application badges mirror mention
+   totals (or unread-channel count when there are no mentions) onto the
+   Windows taskbar overlay, Linux launcher count, and macOS dock badge.
 
 4. **Discord Rich Presence** — `native/discordRpc.ts`; the Flutter settings
-   UI already exposes a "Discord RPC" toggle (`settings_pages.dart:1708`)
-   but **nothing implements it**.
+   UI already exposes a "Discord RPC" toggle (`settings_pages.dart:1708`).
+   **Implemented** in `34efb89` with `dart_discord_presence` 1.2.2, using the
+   upstream activity shape adapted to DawnChat branding and reconnecting local
+   IPC while the setting is enabled.
 
-5. **Virtual microphone** — `native/virtualMic.ts` (virtual audio device for
-   voice). Not present in Flutter.
+5. **Virtual microphone** — `native/virtualMic.ts` is upstream's Linux
+   PipeWire workaround for Electron's lack of desktop-audio capture. A
+   separate virtual microphone is **not needed** in Flutter: the pinned
+   `flutter_webrtc` 1.6.3 native implementation includes Windows WASAPI and
+   Linux PulseAudio monitor/loopback capture, and `VoiceManager` already
+   passes `captureScreenAudio` when screen-share audio is enabled. The
+   user-facing parity feature is therefore present without emulating the
+   Electron implementation detail.
 
 6. **Single-instance enforcement** — Electron `app.on('second-instance')`
-   focuses the existing window (`main.ts:83`). Flutter desktop has no
-   single-instance lock.
+   focuses the existing window (`main.ts:83`). **Implemented** in `8c48e98`
+   with nativeapi's cross-platform single-instance lock; secondary launches
+   forward their arguments to the primary and exit, and the primary shows and
+   focuses its existing window.
 
 7. **Native context menu** — Electron `contents.on('context-menu')` provides
    edit-role menu (window.ts:191). Flutter desktop uses Flutter's own
@@ -265,12 +279,14 @@ uses a real mobile navigation model that the Flutter app lacks:
 ## Still open
 
 - Bottom tabs (Communities/Conversations/Overview), catch-up deck,
-  voice messages, share-target activity, call foreground service /
-  incoming-call UI, PiP polish.
-- Discord RPC implementation (settings toggle exists, no backend),
-  taskbar unread badges, virtual mic, single-instance lock.
-- Remaining web polish: unread jump callout, drafts list UI, hover
-  user card, custom theme CSS.
+  call foreground-service polish / full incoming-call activity, PiP polish.
+- Remaining web polish: hover user card and custom theme CSS. (Unread jump
+  callout and drafts list UI have since landed in parallel work.)
+- UX-status update: bottom tabs, the catch-up deck, hover user cards, and
+  scoped custom theme colours have now landed in the fourth pass below. The
+  remaining items from the list above are call foreground-service/full
+  incoming-call-activity polish, PiP polish, and the large-server performance
+  audit.
 
 ## Ported (second pass — voice & calls)
 
@@ -294,9 +310,167 @@ uses a real mobile navigation model that the Flutter app lacks:
   name, decline/accept → join DM call), ringtone loop, 45s timeout,
   clears on `ended`. Works on all platforms, not just Android.
 
+## Ported (third pass — platform parity)
+
+- **Role hierarchy enforcement** (`a77d9e5`) — server role management now
+  follows upstream rank semantics: owner outranks all roles, lower rank is
+  stronger, locked roles remain visible but cannot be edited/moved/deleted,
+  reordering cannot cross the locked boundary, role assignment respects the
+  actor's rank, and permission editors only offer permissions the actor has.
+- **Single-instance desktop lock** (`8c48e98`) — nativeapi mutex/IPC;
+  secondary launches notify the primary with their arguments and exit, while
+  the primary window is shown/focused.
+- **Desktop unread badges** (`fcf47f4`) — mention totals preferentially drive
+  the badge; otherwise unread-channel count is used. Implemented through
+  nativeapi on Windows overlay icons, Linux launcher counts, and the macOS
+  dock badge.
+- **Discord Rich Presence** (`34efb89`) — settings toggle is backed by
+  `dart_discord_presence` 1.2.2 with DawnChat activity branding, local IPC
+  retry, presence clearing, and shutdown disposal.
+- **Virtual microphone assessment** — deliberately not reimplemented. The
+  upstream PipeWire virtual microphone is an Electron workaround; Flutter's
+  pinned WebRTC stack captures Windows/Linux system audio directly through
+  WASAPI/PulseAudio monitor loopback when `captureScreenAudio` is requested.
+- **Android share target** (`12ac7de`) — SEND/SEND_MULTIPLE text and media
+  intents open a permission-filtered channel picker and stage content in the
+  composer draft instead of sending it implicitly.
+
+## Ported (fourth pass — UX parity)
+
+- **Unread jump callout** (`692ec86`) — when the newest message is outside
+  the reverse message viewport, unread channels expose a directional pill
+  with mention colouring/counts; tapping jumps to bottom and acknowledges the
+  channel. Acknowledgement is tied to actually seeing the newest row rather
+  than merely attaching to history.
+- **Persistent drafts directory** (`46702a4`) — `/drafts` enumerates
+  account-scoped composer drafts across channels, including emptying and
+  navigation back to the owning conversation. Regression coverage is in
+  `project/test/account_draft_store_test.dart`.
+- **Mobile bottom navigation** (`d45f8bf`) — phone-sized layouts gain
+  Communities, Conversations, and Overview destinations. Server selection
+  opens the channel-list layer, direct conversation back navigation returns
+  to Conversations, and individual channel composition hides the tab bar.
+- **Catch-up deck** (`53a1195`, `9c91ca1`) — Overview exposes a `/catchup`
+  flow when unread conversations exist. Up to three cards are dealt with
+  channel/server metadata and a latest-message preview; swiping right
+  acknowledges, swiping left keeps unread, and buttons provide accessible
+  equivalents plus an open-conversation action.
+- **Hover user cards** (`f00d0e6`, `69a7d4f`) — the existing rich 340px
+  profile card is shared by click and hover presentation. Pointer hover over
+  message avatars/usernames, member rows, and user mentions opens a delayed
+  non-modal preview on non-phone layouts, keeps it alive while hovered, and
+  still permits normal click/context-menu behaviour. Regression coverage is
+  in `project/test/hover_user_card_test.dart`.
+- **Scoped custom theme colours** (`8f0350c`) — arbitrary web CSS is not
+  portable to Flutter, so the equivalent is constrained to explicit semantic
+  Material colour roles. Appearance settings can override primary,
+  surface-container, and error roles using validated hex colours, with
+  contrasting foregrounds derived automatically. Regression coverage is in
+  `project/test/theme_overrides_test.dart`.
+
+## Ported/verified (fifth pass — polish and diagnostics, Agent J)
+
+- **Advanced experiments/diagnostics** (`7a9771b`) — the web client's only
+  experiment definitions are `gif_picker` and `plugins`; Flutter already has
+  a GIF picker and has no plugin implementation or generic feature-flag
+  store, so exposing those as labs toggles would be dead UI. The dead
+  placeholders were replaced with the real advanced toggles plus a
+  diagnostics surface: non-secret client/session/connection state,
+  downloaded/decoded image-cache sizes, copyable diagnostics, and a real
+  cache-clearing action.
+- **Incoming-call polish** (`1c18d89`) — phone-sized layouts now use a
+  full-screen in-app incoming-call surface with large caller identity and
+  prominent accept/decline controls, while larger layouts keep the floating
+  card. Lockscreen full-screen intents and answer/decline actions on the OS
+  notification still require native Android work and SDK verification.
+- **PiP polish** (`e6c342b`) — the floating call PiP already dragged,
+  corner-snapped and exposed call controls/re-entry; tapping its
+  non-interactive video/avatar area now expands and navigates back to the
+  owning voice channel without stealing control gestures.
+- **macOS titlebar inset** (`4c81bce`) — the custom frame now reserves the
+  macOS traffic-light area and omits duplicate Windows/Linux caption buttons
+  on macOS. Compile-only verified on Windows; runtime macOS verification is
+  still required.
+- **Text edit context menus — verified present** — the composer routes
+  `EditableText` context-menu items through `ImagePasteRegion`, preserves
+  cut/copy/select-all, replaces only the paste action, and uses
+  `AdaptiveTextSelectionToolbar` (`composer.dart`, `image_paste_region.dart`).
+  Other inputs use Flutter's default adaptive text-selection menus.
+- **Composer markdown marks — verified present** — `MarkdownEditingController`
+  already styles headings, bold, italic, strikethrough, inline code, quotes
+  and links while editing and is the controller used by the composer, so the
+  requested high-value CodeMirror parity improvement was already implemented.
+- **Large-server cache bound** (`ea66326`) — live/pending message windows are
+  capped at 250 messages per open channel instead of growing without bound;
+  backwards history paging remains intact and falsely-retained conversation
+  start state is corrected when the oldest cached rows are dropped.
+
+## Ported/verified (sixth pass — Android mobile parity, Agent I)
+
+- **Reaction info sheet** (`ca2093b`, `b8da9e5`) — reaction chips now open an
+  adaptive sheet/dialog on long press or secondary tap. The implementation
+  follows Android's `ReactionInfoSheet`: horizontal per-emoji selectors with
+  reactor counts, combined active/historical reaction keys, custom-emoji
+  sorting/name metadata, server or detached origin attribution, lazily
+  resolved reactor rows, profile navigation, and own-reaction removal.
+- **Emote info sheet** (`9039f17`, `b8da9e5`) — custom emoji taps open an
+  info sheet with preview, `:name:`/ID copying, creator attribution, and
+  server/detached origin loaded through `/custom/emoji/{id}` when necessary.
+  The sheet also wires the existing favourite-emoji store/picker path, and
+  unicode inline emoji expose their metadata/copy surface when a name is
+  available.
+- **Link info sheet** (`d2b27cd`) — non-desktop external links route through
+  the Android-style bottom sheet showing the destination with open/copy
+  actions; visible-link/destination mismatches produce the stronger deceptive
+  link warning. Desktop layouts keep their pre-existing trusted-origin
+  warning dialog.
+- **Profile mutuals completion** (`58c3eed`) — profile pages now fetch and
+  render complete mutual-friend, mutual-server, and mutual-group lists rather
+  than relying on already cached/partial overlapping slices.
+- **Member list and webhook sheets** (`392bd85`) — the channel member button
+  on compact/tablet layouts opens a modal member list reusing the permission
+  filtered role/group list interactions (tap for user card, long press or
+  secondary tap for member actions). Webhook-authored message avatar/name
+  taps open the informational webhook sheet and no longer show misleading
+  user profile/actions.
+- **Server identity controls** (`eef3e6b`) — self identity editing is exposed
+  independently of nickname/avatar permissions and gates controls by the
+  server-owner/RemoveNickname/RemoveAvatar capability rules. Account-local
+  identity display preferences control username discriminators and whether
+  server avatars are ignored for that user in messages, matching Android's
+  server-identity options semantics.
+- **Tablet-aware navigation** (`4a7a20a`) — tablet and compact-height
+  non-desktop layouts use a modal 360dp navigation drawer combining rail and
+  sidebar content instead of the desktop split shell, while avoiding phone
+  bottom tabs/FAB behaviour. Phones retain the existing bottom navigation.
+
 ## Verification status
 
-- `flutter analyze` clean; `flutter test` 27/27 pass.
+- `flutter analyze` clean (0 errors, 0 warnings; info-level deprecation
+  noise is pre-existing repo-wide); `flutter test` 78/81 pass. The three
+  `image_paste_region_test.dart` clipboard failures are pre-existing on
+  Windows and fail identically on the commit before this batch (b47b0e9).
+- Fourth-pass UX verification: `flutter analyze` remains clean (0 errors,
+  0 warnings; info noise only); full `flutter test` is 81/84 with the same
+  three pre-existing Windows clipboard failures in
+  `image_paste_region_test.dart`. The new hover-card and theme-override
+  regression tests pass.
+- Fifth-pass Agent J verification: `flutter analyze` was clean (0 errors,
+  0 warnings; info noise only) for the committed polish/diagnostics changes.
+  A full test attempt ran while parallel Agent I webhook-sheet work was
+  mid-edit; 62 tests passed, five suites could not compile because of that
+  foreign in-progress `info_sheets.dart` const error, and the three executed
+  clipboard failures are the known Windows pasteboard environmental failures.
+  Rerun the full suite after Agent I's tree is committed.
+- Fifth-pass final rerun after Agent I committed `392bd85`: `flutter analyze`
+  remained clean (0 errors, 0 warnings; info noise only) and `flutter test`
+  finished 81/84, with only the three known pre-existing Windows pasteboard
+  failures in `image_paste_region_test.dart`.
+- Sixth-pass Agent I verification after `b8da9e5`: full `flutter analyze`
+  completed with 0 errors and 0 warnings (210 pre-existing/info-level lint
+  findings only); full `flutter test` finished 81/84, with the same three
+  known pre-existing Windows pasteboard failures in
+  `image_paste_region_test.dart`.
 - Kotlin service NOT compile-verified — no Android SDK on this machine
   (`ANDROID_HOME` unset). Needs `flutter build apk` on a machine with
   the SDK before release.

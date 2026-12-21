@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
@@ -31,6 +31,23 @@ class _RoleEditorState extends State<RoleEditor> {
                   as Map?) ??
               {})
           .cast<String, dynamic>();
+
+  /// Bot/integration user which owns this managed role. The API exposes the
+  /// upstream `owner` field; `owner_id` is accepted as a defensive fallback
+  /// for normalized rows which accidentally leak through the socket.
+  String? get _managedOwnerId {
+    final owner = role['owner'] ?? role['owner_id'];
+    return owner is String && owner.isNotEmpty ? owner : null;
+  }
+
+  bool get _managed => _managedOwnerId != null;
+
+  /// Roles at or above our own highest role can be inspected but not changed.
+  /// The synthetic default/everyone editor is not part of the role hierarchy.
+  bool get _locked =>
+      widget.roleId != 'default' &&
+      !store.canManageServerRole(widget.serverId, widget.roleId);
+
   late final name = TextEditingController(text: role['name'] as String? ?? '');
   late final colour = TextEditingController(
     text: role['colour'] as String? ?? '',
@@ -39,6 +56,18 @@ class _RoleEditorState extends State<RoleEditor> {
   late PermissionValue permissions = PermissionValue.from(role['permissions']);
   PickedImage? icon;
   bool removeIcon = false, busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final owner = _managedOwnerId;
+    if (owner != null && store.users[owner] == null) {
+      // Managed roles are normally owned by bot users. They are often present
+      // in the member sync already, but fetch the owner so the explanatory
+      // banner can use the bot's display name instead of a generic fallback.
+      store.fetchUser(owner).then((_) {}, onError: (_) {});
+    }
+  }
 
   @override
   void dispose() {
@@ -57,6 +86,7 @@ class _RoleEditorState extends State<RoleEditor> {
   });
 
   Future<void> save() async {
+    if (_locked) return;
     if (name.text.trim().isEmpty) return;
     if (colour.text.isNotEmpty && parseCssColour(colour.text) == null) {
       showSnack(context, tr('Invalid colour'));
@@ -136,10 +166,21 @@ class _RoleEditorState extends State<RoleEditor> {
 
   @override
   Widget build(BuildContext context) {
+    final locked = _locked;
     final canEdit =
-        store.canInServer(widget.serverId, Perm.manageRole) && !busy;
+        store.canInServer(widget.serverId, Perm.manageRole) &&
+        !locked &&
+        !busy;
     final canPermissions =
-        store.canInServer(widget.serverId, Perm.managePermissions) && !busy;
+        store.canInServer(widget.serverId, Perm.managePermissions) &&
+        !locked &&
+        !busy;
+    final managedOwner = _managedOwnerId;
+    final managedName = managedOwner == null
+        ? null
+        : store.user(managedOwner) == null
+        ? tr('a bot')
+        : store.displayName(managedOwner, server: widget.serverId);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: 16,
@@ -153,6 +194,77 @@ class _RoleEditorState extends State<RoleEditor> {
           Text(
             'Hierarchy position: $_position',
             style: TextStyle(fontSize: 12, color: context.cs.onSurfaceVariant),
+          ),
+        if (locked)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: context.cs.surfaceContainerHighest,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.lock_outline,
+                  size: 20,
+                  color: context.cs.onSurfaceVariant,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    tr(
+                      "You can't edit this role because it's at or above your highest role.",
+                    ),
+                    style: TextStyle(color: context.cs.onSurfaceVariant),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        if (_managed)
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: context.cs.secondaryContainer,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.smart_toy_outlined,
+                  size: 20,
+                  color: context.cs.onSecondaryContainer,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        tr('Managed role'),
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          color: context.cs.onSecondaryContainer,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        tr(
+                          'This role is managed by {name} and can\'t be deleted. It goes away when the bot is kicked or deleted.',
+                          {'name': managedName},
+                        ),
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: context.cs.onSecondaryContainer,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         TextField(
           controller: name,
@@ -200,11 +312,12 @@ class _RoleEditorState extends State<RoleEditor> {
                         shape: CropShape.rect,
                         name: 'icon',
                       );
-                      if (mounted && picked != null)
+                      if (mounted && picked != null) {
                         setState(() {
                           icon = picked;
                           removeIcon = false;
                         });
+                      }
                     }
                   : null,
               icon: const Icon(Icons.upload),
@@ -239,13 +352,14 @@ class _RoleEditorState extends State<RoleEditor> {
         PermissionEditor(
           value: permissions,
           enabled: canPermissions,
+          availablePermissions: store.serverPermissionKeys(widget.serverId),
           onChanged: (next) => setState(() => permissions = next),
         ),
         Wrap(
           spacing: 8,
           children: [
             TextButton(
-              onPressed: busy ? null : reset,
+              onPressed: busy || locked ? null : reset,
               child: Text(tr('Reset')),
             ),
             FilledButton(
@@ -257,33 +371,57 @@ class _RoleEditorState extends State<RoleEditor> {
               onPressed: () => copyText(context, widget.roleId),
               icon: const Icon(Icons.copy),
             ),
-            IconButton(
-              tooltip: tr('Delete Role'),
-              icon: const Icon(Icons.delete_outline),
-              onPressed: canEdit
-                  ? () async {
-                      if (!await confirm(
-                        context,
-                        tr('Delete Role'),
-                        name.text,
-                        action: tr('Delete'),
-                      ))
-                        return;
-                      try {
-                        await store.api.delete(
-                          '/servers/${widget.serverId}/roles/${widget.roleId}',
-                        );
-                        (store.servers[widget.serverId]!['roles'] as Map)
-                            .remove(widget.roleId);
-                        store.refresh();
-                        widget.onBack();
-                      } catch (error) {
-                        if (context.mounted)
-                          showSnack(context, errorText(error));
+            // Upstream role editor entry point for the view-as-role preview.
+            // The default/everyone editor previews with no roles at all.
+            if (store.canPreviewRole(
+              widget.serverId,
+              widget.roleId == 'default' ? null : widget.roleId,
+            ))
+              IconButton(
+                tooltip: tr('View server as role'),
+                icon: const Icon(Icons.visibility_outlined),
+                onPressed: () {
+                  store.setViewAs(
+                    widget.serverId,
+                    widget.roleId == 'default'
+                        ? const <String>[]
+                        : [widget.roleId],
+                  );
+                  // The settings page becomes read-only during the preview;
+                  // close it so the channel list and banner show instead.
+                  Navigator.of(context, rootNavigator: true).maybePop();
+                },
+              ),
+            if (!_managed && !locked)
+              IconButton(
+                tooltip: tr('Delete Role'),
+                icon: const Icon(Icons.delete_outline),
+                onPressed: canEdit
+                    ? () async {
+                        if (!await confirm(
+                          context,
+                          tr('Delete Role'),
+                          name.text,
+                          action: tr('Delete'),
+                        )) {
+                          return;
+                        }
+                        try {
+                          await store.api.delete(
+                            '/servers/${widget.serverId}/roles/${widget.roleId}',
+                          );
+                          (store.servers[widget.serverId]!['roles'] as Map)
+                              .remove(widget.roleId);
+                          store.refresh();
+                          widget.onBack();
+                        } catch (error) {
+                          if (context.mounted) {
+                            showSnack(context, errorText(error));
+                          }
+                        }
                       }
-                    }
-                  : null,
-            ),
+                    : null,
+              ),
           ],
         ),
       ],

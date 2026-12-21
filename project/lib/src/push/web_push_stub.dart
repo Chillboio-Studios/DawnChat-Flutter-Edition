@@ -1,7 +1,18 @@
 Future<bool> requestPermission() async => false;
 
-Future<Map<String, String>?> subscribe(String vapidKey) async => null;
+String registrationScope(String hostKey, String userId) => '';
 
-Future<void> unsubscribe() async {}
+Future<Map<String, String>?> subscribe(
+  String vapidKey,
+  String hostKey,
+  String userId,
+) async =>
+    null;
+
+Future<void> unsubscribe(String hostKey, String userId) async {}
+
+Future<void> unsubscribeLegacyRootWorker() async {}
+
+Future<void> pruneRegistrations(Set<String> validScopes) async {}
 
 void showLocal(String title, String body) {}

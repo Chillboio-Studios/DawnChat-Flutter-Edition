@@ -6,7 +6,7 @@ import 'package:dawnchat/src/ui/settings/role_editor.dart';
 import 'package:dawnchat/src/ui/settings/server_settings.dart';
 import 'package:dawnchat/src/ui/settings/channel_settings.dart';
 import 'package:dawnchat/src/ui/settings/settings_pages.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -22,11 +22,12 @@ class _Api extends ApiClient {
       'display_name': 'Helper',
       'bot': {'owner': 'owner'},
     };
-    if (path == '/bots/bot')
+    if (path == '/bots/bot') {
       return {
         'bot': {'token': 'test-token', 'public': true},
         'user': user,
       };
+    }
     if (path == '/users/bot/profile') return {'content': 'Existing bot bio'};
     if (path == '/users/bot') return user;
     throw StateError('Unexpected GET $path');
@@ -48,17 +49,22 @@ class _Api extends ApiClient {
 }
 
 void main() {
-  test('tri-state changes preserve unrelated high bits and deny values', () {
-    final initial = PermissionValue(BigInt.one << 39, BigInt.one << 35);
-    final deny = initial.change(32, PermissionChoice.deny);
-    expect(deny.allow, initial.allow);
-    expect(deny.deny, (BigInt.one << 35) | (BigInt.one << 32));
-    final allow = deny.change(32, PermissionChoice.allow);
-    expect(allow.choice(32), PermissionChoice.allow);
-    expect(allow.deny, initial.deny);
-    final neutral = allow.change(32, PermissionChoice.neutral);
-    expect(neutral.allow, initial.allow);
-    expect(neutral.deny, initial.deny);
+  test('tri-state changes preserve unrelated keys and deny values', () {
+    const bypass = 'com.dawnchat.permissions.BypassSlowmode';
+    const move = 'com.dawnchat.permissions.MoveMembers';
+    const video = 'com.dawnchat.permissions.Video';
+    final initial = PermissionValue({bypass: true, move: false});
+    final deny = initial.change(video, PermissionChoice.deny);
+    expect(deny.map[bypass], isTrue);
+    expect(deny.map[move], isFalse);
+    expect(deny.map[video], isFalse);
+    final allow = deny.change(video, PermissionChoice.allow);
+    expect(allow.choice(video), PermissionChoice.allow);
+    expect(allow.map[move], isFalse);
+    final neutral = allow.change(video, PermissionChoice.neutral);
+    expect(neutral.map[bypass], isTrue);
+    expect(neutral.map[move], isFalse);
+    expect(neutral.map.containsKey(video), isFalse);
     expect(PermissionValue.from(deny.cached).payload, deny.payload);
   });
 
@@ -78,8 +84,12 @@ void main() {
         'roles': {
           'role': <String, dynamic>{
             'name': 'Moderator',
+            'rank': 1,
             'hoist': true,
-            'permissions': {'a': 1 << 39, 'd': 1 << 35},
+            'permissions': {
+              'com.dawnchat.permissions.BypassSlowmode': true,
+              'com.dawnchat.permissions.MoveMembers': false,
+            },
           },
         },
       };
@@ -103,7 +113,12 @@ void main() {
       final editor = tester.widget<PermissionEditor>(
         find.byType(PermissionEditor),
       );
-      editor.onChanged(editor.value.change(32, PermissionChoice.deny));
+      editor.onChanged(
+        editor.value.change(
+          'com.dawnchat.permissions.Video',
+          PermissionChoice.deny,
+        ),
+      );
       await tester.pump();
       final save = find.widgetWithText(FilledButton, 'Save');
       await tester.ensureVisible(save);
@@ -114,11 +129,19 @@ void main() {
       final request = api.calls.where((call) => call.$1 == 'PUT').single;
       expect(request.$2, '/servers/server/permissions/role');
       expect(request.$3, {
-        'permissions': {'allow': 1 << 39, 'deny': (1 << 35) | (1 << 32)},
+        'permissions': {
+          'com.dawnchat.permissions.BypassSlowmode': true,
+          'com.dawnchat.permissions.MoveMembers': false,
+          'com.dawnchat.permissions.Video': false,
+        },
       });
       expect(
         (store.servers['server']!['roles'] as Map)['role']['permissions'],
-        {'a': 1 << 39, 'd': (1 << 35) | (1 << 32)},
+        {
+          'com.dawnchat.permissions.BypassSlowmode': true,
+          'com.dawnchat.permissions.MoveMembers': false,
+          'com.dawnchat.permissions.Video': false,
+        },
       );
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
@@ -138,7 +161,7 @@ void main() {
     store.servers['server'] = {
       'owner': 'owner',
       'roles': {
-        'role': {'name': 'Moderator'},
+        'role': {'name': 'Moderator', 'rank': 1},
       },
     };
     store.channels['channel'] = {
@@ -147,7 +170,10 @@ void main() {
       'name': 'general',
       'server': 'server',
       'role_permissions': {
-        'role': {'a': 1 << 39, 'd': 1 << 35},
+        'role': {
+          'com.dawnchat.permissions.BypassSlowmode': true,
+          'com.dawnchat.permissions.MoveMembers': false,
+        },
       },
     };
     tester.view.physicalSize = const Size(1280, 900);
@@ -168,7 +194,12 @@ void main() {
     final editor = tester.widget<PermissionEditor>(
       find.byType(PermissionEditor),
     );
-    editor.onChanged(editor.value.change(32, PermissionChoice.deny));
+    editor.onChanged(
+      editor.value.change(
+        'com.dawnchat.permissions.Video',
+        PermissionChoice.deny,
+      ),
+    );
     await tester.pump();
     final save = find.widgetWithText(FilledButton, 'Save permissions');
     await tester.ensureVisible(save);
@@ -178,7 +209,11 @@ void main() {
     final request = api.calls.where((call) => call.$1 == 'PUT').single;
     expect(request.$2, '/channels/channel/permissions/role');
     expect(request.$3, {
-      'permissions': {'allow': 1 << 39, 'deny': (1 << 35) | (1 << 32)},
+      'permissions': {
+        'com.dawnchat.permissions.BypassSlowmode': true,
+        'com.dawnchat.permissions.MoveMembers': false,
+        'com.dawnchat.permissions.Video': false,
+      },
     });
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());

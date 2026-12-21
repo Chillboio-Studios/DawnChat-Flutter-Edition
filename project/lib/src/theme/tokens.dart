@@ -1,7 +1,7 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Layout constants taken from the web client's `stoatWebTheme.ts`.
-class Radius_ {
+class Radii {
   static const xs = 4.0,
       sm = 8.0,
       md = 12.0,

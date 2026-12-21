@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../net_image.dart';
 
@@ -6,17 +6,24 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
+import '../../api/notification_settings.dart';
 import '../../api/permissions.dart';
 import '../../router.dart';
 import '../../state/channel_ordering.dart';
+import '../../state/draft_store.dart';
+import '../../state/settings_store.dart';
 import '../../theme/tokens.dart';
 import '../settings/server_settings.dart';
 import '../modals/server_modals.dart';
+import '../modals/view_as_role_modal.dart';
 import '../voice/voice_ui.dart';
 import '../widgets.dart';
+import '../../voice/voice_manager.dart';
+import '../../voice/voice_utils.dart';
 import '../menus/context_menu.dart';
 import '../menus/server_menus.dart' as menus;
 import 'interface_shell.dart';
+import 'view_as_banner.dart';
 import '../../core/i18n.dart';
 
 class SidebarPanel extends StatelessWidget {
@@ -44,29 +51,28 @@ Future<void> showNotificationOptions(
   String id,
 ) {
   final store = context.read<ClientStore>();
-  final s = store.settings;
   return showDialog<void>(
     context: context,
-    builder: (c) => StatefulBuilder(
-      builder: (c, set) {
-        final level = s.notifFor(kind, id);
-        final muted = s.isMuted(kind, id);
-        void apply(VoidCallback fn) {
-          fn();
-          store.refresh();
-          set(() {});
-        }
+    builder: (c) => AnimatedBuilder(
+      animation: store,
+      builder: (c, _) {
+        final level = store.notificationPreferenceFor(kind, id);
+        final muted = store.isNotificationMuted(kind, id);
 
         Widget mute(String label, Duration? d) => ListTile(
           dense: true,
           title: Text(tr(label)),
-          onTap: () => apply(
-            () => s.setMute(
-              kind,
-              id,
-              d == null ? -1 : DateTime.now().add(d).millisecondsSinceEpoch,
-            ),
-          ),
+          onTap: () {
+            if (d == null) {
+              store.setNotificationPreference(
+                kind,
+                id,
+                NotificationSetting.none,
+              );
+            } else {
+              store.setNotificationMuteUntil(kind, id, DateTime.now().add(d));
+            }
+          },
         );
 
         return AlertDialog(
@@ -78,7 +84,13 @@ Future<void> showNotificationOptions(
               children: [
                 RadioGroup<String?>(
                   groupValue: level,
-                  onChanged: (v) => apply(() => s.setNotif(kind, id, v)),
+                  onChanged: (v) {
+                    store.setNotificationPreference(
+                      kind,
+                      id,
+                      v ?? NotificationSetting.mentions,
+                    );
+                  },
                   child: Column(
                     children: [
                       RadioListTile<String?>(
@@ -87,15 +99,15 @@ Future<void> showNotificationOptions(
                       ),
                       RadioListTile<String?>(
                         title: Text(tr('All Messages')),
-                        value: 'all',
+                        value: NotificationSetting.allMessages,
                       ),
                       RadioListTile<String?>(
                         title: Text(tr('Mentions Only')),
-                        value: 'mention',
+                        value: NotificationSetting.mentions,
                       ),
                       RadioListTile<String?>(
                         title: Text(tr('None')),
-                        value: 'none',
+                        value: NotificationSetting.none,
                       ),
                     ],
                   ),
@@ -106,11 +118,14 @@ Future<void> showNotificationOptions(
                     dense: true,
                     title: Text(tr('Unmute')),
                     leading: const Icon(Icons.notifications_active_outlined),
-                    onTap: () => apply(() => s.setMute(kind, id, null)),
+                    onTap: () {
+                      store.clearNotificationMute(kind, id);
+                    },
                   )
                 else ...[
                   mute('Mute for 15 minutes', const Duration(minutes: 15)),
                   mute('Mute for 1 hour', const Duration(hours: 1)),
+                  mute('Mute for 3 hours', const Duration(hours: 3)),
                   mute('Mute for 8 hours', const Duration(hours: 8)),
                   mute('Mute for 24 hours', const Duration(hours: 24)),
                   mute('Mute until I turn it back on', null),
@@ -165,8 +180,10 @@ class HomeSidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = context.watch<ClientStore>();
+    final drafts = context.watch<DraftStore>();
     final path = relPath(GoRouterState.of(context).uri.path);
     final pending = store.incomingRequests.length;
+    final draftCount = drafts.draftChannels.length;
     final saved = store.channels.values
         .where((c) => c['channel_type'] == 'SavedMessages')
         .firstOrNull;
@@ -202,7 +219,7 @@ class HomeSidebar extends StatelessWidget {
                   ),
                   decoration: BoxDecoration(
                     color: context.cs.error,
-                    borderRadius: br(Radius_.md),
+                    borderRadius: br(Radii.md),
                   ),
                   child: Text(
                     '$pending requests',
@@ -229,6 +246,33 @@ class HomeSidebar extends StatelessWidget {
               if (context.mounted) context.goPath('/channel/${c['_id']}');
             }
           },
+        ),
+        const SizedBox(height: 5),
+        MenuButton(
+          leading: const Icon(Icons.drafts_outlined),
+          title: Text(tr('Drafts')),
+          selected: path == '/drafts',
+          trailing: draftCount > 0
+              ? Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: Gap.md,
+                    vertical: Gap.sm,
+                  ),
+                  decoration: BoxDecoration(
+                    color: context.cs.surfaceContainerHighest,
+                    borderRadius: br(Radii.md),
+                  ),
+                  child: Text(
+                    '$draftCount',
+                    style: TextStyle(
+                      color: context.cs.onSurfaceVariant,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                )
+              : null,
+          onTap: () => context.goPath('/drafts'),
         ),
         _Category(
           'Direct Messages',
@@ -328,6 +372,8 @@ class ServerSidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final store = context.watch<ClientStore>();
+    final settings = context.watch<SettingsStore>();
+    final voice = context.watch<VoiceManager>();
     final cs = context.cs;
     final server = store.servers[serverId];
     if (server == null) return const SizedBox.shrink();
@@ -345,8 +391,32 @@ class ServerSidebar extends StatelessWidget {
 
     Widget channelTile(Map<String, dynamic> c) {
       final id = c['_id'] as String;
-      final isVoice = c['channel_type'] == 'VoiceChannel' || c['voice'] != null;
+      final isVoice = voiceCapableChannel(c);
       final unread = store.isUnread(id);
+      var voiceStatus = channelVoiceStatus(store.voiceStates[id]);
+      if (voice.channelId == id) {
+        voiceStatus = strongestVoiceStatus(
+          voiceStatus,
+          participantVoiceStatus(
+            camera: voice.video,
+            screenshare: voice.screenshare,
+          ),
+        );
+      }
+      final showUnread = unread && id != channelId;
+
+      void joinOnDoubleClick() {
+        if (shouldJoinOnDoubleClick(
+          available: doubleClickJoinAvailable,
+          enabled: settings.joinOnDoubleClick,
+          isVoice: isVoice,
+          inCall: voice.channelId == id,
+          canConnect: store.can(id, Perm.connect),
+        )) {
+          voice.connect(id);
+        }
+      }
+
       return Column(
         children: [
           Padding(
@@ -362,19 +432,38 @@ class ServerSidebar extends StatelessWidget {
                 details.globalPosition,
                 menus.channelMenu(context, c),
               ),
-              child: MenuButton(
-                height: 36,
-                selected: id == channelId,
-                active: unread,
-                leading: Icon(
-                  isVoice ? Icons.headset_mic_outlined : Icons.tag,
-                  size: 20,
+              child: DoubleClickJoinListener(
+                tapKey: id,
+                onDoubleTap: joinOnDoubleClick,
+                child: MenuButton(
+                  height: 36,
+                  selected: id == channelId,
+                  active: unread,
+                  leading: Icon(
+                    isVoice ? Icons.headset_mic_outlined : Icons.tag,
+                    size: 20,
+                  ),
+                  title: Text(c['name'] as String? ?? 'Unnamed'),
+                  trailing: showUnread || voiceStatus != VoiceStatus.none
+                      ? Row(
+                          mainAxisSize: MainAxisSize.min,
+                          spacing: 6,
+                          children: [
+                            if (voiceStatus != VoiceStatus.none)
+                              Icon(
+                                voiceStatusIcon(voiceStatus),
+                                size: 14,
+                                color: voice.channelId == id
+                                    ? cs.primary
+                                    : cs.onSurfaceVariant,
+                              ),
+                            if (showUnread)
+                              UnreadDot(count: store.mentionCount(id)),
+                          ],
+                        )
+                      : null,
+                  onTap: () => context.goPath('/server/$serverId/channel/$id'),
                 ),
-                title: Text(c['name'] as String? ?? 'Unnamed'),
-                trailing: unread && id != channelId
-                    ? UnreadDot(count: store.mentionCount(id))
-                    : null,
-                onTap: () => context.goPath('/server/$serverId/channel/$id'),
               ),
             ),
           ),
@@ -405,6 +494,14 @@ class ServerSidebar extends StatelessWidget {
             ),
             child: Row(
               children: [
+                if (serverBadgeKind(server['flags']) != null) ...[
+                  ServerBadge(
+                    flags: server['flags'],
+                    size: 16,
+                    color: banner != null ? Colors.white : cs.primary,
+                  ),
+                  const SizedBox(width: 6),
+                ],
                 Expanded(
                   child: Text(
                     server['name'] as String? ?? '',
@@ -433,6 +530,7 @@ class ServerSidebar extends StatelessWidget {
             ),
           ),
         ),
+        ViewAsBanner(serverId: serverId),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.only(bottom: 8),
@@ -491,7 +589,6 @@ class ServerSidebar extends StatelessWidget {
       await showCreateCategory(context, serverId);
     }
   }
-
 }
 
 /// Server overflow menu shown as a bottom sheet — shared by the desktop
@@ -502,7 +599,7 @@ Future<void> showServerActionsSheet(
 ) async {
     final store = context.read<ClientStore>();
     final serverId = server['_id'] as String? ?? '';
-    final isOwner = server['owner'] == store.userId;
+    final isOwner = store.hasOwnerPrivileges(serverId);
     final choice = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
@@ -520,6 +617,12 @@ Future<void> showServerActionsSheet(
               title: const Text('Server settings'),
               onTap: () => Navigator.pop(c, 'settings'),
             ),
+            if (store.canPreviewRole(serverId))
+              ListTile(
+                leading: const Icon(Icons.visibility_outlined),
+                title: Text(tr('View server as')),
+                onTap: () => Navigator.pop(c, 'view-as'),
+              ),
             ListTile(
               leading: const Icon(Icons.add),
               title: Text(tr('Create channel')),
@@ -568,6 +671,8 @@ Future<void> showServerActionsSheet(
         );
       case 'settings':
         showServerSettings(context, serverId);
+      case 'view-as':
+        await showViewAsRoleModal(context, serverId);
       case 'notif':
         await showNotificationOptions(context, 'server', serverId);
       case 'channel':

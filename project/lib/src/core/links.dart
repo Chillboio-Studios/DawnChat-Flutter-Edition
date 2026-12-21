@@ -51,8 +51,28 @@ const klipyApiBaseUrl = 'https://api.klipy.com/api/v1';
 const inviteShortenerUrl = 'https://csinvite.net/dc/';
 const discoverUrl = 'https://csinvite.net';
 
-const unicodeEmojiBaseUrl = 'https://static.stoat.chat/emoji';
-const customEmojiBaseUrl = 'https://autumn.dawn-chat.com/emojis';
+/// Host of the instance the client is currently connected to, maintained by
+/// ClientStore whenever the active account/instance changes. Null or the
+/// official host means production.
+String? currentInstanceHost;
+
+bool _isOfficialInstance(String? h) =>
+    h == null || h == dawnchatHost || h == dawnchatApiHost;
+
+/// Derives a service subdomain base from the connected instance's API host
+/// (e.g. api.testing.dawn-chat.com -> static.testing.dawn-chat.com).
+/// Falls back to [fallback] for the production instance.
+String instanceServiceBase(String? host, String subdomain, String fallback) {
+  if (_isOfficialInstance(host)) return fallback;
+  final h = host!;
+  final bare = h.startsWith('api.') ? h.substring(4) : h;
+  return 'https://$subdomain.$bare';
+}
+
+String get unicodeEmojiBaseUrl =>
+    '${instanceServiceBase(currentInstanceHost, 'static', 'https://static.stoat.chat')}/emoji';
+String get customEmojiBaseUrl =>
+    '${instanceServiceBase(currentInstanceHost, 'files', 'https://files.dawn-chat.com')}/emojis';
 
 
 /// CI-injected label for non-release builds (`BE-<sha>` on bleeding edge,

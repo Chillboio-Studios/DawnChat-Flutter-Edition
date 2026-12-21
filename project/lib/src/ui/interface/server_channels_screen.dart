@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
@@ -15,8 +15,11 @@ import '../modals/server_modals.dart';
 import '../net_image.dart';
 import '../voice/voice_ui.dart';
 import '../widgets.dart';
+import '../../voice/voice_manager.dart';
+import '../../voice/voice_utils.dart';
 import 'home_page.dart' show PageHeader;
 import 'sidebars.dart' show showServerActionsSheet;
+import 'view_as_banner.dart';
 
 /// Full-screen channel list for a server — the phone equivalent of the
 /// Android app's `ServerChannelsScreen` (`main/server/{serverId}` route).
@@ -53,6 +56,7 @@ class _ServerChannelsScreenState extends State<ServerChannelsScreen> {
   Widget build(BuildContext context) {
     final store = context.watch<ClientStore>();
     final settings = context.watch<SettingsStore>();
+    final voice = context.watch<VoiceManager>();
     final cs = context.cs;
     final server = store.servers[widget.serverId];
 
@@ -78,9 +82,18 @@ class _ServerChannelsScreenState extends State<ServerChannelsScreen> {
 
     Widget channelTile(Map<String, dynamic> c) {
       final id = c['_id'] as String;
-      final isVoice =
-          c['channel_type'] == 'VoiceChannel' || c['voice'] != null;
+      final isVoice = voiceCapableChannel(c);
       final unread = store.isUnread(id);
+      var voiceStatus = channelVoiceStatus(store.voiceStates[id]);
+      if (voice.channelId == id) {
+        voiceStatus = strongestVoiceStatus(
+          voiceStatus,
+          participantVoiceStatus(
+            camera: voice.video,
+            screenshare: voice.screenshare,
+          ),
+        );
+      }
       return Column(
         children: [
           Padding(
@@ -104,8 +117,23 @@ class _ServerChannelsScreenState extends State<ServerChannelsScreen> {
                   size: 20,
                 ),
                 title: Text(c['name'] as String? ?? 'Unnamed'),
-                trailing: unread
-                    ? UnreadDot(count: store.mentionCount(id))
+                trailing: unread || voiceStatus != VoiceStatus.none
+                    ? Row(
+                        mainAxisSize: MainAxisSize.min,
+                        spacing: 6,
+                        children: [
+                          if (voiceStatus != VoiceStatus.none)
+                            Icon(
+                              voiceStatusIcon(voiceStatus),
+                              size: 15,
+                              color: voice.channelId == id
+                                  ? cs.primary
+                                  : cs.onSurfaceVariant,
+                            ),
+                          if (unread)
+                            UnreadDot(count: store.mentionCount(id)),
+                        ],
+                      )
                     : null,
                 onTap: () =>
                     context.goPath('/server/$serverId/channel/$id'),
@@ -174,10 +202,24 @@ class _ServerChannelsScreenState extends State<ServerChannelsScreen> {
             tooltip: tr('Back'),
             onPressed: () => context.canPop()
                 ? context.pop()
-                : context.goPath('/app'),
+                : context.goPath('/communities'),
           ),
           icon: const Icon(Icons.dns_outlined),
-          title: Text(server['name'] as String? ?? ''),
+          title: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (serverBadgeKind(server['flags']) != null) ...[
+                ServerBadge(flags: server['flags'], size: 16),
+                const SizedBox(width: 6),
+              ],
+              Flexible(
+                child: Text(
+                  server['name'] as String? ?? '',
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+            ],
+          ),
           actions: [
             if (store.canInServer(serverId, Perm.manageChannel))
               IconButton(
@@ -202,6 +244,7 @@ class _ServerChannelsScreenState extends State<ServerChannelsScreen> {
               errorBuilder: (_, _, _) => const SizedBox.shrink(),
             ),
           ),
+        ViewAsBanner(serverId: serverId),
         Expanded(
           child: ListView(
             padding: const EdgeInsets.only(bottom: 24),

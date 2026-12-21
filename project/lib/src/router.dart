@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
@@ -8,9 +8,13 @@ import 'state/settings_store.dart';
 import 'ui/admin/admin_page.dart';
 import 'ui/auth/auth_page.dart';
 import 'ui/auth/flows.dart';
+import 'ui/discover/discover_page.dart';
+import 'ui/interface/catchup_page.dart';
 import 'ui/interface/channel_page.dart';
+import 'ui/interface/drafts_page.dart';
 import 'ui/interface/home_page.dart';
 import 'ui/interface/interface_shell.dart';
+import 'ui/interface/mobile_nav_pages.dart';
 import 'ui/interface/redirects.dart';
 import 'ui/widgets.dart';
 
@@ -121,6 +125,16 @@ GoRouter buildRouter(ClientStore store, SettingsStore settings) {
             builder: (c, s) => BotRedirect(code: s.pathParameters['code']!),
           ),
           GoRoute(path: p('friends'), builder: (c, s) => const FriendsPage()),
+          GoRoute(path: p('drafts'), builder: (c, s) => const DraftsPage()),
+          GoRoute(path: p('catchup'), builder: (c, s) => const CatchUpPage()),
+          GoRoute(
+            path: p('communities'),
+            builder: (c, s) => const CommunitiesPage(),
+          ),
+          GoRoute(
+            path: p('conversations'),
+            builder: (c, s) => const ConversationsPage(),
+          ),
           GoRoute(
             path: p('server/:server'),
             builder: (c, s) =>

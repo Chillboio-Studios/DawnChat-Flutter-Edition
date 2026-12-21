@@ -2,7 +2,7 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:image/image.dart' as img;
 
 import '../theme/tokens.dart';
@@ -192,7 +192,7 @@ class _ImageCropDialogState extends State<ImageCropDialog> {
 
     return Dialog(
       backgroundColor: cs.surfaceContainerHigh,
-      shape: RoundedRectangleBorder(borderRadius: br(Radius_.xl)),
+      shape: RoundedRectangleBorder(borderRadius: br(Radii.xl)),
       insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
       child: ConstrainedBox(
         constraints: BoxConstraints(
@@ -226,7 +226,7 @@ class _ImageCropDialogState extends State<ImageCropDialog> {
               child: ClipRRect(
                 borderRadius: widget.shape == CropShape.circle
                     ? BorderRadius.circular(vw / 2)
-                    : br(Radius_.md),
+                    : br(Radii.md),
                 child: SizedBox(
                   width: vw,
                   height: vh,

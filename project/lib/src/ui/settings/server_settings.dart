@@ -1,5 +1,5 @@
 import 'package:file_picker/file_picker.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../net_image.dart';
 
@@ -15,18 +15,21 @@ import '../widgets.dart';
 import '../modals/channel_modals.dart';
 import '../modals/member_modals.dart';
 import '../modals/server_modals.dart';
+import '../modals/view_as_role_modal.dart';
 import '../profile/profile.dart' show showUserRoles;
 import '../../core/i18n.dart';
 import 'permission_editor.dart';
 import 'role_editor.dart';
-import 'settings_page.dart' show SettingsNavRow;
+import 'settings_page.dart'
+    show SettingsNavRow, isCompactSettingsViewport, settingsSidebarWidth;
 
 Future<void> showServerSettings(BuildContext context, String serverId) {
+  final store = context.read<ClientStore>();
   return Navigator.of(context, rootNavigator: true).push(
     MaterialPageRoute<void>(
       fullscreenDialog: true,
       builder: (_) => ChangeNotifierProvider.value(
-        value: context.read<ClientStore>(),
+        value: store,
         child: ServerSettingsPage(serverId: serverId),
       ),
     ),
@@ -41,6 +44,7 @@ class ServerSettingsPage extends StatefulWidget {
 }
 
 class _ServerSettingsPageState extends State<ServerSettingsPage> {
+  final _bodyKey = GlobalKey();
   String _page = 'overview';
 
   // Mirrors the web client's `ServerSettings.list()`: the first category is
@@ -51,13 +55,13 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
   ) {
     final store = context.read<ClientStore>();
     final sid = widget.serverId;
-    bool has(BigInt p) => store.canInServer(sid, p);
+    bool has(String p) => store.canInServer(sid, p);
     return [
       (
         server['name'] as String? ?? '',
         [
           ('overview', 'Overview', Icons.info_outline),
-          if (server['owner'] == store.userId)
+          if (store.hasOwnerPrivileges(sid))
             ('discover', 'Discover', Icons.public),
           if (has(Perm.manageChannel) || has(Perm.manageServer))
             ('channels', 'Channels', Icons.account_tree_outlined),
@@ -89,12 +93,24 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
     if (server == null) {
       return const Scaffold(body: Center(child: Text('Server not found')));
     }
-    final phone =
-        screenClassOf(MediaQuery.sizeOf(context)) == ScreenClass.phone;
+    final size = MediaQuery.sizeOf(context);
+    final phone = isCompactSettingsViewport(size);
     final entries = [
       for (final section in _entriesFor(server))
         if (section.$2.isNotEmpty) section,
     ];
+
+    Future<void> deleteServer() async {
+      if (await confirm(
+        context,
+        'Delete ${server['name']}?',
+        "Once it's deleted, there's no going back.",
+        action: tr('Delete'),
+      )) {
+        await store.leaveServer(widget.serverId);
+        if (context.mounted) Navigator.pop(context);
+      }
+    }
 
     final nav = ListView(
       padding: const EdgeInsets.all(8),
@@ -130,33 +146,22 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
             ),
         ],
         const Divider(),
-        if (server['owner'] == store.userId)
+        if (store.hasOwnerPrivileges(widget.serverId))
           ListTile(
             leading: Icon(Icons.delete_outline, color: cs.error),
             title: Text(tr('Delete Server'), style: TextStyle(color: cs.error)),
-            onTap: () async {
-              if (await confirm(
-                context,
-                'Delete ${server['name']}?',
-                "Once it's deleted, there's no going back.",
-                action: tr('Delete'),
-              )) {
-                await store.leaveServer(widget.serverId);
-                if (context.mounted) Navigator.pop(context);
-              }
-            },
+            onTap: deleteServer,
           ),
       ],
     );
 
-    final body = Container(
+    final body = Material(
+      key: _bodyKey,
       clipBehavior: Clip.antiAlias,
-      decoration: BoxDecoration(
-        color: cs.surfaceContainerLow,
-        borderRadius: phone
-            ? null
-            : const BorderRadius.horizontal(left: Radius.circular(30)),
-      ),
+      color: cs.surfaceContainerLow,
+      borderRadius: phone
+          ? BorderRadius.zero
+          : const BorderRadius.horizontal(left: Radius.circular(30)),
       child: SingleChildScrollView(
         padding: EdgeInsets.fromLTRB(
           phone ? 12 : 32,
@@ -173,12 +178,15 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
                     key: const ValueKey('server-default'),
                     initial: server['default_permissions'],
                     overrides: false,
+                    availablePermissions: store.serverPermissionKeys(
+                      widget.serverId,
+                    ),
                     onSave: (value) async {
                       await store.api.put(
                         '/servers/${widget.serverId}/permissions/default',
-                        {'permissions': value.allow.toInt()},
+                        {'permissions': value.payload},
                       );
-                      server['default_permissions'] = value.allow.toInt();
+                      server['default_permissions'] = value.cached;
                       store.refresh();
                     },
                   )
@@ -224,38 +232,44 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
               ),
               actions: [
                 PopupMenuButton<String>(
-                  onSelected: (v) => setState(() => _page = v),
+                  onSelected: (v) {
+                    if (v == '__delete__') {
+                      deleteServer();
+                    } else {
+                      setState(() => _page = v);
+                    }
+                  },
                   itemBuilder: (_) => [
                     for (final c in entries)
                       for (final e in c.$2)
                         PopupMenuItem(value: e.$1, child: Text(tr(e.$2))),
+                    if (store.hasOwnerPrivileges(widget.serverId)) ...[
+                      const PopupMenuDivider(),
+                      PopupMenuItem(
+                        value: '__delete__',
+                        child: Text(
+                          tr('Delete Server'),
+                          style: TextStyle(color: cs.error),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ],
             )
           : null,
       body: SafeArea(
-        child: phone
-            ? body
-            : Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    flex: 218,
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          minWidth: 230,
-                          maxWidth: 300,
-                        ),
-                        child: nav,
-                      ),
-                    ),
-                  ),
-                  Expanded(flex: 800, child: body),
-                ],
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (!phone)
+              SizedBox(
+                width: settingsSidebarWidth(size),
+                child: nav,
               ),
+            Expanded(child: body),
+          ],
+        ),
       ),
     );
   }
@@ -404,7 +418,7 @@ class _OverviewState extends State<_Overview> {
           Padding(
             padding: const EdgeInsets.only(top: 12),
             child: ClipRRect(
-              borderRadius: br(Radius_.sm),
+              borderRadius: br(Radii.sm),
               child: AspectRatio(
                 aspectRatio: 2.32,
                 child: _bannerFile != null
@@ -514,11 +528,12 @@ class _OverviewState extends State<_Overview> {
                     });
                     if (_removeIcon) s.remove('icon');
                     if (_removeBanner) s.remove('banner');
-                    if (response is Map)
+                    if (response is Map) {
                       s.addAll(response.cast<String, dynamic>());
+                    }
                     store.refresh();
                     if (mounted) _reset();
-                    if (mounted) showSnack(context, 'Saved');
+                    if (context.mounted) showSnack(context, 'Saved');
                   } finally {
                     if (mounted) setState(() => _busy = false);
                   }
@@ -628,8 +643,9 @@ class _EmojisState extends State<_Emojis> {
                   );
                   if (name == null ||
                       !RegExp(r'^[a-z0-9_]{1,32}$').hasMatch(name) ||
-                      !context.mounted)
+                      !context.mounted) {
                     return;
+                  }
                   await _guard(context, () async {
                     await store.api.patch('/custom/emoji/${e['_id']}', {
                       'name': name,
@@ -638,7 +654,7 @@ class _EmojisState extends State<_Emojis> {
                   });
                 },
                 icon: NetImage(
-                  '${store.api.config?.autumnUrl}/emojis/${e['_id']}',
+                  '${store.api.config?.filesUrl}/emojis/${e['_id']}',
                   width: 28,
                   height: 28,
                 ),
@@ -659,7 +675,7 @@ class _EmojisState extends State<_Emojis> {
                         context,
                         name: '${e['name']}',
                         url:
-                            '${store.api.config?.autumnUrl}/emojis/${e['_id']}',
+                            '${store.api.config?.filesUrl}/emojis/${e['_id']}',
                       ),
                     ),
                     IconButton(
@@ -772,6 +788,9 @@ class _Roles extends StatelessWidget {
         .cast<String, dynamic>();
     final ordered = _hierarchy(roles);
     final canEdit = store.canInServer(serverId, Perm.manageRole);
+    bool manageable(String id) =>
+        canEdit && store.canManageServerRole(serverId, id);
+    final lockedCount = ordered.where((id) => !manageable(id)).length;
     final phone =
         screenClassOf(MediaQuery.sizeOf(context)) == ScreenClass.phone;
 
@@ -784,12 +803,22 @@ class _Roles extends StatelessWidget {
     });
 
     void move(String id, int delta) {
+      if (!manageable(id)) return;
       final next = List<String>.from(ordered);
       final from = next.indexOf(id);
       final to = (from + delta).clamp(0, next.length - 1);
-      if (to == from) return;
+      // Locked roles occupy the top of the hierarchy. A movable role may not
+      // cross that boundary, which would reorder roles beyond the user's rank.
+      if (to == from || to < lockedCount) return;
       next.insert(to, next.removeAt(from));
       applyOrder(next);
+    }
+
+    void preview([String? roleId]) {
+      store.setViewAs(serverId, roleId == null ? const <String>[] : [roleId]);
+      // The settings page itself becomes read-only during the preview; close
+      // it so the channel list and banner are immediately visible.
+      Navigator.of(context, rootNavigator: true).maybePop();
     }
 
     return Column(
@@ -827,12 +856,24 @@ class _Roles extends StatelessWidget {
           style: TextStyle(fontSize: 12, color: context.cs.onSurfaceVariant),
         ),
         const SizedBox(height: 8),
+        if (store.canPreviewRole(serverId))
+          CategoryButton(
+            icon: const Icon(Icons.visibility_outlined),
+            title: Text(tr('View server as')),
+            description: Text(
+              tr('Preview permissions and channel access as selected roles'),
+            ),
+            action: const Icon(Icons.chevron_right),
+            onTap: () => showViewAsRoleModal(context, serverId),
+          ),
         ReorderableListView(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           buildDefaultDragHandles: false,
           onReorderItem: (oldIndex, newIndex) {
-            if (!canEdit) return;
+            if (!canEdit || oldIndex >= ordered.length) return;
+            final moving = ordered[oldIndex];
+            if (!manageable(moving) || newIndex < lockedCount) return;
             final next = List<String>.from(ordered);
             next.insert(newIndex, next.removeAt(oldIndex));
             applyOrder(next);
@@ -858,13 +899,21 @@ class _Roles extends StatelessWidget {
                   action: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      if (canEdit)
+                      if (store.canPreviewRole(serverId, ordered[i]))
+                        IconButton(
+                          tooltip: tr('View server as role'),
+                          icon: const Icon(Icons.visibility_outlined, size: 18),
+                          onPressed: () => preview(ordered[i]),
+                        ),
+                      if (manageable(ordered[i]))
                         IconButton(
                           tooltip: tr('Move up'),
                           icon: const Icon(Icons.arrow_upward, size: 18),
-                          onPressed: i > 0 ? () => move(ordered[i], -1) : null,
+                          onPressed: i > lockedCount
+                              ? () => move(ordered[i], -1)
+                              : null,
                         ),
-                      if (canEdit)
+                      if (manageable(ordered[i]))
                         IconButton(
                           tooltip: tr('Move down'),
                           icon: const Icon(Icons.arrow_downward, size: 18),
@@ -872,11 +921,21 @@ class _Roles extends StatelessWidget {
                               ? () => move(ordered[i], 1)
                               : null,
                         ),
+                      if (!manageable(ordered[i]))
+                        Tooltip(
+                          message: tr(
+                            "You can't move or edit roles at or above your highest role, but you can view them.",
+                          ),
+                          child: const Padding(
+                            padding: EdgeInsets.all(8),
+                            child: Icon(Icons.lock_outline, size: 18),
+                          ),
+                        ),
                       IconButton(
                         icon: const Icon(Icons.edit_outlined),
                         onPressed: () => onEdit(ordered[i]),
                       ),
-                      if (canEdit && !phone)
+                      if (manageable(ordered[i]) && !phone)
                         ReorderableDragStartListener(
                           index: i,
                           child: const Tooltip(
@@ -887,7 +946,9 @@ class _Roles extends StatelessWidget {
                             ),
                           ),
                         ),
-                      if (canEdit)
+                      if (manageable(ordered[i]) &&
+                          (roles[ordered[i]] as Map)['owner'] == null &&
+                          (roles[ordered[i]] as Map)['owner_id'] == null)
                         IconButton(
                           icon: const Icon(Icons.delete_outline),
                           onPressed: () => _guard(context, () async {
@@ -908,7 +969,18 @@ class _Roles extends StatelessWidget {
           icon: const Icon(Icons.public),
           title: Text(tr('Everyone')),
           description: Text(tr('Permissions available without any role')),
-          action: const Icon(Icons.chevron_right),
+          action: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (store.canPreviewRole(serverId))
+                IconButton(
+                  tooltip: tr('View server as role'),
+                  icon: const Icon(Icons.visibility_outlined, size: 18),
+                  onPressed: preview,
+                ),
+              const Icon(Icons.chevron_right),
+            ],
+          ),
           onTap: () => onEdit('default'),
         ),
       ],
@@ -927,6 +999,25 @@ class _Invites extends StatefulWidget {
   final String serverId;
   @override
   State<_Invites> createState() => _InvitesState();
+}
+
+String _inviteUsageSuffix(Map<String, dynamic> invite) {
+  final parts = <String>[];
+  final uses = invite['uses'];
+  final maxUses = invite['max_uses'];
+  if (maxUses is int && maxUses > 0) {
+    parts.add('uses: ${uses is int ? uses : 0}/$maxUses');
+  } else if (uses is int && uses > 0) {
+    parts.add('uses: $uses');
+  }
+  final expires = invite['expires'];
+  if (expires is String && expires.isNotEmpty) {
+    final parsed = DateTime.tryParse(expires);
+    if (parsed != null) {
+      parts.add('expires ${parsed.toLocal().toString().substring(0, 16)}');
+    }
+  }
+  return parts.isEmpty ? '' : ' — ${parts.join(', ')}';
 }
 
 class _InvitesState extends State<_Invites> {
@@ -965,10 +1056,10 @@ class _InvitesState extends State<_Invites> {
           FilledButton.icon(
             icon: const Icon(Icons.add_link),
             label: Text(tr('Create invite')),
-            onPressed: () => _guard(context, () async {
-              await store.api.post('/channels/${firstText['_id']}/invites');
+            onPressed: () async {
+              await showCreateInvite(context, firstText['_id'] as String);
               _load();
-            }),
+            },
           ),
         const SizedBox(height: 16),
         CategoryGroup(
@@ -978,7 +1069,8 @@ class _InvitesState extends State<_Invites> {
                 icon: const Icon(Icons.link),
                 title: Text(i['_id'] as String),
                 description: Text(
-                  'Created by ${store.displayName(i['creator'] as String?)}',
+                  'Created by ${store.displayName(i['creator'] as String?)}'
+                  '${_inviteUsageSuffix(i)}',
                 ),
                 action: Row(
                   mainAxisSize: MainAxisSize.min,
@@ -1196,6 +1288,7 @@ class _ChannelOrderState extends State<_ChannelOrder> {
         if (canEdit)
           Wrap(
             spacing: 8,
+            runSpacing: 8,
             children: [
               FilledButton.tonalIcon(
                 icon: const Icon(Icons.add),
@@ -1225,7 +1318,7 @@ class _ChannelOrderState extends State<_ChannelOrder> {
                     ),
                     decoration: BoxDecoration(
                       color: cs.surfaceContainerHigh,
-                      borderRadius: br(Radius_.md),
+                      borderRadius: br(Radii.md),
                     ),
                     child: Row(
                       children: [
@@ -1376,7 +1469,9 @@ class _DiscoverableState extends State<_Discoverable> {
       final api = context.read<ClientStore>().api;
       switch (method) {
         case 'request':
-          await api.post('/servers/${widget.serverId}/discover', {});
+          // Canonical Rust route is PUT /servers/<id>/discover
+          // (discover_add.rs); the Go backend matches it.
+          await api.put('/servers/${widget.serverId}/discover', {});
         case 'cancel':
           await api.delete('/servers/${widget.serverId}/discover');
       }

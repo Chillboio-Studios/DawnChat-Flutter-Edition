@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/i18n.dart';
 import '../../theme/app_theme.dart';
@@ -152,10 +152,12 @@ class _MenuLayout extends SingleChildLayoutDelegate {
   @override
   Offset getPositionForChild(Size size, Size childSize) {
     var x = pos.dx, y = pos.dy;
-    if (x + childSize.width > size.width - 8)
+    if (x + childSize.width > size.width - 8) {
       x = size.width - childSize.width - 8;
-    if (y + childSize.height > size.height - 8)
+    }
+    if (y + childSize.height > size.height - 8) {
       y = size.height - childSize.height - 8;
+    }
     return Offset(x < 8 ? 8 : x, y < 8 ? 8 : y);
   }
 
@@ -185,7 +187,7 @@ class MenuPanel extends StatelessWidget {
       color: cs.surfaceContainer,
       elevation: 3,
       shadowColor: cs.shadow,
-      borderRadius: br(Radius_.xs),
+      borderRadius: br(Radii.xs),
       clipBehavior: Clip.antiAlias,
       child: IntrinsicWidth(
         child: ConstrainedBox(

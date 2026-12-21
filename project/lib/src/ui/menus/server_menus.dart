@@ -1,7 +1,8 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
+import '../../api/notification_settings.dart';
 import '../../api/permissions.dart';
 import '../../router.dart';
 import '../../state/server_ordering.dart';
@@ -9,6 +10,7 @@ import '../modals/channel_modals.dart';
 import '../modals/member_modals.dart';
 import '../modals/message_modals.dart';
 import '../modals/server_modals.dart';
+import '../modals/view_as_role_modal.dart';
 import '../settings/channel_settings.dart';
 import '../settings/server_settings.dart';
 import '../widgets.dart';
@@ -35,16 +37,13 @@ List<MenuItem> serverMenu(BuildContext context, String serverId) {
   final settings = store.settings;
   final server = store.servers[serverId];
   if (server == null) return const [];
-  final isOwner = server['owner'] == store.userId;
+  final isOwner = store.hasOwnerPrivileges(serverId);
   final folders = store.ordering.folders();
   final inFolder = store.ordering.folderOf(serverId);
   final channels = store.channelsOfServer(serverId);
   final inviteChannel = channels
       .where((c) => store.can(c['_id'] as String, Perm.inviteOthers))
       .firstOrNull;
-  final canIdentity =
-      store.canInServer(serverId, Perm.changeNickname) ||
-      store.canInServer(serverId, Perm.changeAvatar);
   final canSettings =
       isOwner ||
       [
@@ -59,7 +58,9 @@ List<MenuItem> serverMenu(BuildContext context, String serverId) {
         Perm.manageServer,
         Perm.manageWebhooks,
       ].any((p) => store.canInServer(serverId, p));
-  final level = settings.notifFor('server', serverId) ?? 'mention';
+  final level =
+      store.notificationPreferenceFor('server', serverId) ??
+      NotificationSetting.mentions;
 
   Widget radio(bool on) => Builder(
     builder: (c) => Icon(
@@ -69,8 +70,7 @@ List<MenuItem> serverMenu(BuildContext context, String serverId) {
     ),
   );
   void setLevel(String v) {
-    settings.setNotif('server', serverId, v);
-    store.refresh();
+    store.setNotificationPreference('server', serverId, v);
   }
 
   final mute = notificationMenu(context, store, 'server', serverId).first;
@@ -128,20 +128,20 @@ List<MenuItem> serverMenu(BuildContext context, String serverId) {
         MenuItem.button(
           tr('All Messages'),
           icon: Icons.notifications_active_outlined,
-          trailing: radio(level == 'all'),
-          onTap: () => setLevel('all'),
+          trailing: radio(level == NotificationSetting.allMessages),
+          onTap: () => setLevel(NotificationSetting.allMessages),
         ),
         MenuItem.button(
           tr('Mentions Only'),
           icon: Icons.alternate_email,
-          trailing: radio(level == 'mention'),
-          onTap: () => setLevel('mention'),
+          trailing: radio(level == NotificationSetting.mentions),
+          onTap: () => setLevel(NotificationSetting.mentions),
         ),
         MenuItem.button(
           tr('None'),
           icon: Icons.notifications_off_outlined,
-          trailing: radio(level == 'none'),
-          onTap: () => setLevel('none'),
+          trailing: radio(level == NotificationSetting.none),
+          onTap: () => setLevel(NotificationSetting.none),
         ),
       ],
     ),
@@ -152,7 +152,7 @@ List<MenuItem> serverMenu(BuildContext context, String serverId) {
         icon: Icons.person_add_outlined,
         onTap: () => showCreateInvite(context, inviteChannel['_id'] as String),
       ),
-    if (canIdentity)
+    if (store.userId != null)
       MenuItem.button(
         tr('Edit your identity'),
         icon: Icons.face,
@@ -164,7 +164,16 @@ List<MenuItem> serverMenu(BuildContext context, String serverId) {
         icon: Icons.settings_outlined,
         onTap: () => showServerSettings(context, serverId),
       ),
-    if (inviteChannel != null || canIdentity || canSettings)
+    if (store.canPreviewRole(serverId))
+      MenuItem.button(
+        tr('View server as'),
+        icon: Icons.visibility_outlined,
+        onTap: () => showViewAsRoleModal(context, serverId),
+      ),
+    if (inviteChannel != null ||
+        store.userId != null ||
+        canSettings ||
+        store.canPreviewRole(serverId))
       const MenuItem.divider(),
     MenuItem.button(
       tr('Server info'),

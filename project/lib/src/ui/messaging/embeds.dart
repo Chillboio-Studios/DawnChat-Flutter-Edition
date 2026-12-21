@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../net_image.dart';
 
@@ -66,21 +66,21 @@ bool isGifBox(Map embed) {
 
 /// File/proxy URL builders bound to the instance config.
 class ApiClientUrls {
-  ApiClientUrls(this.autumn, this.januaryBase);
-  final String autumn;
-  final String januaryBase;
+  ApiClientUrls(this.filesBase, this.proxyBase);
+  final String filesBase;
+  final String proxyBase;
 
   factory ApiClientUrls.of(BuildContext context) {
     final c = context.read<ClientStore>().api.config;
-    return ApiClientUrls(c?.autumnUrl ?? '', c?.januaryUrl ?? '');
+    return ApiClientUrls(c?.filesUrl ?? '', c?.proxyUrl ?? '');
   }
 
   String proxied(String url) =>
-      '$januaryBase/proxy?url=${Uri.encodeQueryComponent(url)}';
+      '$proxyBase/proxy?url=${Uri.encodeQueryComponent(url)}';
   String originalUrl(Map f) =>
-      '$autumn/${f['tag'] ?? 'attachments'}/${f['_id']}/original';
+      '$filesBase/${f['tag'] ?? 'attachments'}/${f['_id']}/original';
   String previewUrl(Map f) =>
-      '$autumn/${f['tag'] ?? 'attachments'}/${f['_id']}';
+      '$filesBase/${f['tag'] ?? 'attachments'}/${f['_id']}';
 }
 
 bool isSpoilerFile(Map f) =>
@@ -134,7 +134,7 @@ class SizedContent extends StatelessWidget {
             width: ww,
             child: AspectRatio(
               aspectRatio: w / h,
-              child: ClipRRect(borderRadius: br(Radius_.md), child: child),
+              child: ClipRRect(borderRadius: br(Radii.md), child: child),
             ),
           );
         },
@@ -189,7 +189,7 @@ class _SpoilerBoxState extends State<_SpoilerBox> {
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
                             color: cs.inverseSurface,
-                            borderRadius: br(Radius_.lg),
+                            borderRadius: br(Radii.lg),
                             boxShadow: const [
                               BoxShadow(
                                 color: Color(0x44000000),
@@ -247,6 +247,24 @@ class _MediaVideoState extends State<MediaVideo> {
     );
     if (widget.muted) _player.setVolume(0);
     _player.open(Media(widget.url), play: widget.autoplay);
+  }
+
+  @override
+  void didUpdateWidget(MediaVideo oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.loop != widget.loop) {
+      _player.setPlaylistMode(
+        widget.loop ? PlaylistMode.single : PlaylistMode.none,
+      );
+    }
+    if (oldWidget.muted != widget.muted) {
+      _player.setVolume(widget.muted ? 0 : 100);
+    }
+    if (oldWidget.url != widget.url) {
+      _player.open(Media(widget.url), play: widget.autoplay);
+    } else if (oldWidget.autoplay != widget.autoplay) {
+      widget.autoplay ? _player.play() : _player.pause();
+    }
   }
 
   @override
@@ -309,7 +327,7 @@ class _AudioPlayerBarState extends State<AudioPlayerBar> {
       height: 48,
       decoration: BoxDecoration(
         color: cs.surfaceContainerHighest,
-        borderRadius: br(Radius_.xl),
+        borderRadius: br(Radii.xl),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: Row(
@@ -360,14 +378,14 @@ Future<void> showImageViewer(
         final m = controller.value.clone();
         final cur = m.getMaxScaleOnAxis();
         final next = (cur * f).clamp(0.1, 5.0);
-        controller.value = Matrix4.identity()..scale(next);
+        controller.value = Matrix4.identity()..scaleByDouble(next, next, next, 1.0);
       }
 
       Widget card(List<Widget> children) => Container(
         padding: const EdgeInsets.all(Gap.md),
         decoration: BoxDecoration(
           color: cs.surface,
-          borderRadius: br(Radius_.lg),
+          borderRadius: br(Radii.lg),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: children),
       );
@@ -436,7 +454,7 @@ Future<void> showImageViewer(
                           padding: const EdgeInsets.all(Gap.md),
                           decoration: BoxDecoration(
                             color: cs.surface,
-                            borderRadius: br(Radius_.lg),
+                            borderRadius: br(Radii.lg),
                           ),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
@@ -587,7 +605,7 @@ class _InfoRow extends StatelessWidget {
           height: 40,
           decoration: BoxDecoration(
             color: cs.secondaryContainer,
-            borderRadius: br(Radius_.md),
+            borderRadius: br(Radii.md),
           ),
           child: Icon(icon, size: 22, color: cs.onSecondaryContainer),
         ),
@@ -633,7 +651,7 @@ class _AttachmentContainer extends StatelessWidget {
     padding: const EdgeInsets.all(Gap.l),
     decoration: BoxDecoration(
       color: context.cs.surfaceContainerHigh,
-      borderRadius: br(Radius_.lg),
+      borderRadius: br(Radii.lg),
       border: Border.all(
         color: context.cs.outlineVariant.withValues(alpha: .5),
       ),
@@ -670,10 +688,11 @@ class _TextFileState extends State<_TextFile> {
     setState(() => loading = true);
     try {
       final res = await http.get(Uri.parse(widget.url));
-      if (mounted)
+      if (mounted) {
         setState(
           () => contents = utf8.decode(res.bodyBytes, allowMalformed: true),
         );
+      }
     } catch (_) {
       if (mounted) setState(() => contents = 'Failed to load file');
     }
@@ -1123,7 +1142,7 @@ class TextEmbedView extends StatelessWidget {
                   children: [
                     Expanded(child: headColumn),
                     ClipRRect(
-                      borderRadius: br(Radius_.md),
+                      borderRadius: br(Radii.md),
                       child: NetImage(
                         urls.proxied(image['url'] as String),
                         width: 80,
@@ -1143,12 +1162,12 @@ class TextEmbedView extends StatelessWidget {
     return ConstrainedBox(
       constraints: const BoxConstraints(maxWidth: 440),
       child: ClipRRect(
-        borderRadius: br(Radius_.lg),
+        borderRadius: br(Radii.lg),
         child: DecoratedBox(
           decoration: BoxDecoration(
             color: cs.surfaceContainerHigh,
             border: Border.all(color: cs.outlineVariant.withValues(alpha: .5)),
-            borderRadius: br(Radius_.lg),
+            borderRadius: br(Radii.lg),
           ),
           child: Stack(
             children: [
@@ -1174,6 +1193,97 @@ class TextEmbedView extends StatelessWidget {
   }
 }
 
+String _gifPageUrl(Map embed, String fallback) =>
+    (embed['original_url'] ?? embed['url'] ?? fallback) as String;
+
+/// Hover/focus-revealed favourite star overlaid on GIF embeds, matching the
+/// web client's `GifFavouriter`.
+class _GifEmbedShell extends StatefulWidget {
+  const _GifEmbedShell({
+    required this.embed,
+    required this.media,
+    required this.image,
+    required this.child,
+  });
+
+  final Map embed, media;
+  final bool image;
+  final Widget Function(bool hovered) child;
+
+  @override
+  State<_GifEmbedShell> createState() => _GifEmbedShellState();
+}
+
+class _GifEmbedShellState extends State<_GifEmbedShell> {
+  bool _hovered = false;
+  bool _focused = false;
+
+  void _toggle(SettingsStore settings) {
+    final preview = widget.media['url'] as String? ?? '';
+    if (preview.isEmpty) return;
+    final url = _gifPageUrl(widget.embed, preview);
+    settings.toggleFavouriteGif(
+      url: url,
+      name: url,
+      preview: preview,
+      image: widget.image,
+      width: (widget.media['width'] as num?)?.toDouble(),
+      height: (widget.media['height'] as num?)?.toDouble(),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.cs;
+    final settings = context.watch<SettingsStore>();
+    final preview = widget.media['url'] as String? ?? '';
+    final pageUrl = _gifPageUrl(widget.embed, preview);
+    final favourite = settings.isFavouriteGif(pageUrl);
+    final phone = screenClassOf(MediaQuery.sizeOf(context)) == ScreenClass.phone;
+    final showStar = phone || _hovered || _focused || favourite;
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: FocusableActionDetector(
+        onFocusChange: (v) => setState(() => _focused = v),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            widget.child(_hovered),
+            Positioned(
+              top: 6,
+              left: 6,
+              child: AnimatedOpacity(
+                opacity: showStar ? 1 : 0,
+                duration: const Duration(milliseconds: 120),
+                child: IgnorePointer(
+                  ignoring: !showStar,
+                  child: Material(
+                    color: cs.surfaceContainerHigh.withValues(alpha: .92),
+                    borderRadius: br(Radii.sm),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => _toggle(settings),
+                      child: Padding(
+                        padding: const EdgeInsets.all(5),
+                        child: Icon(
+                          favourite ? Icons.star : Icons.star_outline,
+                          size: 18,
+                          color: favourite ? cs.primary : cs.onSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Renders a message embed; GIF providers play as looping muted video.
 class EmbedView extends StatelessWidget {
   const EmbedView({super.key, required this.embed});
@@ -1182,6 +1292,7 @@ class EmbedView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final urls = ApiClientUrls.of(context);
+    final hoverOnly = context.watch<SettingsStore>().autoplayGifOnHover;
     final gif = isGif(embed);
     final box = isGifBox(embed);
     final type = embed['type'];
@@ -1197,65 +1308,81 @@ class EmbedView extends StatelessWidget {
     if (image != null) {
       final w = (image['width'] as num?)?.toDouble() ?? 0;
       final h = (image['height'] as num?)?.toDouble() ?? 0;
+      final content = MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          onTap: () => showImageViewer(
+            context,
+            imageUrl: urls.proxied(image['url'] as String),
+            openUrlLink: image['url'] as String,
+            width: w,
+            height: h,
+          ),
+          child: NetImage(
+            pick(image),
+            fit: BoxFit.contain,
+            errorBuilder: (_, _, _) =>
+                const Center(child: Icon(Icons.broken_image)),
+          ),
+        ),
+      );
       return SizedContent(
         width: w,
         height: h,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: GestureDetector(
-            onTap: () => showImageViewer(
-              context,
-              imageUrl: urls.proxied(image['url'] as String),
-              openUrlLink: image['url'] as String,
-              width: w,
-              height: h,
-            ),
-            child: NetImage(
-              pick(image),
-              fit: BoxFit.contain,
-              errorBuilder: (_, _, _) =>
-                  const Center(child: Icon(Icons.broken_image)),
-            ),
-          ),
-        ),
+        child: gif
+            ? _GifEmbedShell(
+                embed: embed,
+                media: image,
+                image: true,
+                child: (_) => content,
+              )
+            : content,
       );
     }
     if (video != null) {
       final w = (video['width'] as num?)?.toDouble() ?? 0;
       final h = (video['height'] as num?)?.toDouble() ?? 0;
-      return SizedContent(
-        width: w,
-        height: h,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            MediaVideo(
-              url: pick(video),
-              controls: !gif,
-              loop: gif,
-              muted: gif,
-              autoplay: gif,
-            ),
-            if (gif)
-              Positioned.fill(
-                child: MouseRegion(
-                  cursor: SystemMouseCursors.click,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.translucent,
-                    onTap: () => showImageViewer(
-                      context,
-                      videoUrl: box
-                          ? urls.proxied(video['url'] as String)
-                          : video['url'] as String,
-                      openUrlLink: video['url'] as String,
-                      width: w,
-                      height: h,
-                    ),
+      Widget content(bool hovered) => Stack(
+        fit: StackFit.expand,
+        children: [
+          MediaVideo(
+            url: pick(video),
+            controls: !gif,
+            loop: gif,
+            muted: gif,
+            autoplay: gif && (!hoverOnly || hovered),
+          ),
+          if (gif)
+            Positioned.fill(
+              child: MouseRegion(
+                cursor: SystemMouseCursors.click,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: () => showImageViewer(
+                    context,
+                    videoUrl: box
+                        ? urls.proxied(video['url'] as String)
+                        : video['url'] as String,
+                    openUrlLink: video['url'] as String,
+                    width: w,
+                    height: h,
                   ),
                 ),
               ),
-          ],
-        ),
+            ),
+        ],
+      );
+      return SizedContent(
+        width: w,
+        height: h,
+        child: gif
+            ? _GifEmbedShell(
+                embed: embed,
+                media: video,
+                image: false,
+                child: content,
+              )
+            : content(false),
       );
     }
     if (type == 'Website' || type == 'Text') return TextEmbedView(embed: embed);

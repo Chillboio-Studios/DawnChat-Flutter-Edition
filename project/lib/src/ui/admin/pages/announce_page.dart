@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../../api/client_store.dart';
@@ -95,7 +95,7 @@ class _AnnounceViewState extends State<AnnounceView> {
   Future<void> _loadHistory() async {
     try {
       final r = await context.read<ClientStore>().api.get(
-        '/admin/audit-logs',
+        '/admin/audit',
         query: {'limit': '300'},
       ) as List;
       if (mounted) {
@@ -193,9 +193,9 @@ class _AnnounceViewState extends State<AnnounceView> {
     final cs = context.cs;
     return Material(
       color: selected ? cs.secondaryContainer : Colors.transparent,
-      borderRadius: br(Radius_.lg),
+      borderRadius: br(Radii.lg),
       child: InkWell(
-        borderRadius: br(Radius_.lg),
+        borderRadius: br(Radii.lg),
         onTap: () => setState(() => _tab = i),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -235,7 +235,7 @@ class _AnnounceViewState extends State<AnnounceView> {
                 height: 40,
                 decoration: BoxDecoration(
                   color: cs.secondaryContainer,
-                  borderRadius: br(Radius_.lg),
+                  borderRadius: br(Radii.lg),
                 ),
                 child: Icon(Icons.campaign, size: 20, color: cs.onSecondaryContainer),
               ),
@@ -597,7 +597,7 @@ class _AnnounceViewState extends State<AnnounceView> {
     padding: const EdgeInsets.all(Gap.lg),
     decoration: BoxDecoration(
       color: cs.surfaceContainerHighest.withValues(alpha: 0.4),
-      borderRadius: br(Radius_.xl),
+      borderRadius: br(Radii.xl),
       border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.5)),
     ),
     child: child,
@@ -634,7 +634,7 @@ class _AnnounceViewState extends State<AnnounceView> {
   }) {
     final selected = _mode == mode;
     return InkWell(
-      borderRadius: br(Radius_.lg),
+      borderRadius: br(Radii.lg),
       onTap: () => setState(() => _mode = mode),
       child: Container(
         width: 220,
@@ -643,7 +643,7 @@ class _AnnounceViewState extends State<AnnounceView> {
           color: selected
               ? cs.secondaryContainer.withValues(alpha: 0.5)
               : cs.surface,
-          borderRadius: br(Radius_.lg),
+          borderRadius: br(Radii.lg),
           border: Border.all(
             color: selected ? cs.secondary : cs.outlineVariant,
             width: selected ? 1.5 : 1,

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
@@ -28,7 +28,7 @@ class _AuditViewState extends State<AuditView> {
   Future<void> _load() async {
     try {
       final r = await context.read<ClientStore>().api.get(
-        '/admin/audit-logs',
+        '/admin/audit',
         query: {'limit': '200'},
       ) as List;
       if (mounted) {

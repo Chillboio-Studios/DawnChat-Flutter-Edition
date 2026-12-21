@@ -3,9 +3,12 @@ name: Bleeding Edge
 # Every push to bleeding: builds all platforms, pushes the web
 # Docker image tagged bleeding-edge, and publishes a prerelease
 # GitHub release. Never uploads to the App Store or Google Play.
+# go-rewrite branch variant: also triggers on pushes to go-rewrite. The
+# _build.yml tag logic keys off the branch name, so go-rewrite builds can
+# never overwrite the bleeding-edge / latest / beta image tags.
 on:
   push:
-    branches: [bleeding]
+    branches: [bleeding, go-rewrite]
 
 jobs:
   build:

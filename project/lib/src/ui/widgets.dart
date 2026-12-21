@@ -1,4 +1,6 @@
-import 'package:flutter/material.dart';
+import 'dart:convert';
+
+import 'package:material_ui/material_ui.dart';
 
 import 'net_image.dart';
 
@@ -9,6 +11,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../api/api_client.dart';
 import '../api/client_store.dart';
+import '../state/settings_store.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../core/i18n.dart';
@@ -41,38 +44,112 @@ Future<void> copyText(BuildContext context, String text) async {
   if (context.mounted) showSnack(context, 'Copied!');
 }
 
+class _WordmarkData {
+  const _WordmarkData(this.vectorSvg, this.sunPng);
+  final String vectorSvg;
+  final Uint8List? sunPng;
+}
+
 class Wordmark extends StatefulWidget {
   const Wordmark({super.key, this.width = 148, this.color});
   final double width;
   final Color? color;
 
-  static Future<String>? _svg;
+  static Future<_WordmarkData>? _data;
+
+  static Future<_WordmarkData> _load() async {
+    final raw = await rootBundle.loadString('assets/branding/wordmark.svg');
+    final match = RegExp(
+      r'data:image/png;base64,([A-Za-z0-9+/=]+)',
+    ).firstMatch(raw);
+    final png = match == null ? null : base64Decode(match.group(1)!);
+    final vectorSvg = png == null
+        ? raw
+        : raw.replaceFirst(RegExp(r'<image\b[^>]*/>'), '');
+    return _WordmarkData(vectorSvg, png);
+  }
 
   @override
   State<Wordmark> createState() => _WordmarkState();
 }
 
 class _WordmarkState extends State<Wordmark> {
+  static const _viewBoxW = 806.88;
+  static const _viewBoxH = 230.249992;
+
   @override
   Widget build(BuildContext context) {
-    Wordmark._svg ??= rootBundle.loadString('assets/branding/wordmark.svg');
+    Wordmark._data ??= Wordmark._load();
     final color = widget.color ?? context.cs.onSurface;
     final hex =
         '#${(color.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
-    return FutureBuilder<String>(
-      future: Wordmark._svg,
-      builder: (c, snap) => SizedBox(
-        width: widget.width,
-        height: widget.width * 230.25 / 806.88,
-        child: snap.hasData
-            ? SvgPicture.string(
-                snap.data!.replaceAll('fill="#000000"', 'fill="$hex"'),
-                width: widget.width,
-              )
-            : null,
-      ),
+    final scale = widget.width / _viewBoxW;
+    return FutureBuilder<_WordmarkData>(
+      future: Wordmark._data,
+      builder: (c, snap) {
+        final data = snap.data;
+        return SizedBox(
+          width: widget.width,
+          height: widget.width * _viewBoxH / _viewBoxW,
+          child: data == null
+              ? null
+              : Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    if (data.sunPng != null)
+                      Positioned(
+                        left: 1.25 * scale,
+                        top: 0,
+                        width: (256.0 - 1.25) * scale,
+                        height: 229.503906 * scale,
+                        child: ClipRect(
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Positioned(
+                                left: (-24.907223 - 1.25) * scale,
+                                top: -23.210839 * scale,
+                                width: 123.0 * 2.285239 * scale,
+                                height: 128.0 * 2.283577 * scale,
+                                child: Image.memory(
+                                  data.sunPng!,
+                                  fit: BoxFit.fill,
+                                  filterQuality: FilterQuality.medium,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    SvgPicture.string(
+                      data.vectorSvg.replaceAll('fill="#000000"', 'fill="$hex"'),
+                      width: widget.width,
+                    ),
+                  ],
+                ),
+        );
+      },
     );
   }
+}
+
+/// Clips [child] into the user's preferred avatar shape (web `avatarRadius`
+/// theme setting), morphing when the preference changes unless reduced
+/// motion is requested.
+Widget avatarRadiusClip(BuildContext context, double size, Widget child) {
+  final s = context.watch<SettingsStore>();
+  final radius = size * s.avatarRadius / 100;
+  return TweenAnimationBuilder<double>(
+    tween: Tween(begin: radius, end: radius),
+    duration: s.reduceMotion(context)
+        ? Duration.zero
+        : const Duration(milliseconds: 150),
+    builder: (c, r, child) => ClipRRect(
+      borderRadius: BorderRadius.circular(r),
+      child: SizedBox.square(dimension: size, child: child),
+    ),
+    child: child,
+  );
 }
 
 class UserAvatar extends StatelessWidget {
@@ -95,18 +172,17 @@ class UserAvatar extends StatelessWidget {
   Widget build(BuildContext context) {
     final store = context.watch<ClientStore>();
     final src = url ?? store.avatarUrl(userId, size: size * 2);
-    final avatar = ClipOval(
-      child: SizedBox.square(
-        dimension: size,
-        child: src == null
-            ? _Fallback(name: fallbackName ?? store.displayName(userId))
-            : NetImage(
-                src,
-                fit: BoxFit.cover,
-                errorBuilder: (_, _, _) =>
-                    _Fallback(name: fallbackName ?? store.displayName(userId)),
-              ),
-      ),
+    final avatar = avatarRadiusClip(
+      context,
+      size,
+      src == null
+          ? _Fallback(name: fallbackName ?? store.displayName(userId))
+          : NetImage(
+              src,
+              fit: BoxFit.cover,
+              errorBuilder: (_, _, _) =>
+                  _Fallback(name: fallbackName ?? store.displayName(userId)),
+            ),
     );
     if (!showStatus) return avatar;
     final u = store.user(userId);
@@ -172,11 +248,18 @@ class IconAvatar extends StatelessWidget {
     required this.name,
     this.size = 32,
     this.square = true,
+    this.forceCircle = false,
   });
   final String? url;
   final String name;
   final double size;
+
+  /// Explicit rounded-square shape override; shape overrides take
+  /// preference over the user's avatar radius setting (web #1585).
   final bool square;
+
+  /// Explicit circular shape override (server rail entries stay circular).
+  final bool forceCircle;
 
   @override
   Widget build(BuildContext context) {
@@ -190,9 +273,11 @@ class IconAvatar extends StatelessWidget {
               errorBuilder: (_, _, _) => _Fallback(name: name),
             ),
     );
-    return square
-        ? ClipRRect(borderRadius: br(size * 0.3), child: child)
-        : ClipOval(child: child);
+    if (forceCircle) return ClipOval(child: child);
+    if (square) {
+      return ClipRRect(borderRadius: br(size * 0.3), child: child);
+    }
+    return avatarRadiusClip(context, size, child);
   }
 }
 
@@ -237,9 +322,9 @@ class MenuButton extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: Gap.md),
       child: Material(
         color: selected ? cs.secondaryContainer : Colors.transparent,
-        borderRadius: br(Radius_.xl),
+        borderRadius: br(Radii.xl),
         child: InkWell(
-          borderRadius: br(Radius_.xl),
+          borderRadius: br(Radii.xl),
           onTap: onTap,
           onLongPress: onLongPress,
           child: ConstrainedBox(
@@ -334,7 +419,7 @@ class CategoryButton extends StatelessWidget {
                 height: 36,
                 decoration: BoxDecoration(
                   color: cs.primaryContainer,
-                  borderRadius: br(Radius_.md),
+                  borderRadius: br(Radii.md),
                 ),
                 child: IconTheme(
                   data: IconThemeData(color: cs.onPrimaryContainer, size: 20),
@@ -381,7 +466,7 @@ class CategoryGroup extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = context.cs;
     return ClipRRect(
-      borderRadius: br(Radius_.lg),
+      borderRadius: br(Radii.lg),
       child: Column(
         spacing: 2,
         children: [
@@ -420,7 +505,7 @@ class UnreadDot extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
         decoration: BoxDecoration(
           color: cs.error,
-          borderRadius: br(Radius_.md),
+          borderRadius: br(Radii.md),
         ),
         child: Text(
           '$count',
@@ -524,4 +609,59 @@ Future<String?> promptText(
       ],
     ),
   );
+}
+
+enum ServerBadgeKind { official, verified }
+
+/// Parses a server's `flags` field into a [ServerBadgeKind], supporting both
+/// the Go backend named-map format (`com.dawnchat.flags.Official` /
+/// `com.dawnchat.flags.Verified`) and the legacy integer bitmask (`1` =
+/// Official, `2` = Verified).
+ServerBadgeKind? serverBadgeKind(dynamic flags) {
+  if (flags is Map) {
+    if (flags['com.dawnchat.flags.Official'] == true) {
+      return ServerBadgeKind.official;
+    }
+    if (flags['com.dawnchat.flags.Verified'] == true) {
+      return ServerBadgeKind.verified;
+    }
+    return null;
+  }
+  if (flags is num) {
+    final bits = flags.toInt();
+    if (bits == 0) return null;
+    if ((bits & 1) != 0) return ServerBadgeKind.official;
+    return ServerBadgeKind.verified;
+  }
+  return null;
+}
+
+/// Official / Verified server badge shown next to server names (mirrors the
+/// legacy web client's `ServerBadge`).
+class ServerBadge extends StatelessWidget {
+  const ServerBadge({
+    super.key,
+    required this.flags,
+    this.size = 16,
+    this.color,
+  });
+
+  final dynamic flags;
+  final double size;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) {
+    final kind = serverBadgeKind(flags);
+    if (kind == null) return const SizedBox.shrink();
+    final isOfficial = kind == ServerBadgeKind.official;
+    return Tooltip(
+      message: tr(isOfficial ? 'Official Server' : 'Verified'),
+      child: Icon(
+        isOfficial ? Icons.verified : Icons.verified_outlined,
+        size: size,
+        color: color ?? context.cs.primary,
+      ),
+    );
+  }
 }

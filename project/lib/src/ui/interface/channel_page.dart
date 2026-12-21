@@ -1,27 +1,30 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
 import '../../api/permissions.dart';
+import '../../keybinds/keybinds.dart';
 import '../../push/push_service.dart';
 import '../../router.dart';
 import '../../state/settings_store.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../../voice/voice_manager.dart';
+import '../../voice/voice_utils.dart';
 import '../channel/channel_sidebars.dart';
 import '../channel/composer.dart';
 import '../channel/message_list.dart';
+import '../menus/server_menus.dart';
 import '../modals/channel_modals.dart';
 import '../settings/channel_settings.dart';
 import '../voice/voice_ui.dart';
 import '../widgets.dart';
 import 'home_page.dart' show PageHeader;
+import 'view_as_banner.dart';
 import '../../core/i18n.dart';
 
 const _memberSidebarKey = 'member_sidebar';
@@ -45,14 +48,17 @@ class ChannelPage extends StatelessWidget {
       });
       return const Center(child: CircularProgressIndicator());
     }
-    return _AgeGate(
-      enabled: channel['nsfw'] == true,
-      contentId: channelId,
-      contentName: '#${channel['name']}',
-      child: TextChannelView(
-        key: ValueKey('chan-$channelId'),
-        channel: channel,
-        messageId: messageId,
+    return RolePreviewChannelGate(
+      channel: channel,
+      child: _AgeGate(
+        enabled: channel['nsfw'] == true,
+        contentId: channelId,
+        contentName: '#${channel['name']}',
+        child: TextChannelView(
+          key: ValueKey('chan-$channelId'),
+          channel: channel,
+          messageId: messageId,
+        ),
       ),
     );
   }
@@ -72,6 +78,8 @@ class _TextChannelViewState extends State<TextChannelView> {
   _SidebarMode mode = _SidebarMode.members;
   String query = '';
   late final PushService _push;
+  KeybindDispatcher? _keybinds;
+  final List<VoidCallback> _unbindKeybinds = [];
 
   String get id => widget.channel['_id'] as String;
   String? get serverId => widget.channel['server'] as String?;
@@ -85,7 +93,56 @@ class _TextChannelViewState extends State<TextChannelView> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_keybinds != null) return;
+    try {
+      _keybinds = context.read<KeybindDispatcher>();
+    } on ProviderNotFoundException {
+      return;
+    }
+    final keybinds = _keybinds!;
+    void register(AppKeybindAction action, VoidCallback callback) {
+      _unbindKeybinds.add(
+        keybinds.listen(action, () {
+          if (!_canUseContextualKeybind()) return;
+          callback();
+        }),
+      );
+    }
+
+    register(AppKeybindAction.navigationChannelUp, () => _navChannel(-1));
+    register(AppKeybindAction.navigationChannelDown, () => _navChannel(1));
+    register(AppKeybindAction.navigationServerUp, () => _navServer(-1));
+    register(AppKeybindAction.navigationServerDown, () => _navServer(1));
+    register(AppKeybindAction.chatJumpEnd, _jumpToLatest);
+    register(AppKeybindAction.chatMarkServerAsRead, () {
+      final sid = serverId;
+      if (sid != null) markServerRead(context.read<ClientStore>(), sid);
+    });
+  }
+
+  bool _canUseContextualKeybind() {
+    if (!mounted) return false;
+    // Contextual Escape/navigation bindings must not fire through modals,
+    // menus, the quick switcher, or another route pushed above this channel.
+    return ModalRoute.of(context)?.isCurrent ?? true;
+  }
+
+  void _jumpToLatest() {
+    if (mode != _SidebarMode.members) {
+      setState(() => mode = _SidebarMode.members);
+      return;
+    }
+    _listCtl.jumpToBottom();
+  }
+
+  @override
   void dispose() {
+    for (final unbind in _unbindKeybinds) {
+      unbind();
+    }
+    _unbindKeybinds.clear();
     if (_push.activeChannel == id) _push.activeChannel = null;
     super.dispose();
   }
@@ -95,11 +152,10 @@ class _TextChannelViewState extends State<TextChannelView> {
   void _navChannel(int dir) {
     final sid = serverId;
     if (sid == null) return;
-    final list = context.read<ClientStore>().channelsOfServer(sid)
-        .where(
-          (c) =>
-              c['channel_type'] != 'VoiceChannel' && c['voice'] == null,
-        )
+    final list = context
+        .read<ClientStore>()
+        .channelsOfServer(sid)
+        .where((c) => c['channel_type'] != 'VoiceChannel' && c['voice'] == null)
         .toList();
     if (list.isEmpty) return;
     final i = list.indexWhere((c) => c['_id'] == id);
@@ -141,14 +197,20 @@ class _TextChannelViewState extends State<TextChannelView> {
       children: [
         if (showCard) VoiceCallCardSlot(channel: c),
         Expanded(
-          child: MessageList(
+          child: RolePreviewHistoryGate(
             channel: c,
-            highlightId: widget.messageId,
-            controller: _listCtl,
+            child: MessageList(
+              channel: c,
+              highlightId: widget.messageId,
+              controller: _listCtl,
+            ),
           ),
         ),
         CompositionInfoBar(channel: c),
-        MessageComposer(channel: c, onSent: _listCtl.jumpToBottom),
+        RolePreviewComposerLock(
+          channel: c,
+          child: MessageComposer(channel: c, onSent: _listCtl.jumpToBottom),
+        ),
       ],
     );
 
@@ -175,9 +237,12 @@ class _TextChannelViewState extends State<TextChannelView> {
                 ),
               ),
               Expanded(
-                child: mode == _SidebarMode.search
-                    ? SearchSidebar(channel: c, query: query)
-                    : SearchSidebar(channel: c, pinned: true),
+                child: RolePreviewHistoryGate(
+                  channel: c,
+                  child: mode == _SidebarMode.search
+                      ? SearchSidebar(channel: c, query: query)
+                      : SearchSidebar(channel: c, pinned: true),
+                ),
               ),
             ],
           ),
@@ -200,42 +265,21 @@ class _TextChannelViewState extends State<TextChannelView> {
             ],
           );
 
-    return CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.arrowDown, alt: true):
-            () => _navChannel(1),
-        const SingleActivator(LogicalKeyboardKey.arrowUp, alt: true):
-            () => _navChannel(-1),
-        const SingleActivator(
-          LogicalKeyboardKey.arrowDown,
-          alt: true,
-          control: true,
-        ): () => _navServer(1),
-        const SingleActivator(
-          LogicalKeyboardKey.arrowUp,
-          alt: true,
-          control: true,
-        ): () => _navServer(-1),
-        if (side)
-          const SingleActivator(LogicalKeyboardKey.escape): () =>
-              setState(() => mode = _SidebarMode.members),
-      },
-      child: Focus(
-        autofocus: false,
-        child: Column(
-          children: [
-            _ChannelHeader(
-              channel: c,
-              mode: mode,
-              query: query,
-              onMode: (m, {String q = ''}) => setState(() {
-                mode = m;
-                query = q;
-              }),
-            ),
-            Expanded(child: body),
-          ],
-        ),
+    return Focus(
+      autofocus: false,
+      child: Column(
+        children: [
+          _ChannelHeader(
+            channel: c,
+            mode: mode,
+            query: query,
+            onMode: (m, {String q = ''}) => setState(() {
+              mode = m;
+              query = q;
+            }),
+          ),
+          Expanded(child: body),
+        ],
       ),
     );
   }
@@ -272,7 +316,9 @@ class _ChannelHeader extends StatelessWidget {
     switch (type) {
       case 'TextChannel':
       case 'Group':
-        icon = const Icon(Icons.grid_3x3);
+        icon = type == 'TextChannel'
+            ? Icon(channelIcon(channel))
+            : const Icon(Icons.grid_3x3);
         title = InkWell(
           onTap: () => showChannelInfo(context, channel),
           child: Text(channel['name'] as String? ?? ''),
@@ -358,7 +404,9 @@ class _ChannelHeader extends StatelessWidget {
             tooltip: tr('Back'),
             onPressed: () => context.canPop()
                 ? context.pop()
-                : context.goPath(sid != null ? '/server/$sid' : '/app'),
+                : context.goPath(
+                    sid != null ? '/server/$sid' : '/conversations',
+                  ),
           )
         : null;
 
@@ -404,6 +452,10 @@ class _ChannelHeader extends StatelessWidget {
             tooltip: tr('View members'),
             icon: const Icon(Icons.group_outlined),
             onPressed: () {
+              if (sc != ScreenClass.desktop) {
+                showMemberListSheet(context, channel);
+                return;
+              }
               if (mode == _SidebarMode.members) {
                 settings.toggleSectionState(_memberSidebarKey, true);
               } else {
@@ -558,8 +610,9 @@ class _AgeGateState extends State<_AgeGate> {
             ),
           ),
         );
-        if (snap.connectionState != ConnectionState.done)
+        if (snap.connectionState != ConnectionState.done) {
           return const Center(child: CircularProgressIndicator());
+        }
         if (restricted) {
           return gate([
             Text(

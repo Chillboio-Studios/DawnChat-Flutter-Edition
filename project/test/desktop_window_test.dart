@@ -1,7 +1,7 @@
 import 'package:dawnchat/src/desktop/desktop_io.dart';
 import 'package:dawnchat/src/state/settings_store.dart';
 import 'package:dawnchat/src/ui/image_paste_region.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';

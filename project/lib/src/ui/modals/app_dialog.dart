@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../theme/tokens.dart';
 import '../widgets.dart';
@@ -114,7 +114,7 @@ class _AppDialogState extends State<_AppDialog> {
               : widget.content);
     return AlertDialog(
       backgroundColor: cs.surfaceContainerHigh,
-      shape: RoundedRectangleBorder(borderRadius: br(Radius_.xl)),
+      shape: RoundedRectangleBorder(borderRadius: br(Radii.xl)),
       title: Text(tr(widget.title)),
       titleTextStyle: Theme.of(context).textTheme.headlineSmall
           ?.copyWith(color: cs.onSurface),

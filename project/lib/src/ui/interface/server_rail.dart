@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'dart:ui' show PointerDeviceKind;
 
@@ -14,6 +14,8 @@ import '../../state/settings_store.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../../voice/voice_manager.dart';
+import '../../voice/voice_utils.dart';
+import '../menus/account_switcher.dart';
 import '../menus/context_menu.dart';
 import '../menus/server_menus.dart';
 import '../menus/user_menu.dart';
@@ -255,7 +257,9 @@ class _ServerRailState extends State<ServerRail> {
                 Positioned(
                   left: 0,
                   child: AnimatedContainer(
-                    duration: const Duration(milliseconds: 150),
+                    duration: settings.reduceMotion(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 150),
                     width: 4,
                     height: selected ? 32 : (hover ? 16 : (alert ? 8 : 0)),
                     decoration: BoxDecoration(
@@ -312,24 +316,30 @@ class _ServerRailState extends State<ServerRail> {
     Widget serverEntry(String serverId, {String? parent}) {
       final s = store.servers[serverId]!;
       final chs = store.channelsOfServer(serverId);
-      final muted = settings.isMuted('server', serverId);
-      final unread =
-          chs.any((c) => store.isUnread(c['_id'] as String)) && !muted;
+      final muted = store.isServerMuted(serverId);
+      final unread = chs.any((c) => store.isUnread(c['_id'] as String));
       final mentions = chs.fold<int>(
         0,
         (a, c) => a + store.mentionCount(c['_id'] as String),
       );
-      final voiceConnected = chs.any(
-        (c) => context.watch<VoiceManager>().channelId == c['_id'],
-      );
-      final voiceActive = chs.any(
-        (c) => (store.voiceStates[c['_id']]?.isNotEmpty ?? false),
-      );
+      final voice = context.watch<VoiceManager>();
+      final voiceConnected = chs.any((c) => voice.channelId == c['_id']);
+      var voiceStatus = serverVoiceStatus(chs, store.voiceStates);
+      if (voiceConnected) {
+        voiceStatus = strongestVoiceStatus(
+          voiceStatus,
+          participantVoiceStatus(
+            camera: voice.video,
+            screenshare: voice.screenshare,
+          ),
+        );
+      }
       final avatar = IconAvatar(
         url: store.api.fileUrl('icons', s['icon'] as Map?, width: 256),
         name: s['name'] as String? ?? '?',
         size: 42,
         square: false,
+        forceCircle: true,
       );
       final built = KeyedSubtree(
         key: _key(serverId),
@@ -376,7 +386,7 @@ class _ServerRailState extends State<ServerRail> {
           child: badge(
             avatar,
             count: mentions,
-            bottomRight: (voiceConnected || voiceActive)
+            bottomRight: voiceStatus != VoiceStatus.none
                 ? Positioned(
                     right: -3,
                     bottom: -3,
@@ -387,7 +397,7 @@ class _ServerRailState extends State<ServerRail> {
                         shape: BoxShape.circle,
                       ),
                       child: Icon(
-                        Icons.headset_mic,
+                        voiceStatusIcon(voiceStatus),
                         size: 12,
                         color: voiceConnected
                             ? cs.primary
@@ -435,6 +445,7 @@ class _ServerRailState extends State<ServerRail> {
                 name: store.servers[id]?['name'] as String? ?? '?',
                 size: size,
                 square: false,
+                forceCircle: true,
               ),
           ],
         ),
@@ -457,12 +468,28 @@ class _ServerRailState extends State<ServerRail> {
                 ),
       );
       final unread = e.servers.any(
-        (sid) =>
-            !settings.isMuted('server', sid) &&
-            store
-                .channelsOfServer(sid)
-                .any((c) => store.isUnread(c['_id'] as String)),
+        (sid) => store
+            .channelsOfServer(sid)
+            .any((c) => store.isUnread(c['_id'] as String)),
       );
+      final folderItems = [
+        if (unread) ...[
+          MenuItem.button(
+            tr('Mark folder as read'),
+            icon: Icons.mark_chat_read_outlined,
+            onTap: () {
+              // Match upstream: acknowledge every unread server in the folder.
+              // markServerRead no-ops for read/muted channels and ack() keeps
+              // local state when an individual request fails.
+              for (final sid in e.servers) {
+                markServerRead(store, sid);
+              }
+            },
+          ),
+          const MenuItem.divider(),
+        ],
+        ...folderMenu(context, f),
+      ];
       final holdsSelected = e.servers.contains(target.serverId);
       final colour = f.colour == null ? null : parseColour(f.colour!);
       final head = KeyedSubtree(
@@ -478,7 +505,7 @@ class _ServerRailState extends State<ServerRail> {
           onSecondary: (d) => showContextMenu(
             context,
             d.globalPosition,
-            folderMenu(context, f),
+            folderItems,
           ),
           child: badge(
             collapsed && e.servers.isNotEmpty
@@ -507,7 +534,7 @@ class _ServerRailState extends State<ServerRail> {
                 color: colour != null
                     ? _tint(f.colour!, .18)
                     : cs.onSurface.withValues(alpha: .1),
-                borderRadius: br(Radius_.lg),
+                borderRadius: br(Radii.lg),
               ),
         padding: collapsed
             ? EdgeInsets.zero
@@ -618,64 +645,66 @@ class _ServerRailState extends State<ServerRail> {
                     ),
                   ),
                 ),
-                for (final c in dms.take(9))
-                  entry(
-                    tooltip: store.channelName(c),
-                    onTap: () => context.goPath('/channel/${c['_id']}'),
-                    onSecondary: (d) {
-                      final other = ((c['recipients'] as List?) ?? const [])
-                          .cast<String>()
-                          .firstWhere(
-                            (r) => r != store.userId,
-                            orElse: () => '',
-                          );
-                      showContextMenu(
-                        context,
-                        d.globalPosition,
-                        c['channel_type'] == 'DirectMessage'
-                            ? userMenu(context, other, channel: c)
-                            : channelMenu(context, c),
-                      );
-                    },
-                    child: badge(
-                      c['channel_type'] == 'Group'
-                          ? IconAvatar(
-                              url: store.api.fileUrl(
-                                'icons',
-                                c['icon'] as Map?,
-                                width: 256,
+                if (settings.showUnreadConversations) ...[
+                  for (final c in dms.take(9))
+                    entry(
+                      tooltip: store.channelName(c),
+                      onTap: () => context.goPath('/channel/${c['_id']}'),
+                      onSecondary: (d) {
+                        final other = ((c['recipients'] as List?) ?? const [])
+                            .cast<String>()
+                            .firstWhere(
+                              (r) => r != store.userId,
+                              orElse: () => '',
+                            );
+                        showContextMenu(
+                          context,
+                          d.globalPosition,
+                          c['channel_type'] == 'DirectMessage'
+                              ? userMenu(context, other, channel: c)
+                              : channelMenu(context, c),
+                        );
+                      },
+                      child: badge(
+                        c['channel_type'] == 'Group'
+                            ? IconAvatar(
+                                url: store.api.fileUrl(
+                                  'icons',
+                                  c['icon'] as Map?,
+                                  width: 256,
+                                ),
+                                name: store.channelName(c),
+                                size: 42,
+                                square: false,
+                              )
+                            : UserAvatar(
+                                userId: ((c['recipients'] as List)
+                                    .cast<String>()
+                                    .firstWhere(
+                                      (r) => r != store.userId,
+                                      orElse: () => '',
+                                    )),
+                                size: 42,
                               ),
-                              name: store.channelName(c),
-                              size: 42,
-                              square: false,
-                            )
-                          : UserAvatar(
-                              userId: ((c['recipients'] as List)
-                                  .cast<String>()
-                                  .firstWhere(
-                                    (r) => r != store.userId,
-                                    orElse: () => '',
-                                  )),
-                              size: 42,
-                            ),
-                      count: store.mentionCount(c['_id'] as String),
-                      unread: true,
-                    ),
-                  ),
-                if (dms.length > 9)
-                  entry(
-                    onTap: () => context.goPath('/'),
-                    child: Container(
-                      width: 42,
-                      height: 42,
-                      decoration: BoxDecoration(
-                        color: cs.surfaceContainerHighest,
-                        shape: BoxShape.circle,
+                        count: store.mentionCount(c['_id'] as String),
+                        unread: true,
                       ),
-                      alignment: Alignment.center,
-                      child: Text('+${dms.length - 9}'),
                     ),
-                  ),
+                  if (dms.length > 9)
+                    entry(
+                      onTap: () => context.goPath('/'),
+                      child: Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: cs.surfaceContainerHighest,
+                          shape: BoxShape.circle,
+                        ),
+                        alignment: Alignment.center,
+                        child: Text('+${dms.length - 9}'),
+                      ),
+                    ),
+                ],
                 Container(
                   height: 1,
                   margin: const EdgeInsets.symmetric(
@@ -783,6 +812,12 @@ class _ServerRailState extends State<ServerRail> {
             ),
           ),
         ),
+      ),
+      const MenuItem.divider(),
+      MenuItem.button(
+        tr('Switch account'),
+        icon: Icons.switch_account_outlined,
+        onTap: () => showAccountSwitcher(context),
       ),
       const MenuItem.divider(),
       MenuItem.custom(

@@ -2,7 +2,7 @@ import 'dart:async';
 
 import 'package:app_links/app_links.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
@@ -11,13 +11,16 @@ import 'core/desktop_wrapper.dart';
 import 'core/i18n.dart';
 import 'core/image_cache.dart';
 import 'core/links.dart';
+import 'core/updater.dart';
 import 'desktop/desktop.dart';
 import 'push/push_service.dart';
 import 'router.dart';
 import 'state/settings_store.dart';
+import 'state/account_draft_store.dart';
 import 'state/draft_store.dart';
 import 'theme/app_theme.dart';
 import 'theme/tokens.dart';
+import 'ui/font_scale.dart';
 import 'ui/incoming_call_overlay.dart';
 import 'ui/widgets.dart';
 import 'voice/voice_manager.dart';
@@ -36,8 +39,12 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
   late final _sounds = SoundService(widget.settings);
   late final _voice = VoiceManager(widget.store, widget.settings, _sounds);
   late final _push = PushService(widget.store, widget.settings);
-  final _drafts = DraftStore();
+  late final _drafts = AccountDraftStore(widget.settings);
+  late final _updater = DesktopUpdater();
   StreamSubscription<Uri>? _linkSub;
+  StreamSubscription<Uri>? _forwardedLinkSub;
+  int? _lastClientGeneration;
+  bool _launchAccountIdentityHandled = false;
 
   /// True when running inside the legacy Electron desktop wrapper — those
   /// users get the "outdated" screen instead of the app.
@@ -48,9 +55,13 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     widget.settings.addListener(_syncLanguage);
+    _lastClientGeneration = widget.store.clientGeneration;
+    widget.store.addListener(_handleClientLifecycleChange);
     widget.store.init();
     _push.sounds = _sounds;
+    _push.voice = _voice;
     _push.init();
+    _updater.startBackgroundChecks();
     _listenForLinks();
   }
 
@@ -58,13 +69,19 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
   /// Cold-start links are delivered by the engine as the initial route.
   void _listenForLinks() {
     if (kIsWeb) return;
-    _linkSub = AppLinks().uriLinkStream.listen((uri) {
+    void route(Uri uri) {
       var path = uri.path;
       if (path.isEmpty) path = '/';
       final target = '$path${uri.hasQuery ? '?${uri.query}' : ''}';
       // Only in-app paths; external URLs are ignored.
       if (target.startsWith('/')) _router.go(target);
-    });
+    }
+
+    _linkSub = AppLinks().uriLinkStream.listen(route);
+    // Desktop single-instance forwarding: a second process launched through
+    // a deep link hands its argv to the primary instance, which re-emits any
+    // link-looking arguments here.
+    _forwardedLinkSub = DesktopIntegration.forwardedLinks.stream.listen(route);
   }
 
   @override
@@ -84,9 +101,68 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
     PaintingBinding.instance.imageCache.clear();
   }
 
+  void _handleClientLifecycleChange() {
+    _switchToNotificationAccountIfNeeded();
+    final generation = widget.store.clientGeneration;
+    if (generation == _lastClientGeneration) return;
+    _lastClientGeneration = generation;
+    // LiveKit participants and DM call state are bound to the account/session
+    // that created them. The client store cannot know about these runtime
+    // services, so the app root drops them whenever the client is torn down.
+    if (_voice.inCall) unawaited(_voice.disconnect(playSound: false));
+    _push.clearIncomingCall(playStop: false);
+  }
+
+  /// Web push payloads do not identify their recipient account. The account-
+  /// scoped service worker therefore opens the target URL with
+  /// `#uid=<user>&host=<hostKey>`. Consume that marker once the initial auth
+  /// restore has completed; doing it earlier would race the normal init path.
+  void _switchToNotificationAccountIfNeeded() {
+    if (_launchAccountIdentityHandled ||
+        widget.store.authState == AuthState.unknown) {
+      return;
+    }
+    _launchAccountIdentityHandled = true;
+
+    final fragment = Uri.base.fragment;
+    if (fragment.isEmpty) return;
+    String? userId;
+    String? hostKey;
+    for (final part in fragment.split('&')) {
+      if (part.startsWith('uid=')) {
+        userId = Uri.decodeComponent(part.substring(4));
+      } else if (part.startsWith('host=')) {
+        hostKey = Uri.decodeComponent(part.substring(5));
+      }
+    }
+    if (userId == null || userId.isEmpty) return;
+
+    final targetHost =
+        hostKey == null ||
+            hostKey == AccountStorageKeys.defaultHostKey ||
+            hostKey == dawnchatHost
+        ? null
+        : hostKey;
+    final target = widget.settings.sessionFor(targetHost, userId);
+    if (target == null) return;
+    final activeOnTarget = widget.settings.activeSessionFor(targetHost);
+    if (widget.store.host == targetHost &&
+        activeOnTarget?.userId == userId) {
+      return;
+    }
+
+    unawaited(
+      widget.store.switchToAccount(targetHost, userId).catchError((Object e) {
+        debugPrint('Could not switch to notification account: $e');
+      }),
+    );
+  }
+
   @override
   void dispose() {
     _linkSub?.cancel();
+    _forwardedLinkSub?.cancel();
+    widget.store.removeListener(_handleClientLifecycleChange);
     widget.settings.removeListener(_syncLanguage);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -105,7 +181,8 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
         Provider.value(value: _sounds),
         ChangeNotifierProvider.value(value: _voice),
         ChangeNotifierProvider.value(value: _push),
-        ChangeNotifierProvider.value(value: _drafts),
+        ChangeNotifierProvider<DraftStore>.value(value: _drafts),
+        ChangeNotifierProvider<DesktopUpdater>.value(value: _updater),
       ],
       child: Consumer<SettingsStore>(
         builder: (context, s, _) {
@@ -147,7 +224,9 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
                     child: Titlebar(
                       child: Stack(
                         children: [
-                          child ?? const SizedBox.shrink(),
+                          FontScale(
+                            child: child ?? const SizedBox.shrink(),
+                          ),
                           IncomingCallOverlay(router: _router),
                         ],
                       ),

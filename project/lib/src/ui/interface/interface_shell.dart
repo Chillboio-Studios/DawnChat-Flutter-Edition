@@ -1,14 +1,16 @@
 import 'dart:async';
 import 'dart:io' show exit;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
+import '../../keybinds/keybinds.dart';
 import '../../router.dart';
 import '../../state/settings_store.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
+import '../../share/share_target.dart';
 import '../../voice/voice_manager.dart';
 import '../voice/voice_ui.dart';
 import '../widgets.dart';
@@ -16,6 +18,7 @@ import 'server_rail.dart';
 import 'sidebars.dart';
 import '../../core/i18n.dart';
 import '../modals/app_dialog.dart';
+import '../quick_switcher.dart';
 import '../settings/settings_pages.dart';
 import '../../updater/desktop_updater.dart';
 
@@ -60,10 +63,13 @@ class InterfaceShell extends StatefulWidget {
 
 class _InterfaceShellState extends State<InterfaceShell> {
   final _scaffold = GlobalKey<ScaffoldState>();
+  final _quickSwitcher = QuickSwitcherController();
   late final VoiceManager _voice;
   late final ClientStore _store;
   late final SoundService _sounds;
+  late final KeybindDispatcher _keybinds;
   StreamSubscription<Json>? _eventsSub;
+  bool _quickSwitcherOpen = false;
 
   /// Channel currently ringing (incoming or outgoing), if any.
   String? _ringingChannel;
@@ -78,7 +84,17 @@ class _InterfaceShellState extends State<InterfaceShell> {
     _sounds = context.read<SoundService>();
     _store.dmCall.addListener(_onCallUpdate);
     _eventsSub = _store.events.listen(_onStoreEvent);
+    _keybinds = KeybindDispatcher(context.read<SettingsStore>());
+    _keybinds.listen(AppKeybindAction.quickSwitch, () {
+      if (_store.authState == AuthState.loggedIn && _store.ready) {
+        _toggleQuickSwitcher();
+      }
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      recordQuickSwitchChannel(
+        _store.settings,
+        _channelIdFromLocation(widget.location),
+      );
       _checkChangelog();
       _checkUpdate();
     });
@@ -198,10 +214,30 @@ class _InterfaceShellState extends State<InterfaceShell> {
 
   @override
   void dispose() {
+    _keybinds.dispose();
     _voice.lastError.removeListener(_onVoiceError);
     _store.dmCall.removeListener(_onCallUpdate);
     _eventsSub?.cancel();
     super.dispose();
+  }
+
+  String? _channelIdFromLocation(String location) =>
+      RegExp(r'(?:^|/)channel/([^/]+)').firstMatch(relPath(location))?.group(1);
+
+  void _toggleQuickSwitcher() {
+    if (_quickSwitcherOpen) {
+      _quickSwitcher.close();
+    } else {
+      _openQuickSwitcher();
+    }
+  }
+
+  void _openQuickSwitcher() {
+    if (_quickSwitcherOpen || !mounted) return;
+    _quickSwitcherOpen = true;
+    showQuickSwitcher(context, controller: _quickSwitcher).whenComplete(() {
+      _quickSwitcherOpen = false;
+    });
   }
 
   void _stopRing() {
@@ -353,9 +389,9 @@ class _InterfaceShellState extends State<InterfaceShell> {
     super.didUpdateWidget(old);
     if (old.location != widget.location) {
       _trackPath();
-      // On phones the drawer stays open while the user browses a server's
-      // channel list; it closes once a channel or another destination is
-      // chosen.
+      // On phone/tablet the drawer stays open while the user browses a
+      // server's channel list; it closes once a channel or another
+      // destination is chosen.
       final target = NavTarget.parse(widget.location, _store);
       if (target.channelId != null || target.serverId == null) {
         _scaffold.currentState?.closeDrawer();
@@ -370,9 +406,42 @@ class _InterfaceShellState extends State<InterfaceShell> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       s.lastActivePath = rel;
+      recordQuickSwitchChannel(s, _channelIdFromLocation(rel));
       final m = RegExp(r'^/server/([^/]+)').firstMatch(rel);
       if (m != null) s.setRaw('layout.server.${m.group(1)}', rel);
       if (rel.startsWith('/discover')) s.setRaw('layout.discover', rel);
+    });
+  }
+
+  /// Whether the Android-style primary navigation should remain visible.
+  /// Channel composition hides it, matching the mobile upstream where chat is
+  /// pushed above the tabbed main screen.
+  bool _showPhoneTabs(String path, NavTarget target) {
+    if (target.channelId != null) return false;
+    if (target.serverId != null) return true;
+    return path == '/' ||
+        path == '/app' ||
+        path.startsWith('/communities') ||
+        path.startsWith('/conversations') ||
+        path.startsWith('/friends') ||
+        path.startsWith('/drafts');
+  }
+
+  int _phoneTabIndex(String path, NavTarget target) {
+    if (path.startsWith('/communities') || target.serverId != null) return 0;
+    if (path.startsWith('/conversations') ||
+        path.startsWith('/friends') ||
+        path.startsWith('/drafts')) {
+      return 1;
+    }
+    return 2;
+  }
+
+  void _openPhoneTab(int index) {
+    context.goPath(switch (index) {
+      0 => '/communities',
+      1 => '/conversations',
+      _ => '/app',
     });
   }
 
@@ -396,9 +465,15 @@ class _InterfaceShellState extends State<InterfaceShell> {
     final disconnected = store.connection != LinkState.connected;
     final sidebar = SidebarPanel(target: target);
     final rail = ServerRail(target: target);
-    final content = VoiceOverlay(
-      currentChannelId: target.channelId,
-      child: widget.child,
+    final content = Provider<KeybindDispatcher>.value(
+      value: _keybinds,
+      child: ShareTargetReceiver(
+        location: widget.location,
+        child: VoiceOverlay(
+          currentChannelId: target.channelId,
+          child: widget.child,
+        ),
+      ),
     );
 
     // Policy change review — port of the web client's `PolicyChangeModal`.
@@ -411,25 +486,112 @@ class _InterfaceShellState extends State<InterfaceShell> {
       });
     }
 
-    if (sc == ScreenClass.phone) {
+    if (sc != ScreenClass.desktop) {
+      final isPhone = sc == ScreenClass.phone;
+      final path = relPath(widget.location);
+      final showTabs = isPhone && _showPhoneTabs(path, target);
       return Scaffold(
         key: _scaffold,
         backgroundColor: cs.surfaceContainerHigh,
         drawer: Drawer(
-          width: size.width * 0.92,
+          // Android's modal drawer sheet caps out at 360dp. Phones need the
+          // extra width fraction so the rail plus channel list remain usable
+          // on narrow screens; tablets use the standard drawer width.
+          width: isPhone ? size.width * 0.92 : 360,
           backgroundColor: cs.surfaceContainerHigh,
           child: SafeArea(
             child: Row(
               children: [
                 rail,
-                Expanded(child: sidebar),
+                Expanded(
+                  child: Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          Gap.md,
+                          Gap.md,
+                          Gap.md,
+                          0,
+                        ),
+                        child: Material(
+                          color: cs.surfaceContainerHighest,
+                          borderRadius: br(Radii.xxl),
+                          child: InkWell(
+                            borderRadius: br(Radii.xxl),
+                            onTap: () {
+                              _scaffold.currentState?.closeDrawer();
+                              _openQuickSwitcher();
+                            },
+                            child: SizedBox(
+                              height: 44,
+                              child: Row(
+                                children: [
+                                  const SizedBox(width: Gap.l),
+                                  Icon(
+                                    Icons.search,
+                                    size: 20,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                  const SizedBox(width: Gap.l),
+                                  Expanded(
+                                    child: Text(
+                                      tr('Where would you like to go?'),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: cs.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: Gap.l),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      Expanded(child: sidebar),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
         ),
         drawerEnableOpenDragGesture: true,
+        bottomNavigationBar: showTabs
+            ? NavigationBar(
+                selectedIndex: _phoneTabIndex(path, target),
+                onDestinationSelected: _openPhoneTab,
+                destinations: [
+                  NavigationDestination(
+                    icon: const Icon(Icons.groups_outlined),
+                    selectedIcon: const Icon(Icons.groups),
+                    label: tr('Communities'),
+                  ),
+                  NavigationDestination(
+                    icon: const Icon(Icons.chat_bubble_outline),
+                    selectedIcon: const Icon(Icons.chat_bubble),
+                    label: tr('Conversations'),
+                  ),
+                  NavigationDestination(
+                    icon: const Icon(Icons.home_outlined),
+                    selectedIcon: const Icon(Icons.home),
+                    label: tr('Overview'),
+                  ),
+                ],
+              )
+            : null,
+        floatingActionButton: isPhone && target.channelId == null
+            ? FloatingActionButton.small(
+                heroTag: 'quick-switcher',
+                tooltip: tr('Quick switch'),
+                onPressed: _openQuickSwitcher,
+                child: const Icon(Icons.search),
+              )
+            : null,
         body: SafeArea(
-          child: _PhoneContent(scaffold: _scaffold, child: content),
+          child: _DrawerContent(scaffold: _scaffold, child: content),
         ),
       );
     }
@@ -469,7 +631,7 @@ class _InterfaceShellState extends State<InterfaceShell> {
                       decoration: BoxDecoration(
                         color: cs.surfaceContainerLow,
                         borderRadius: const BorderRadius.horizontal(
-                          left: Radius.circular(Radius_.lg),
+                          left: Radius.circular(Radii.lg),
                         ),
                       ),
                       clipBehavior: Clip.antiAlias,
@@ -486,8 +648,8 @@ class _InterfaceShellState extends State<InterfaceShell> {
   }
 }
 
-class _PhoneContent extends StatelessWidget {
-  const _PhoneContent({required this.scaffold, required this.child});
+class _DrawerContent extends StatelessWidget {
+  const _DrawerContent({required this.scaffold, required this.child});
   final GlobalKey<ScaffoldState> scaffold;
   final Widget child;
 

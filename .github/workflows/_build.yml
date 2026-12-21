@@ -17,7 +17,11 @@ on:
 env:
   # 3.50 is the first stable built and tested against the Xcode 27 / iOS 27 SDKs
   # (required by App Store Connect from April 2027, ITMS-90725).
-  FLUTTER_VERSION: "3.50.0"
+  # 3.50.3 includes critical Linux desktop rendering fixes:
+  # - flutter/195885: bottom-left quarter viewport shift on NVIDIA / non-blit GPUs
+  # - flutter/196529: Linux rendering lockups & performance
+  # - flutter/196476: Wayland display scaling partial-window rendering
+  FLUTTER_VERSION: "3.50.3"
   # GHCR requires a lowercase repository path — do NOT use
   # ${{ github.repository }} here (it preserves casing).
   IMAGE_NAME: ghcr.io/chillboio-studios/dawnchat-flutter-edition
@@ -161,6 +165,16 @@ jobs:
     runs-on: xcode-27
     steps:
       - uses: actions/checkout@v4
+      - name: Verify Xcode 27+ and iOS 27+ SDK (ITMS-90725)
+        run: |
+          xcodebuild -version
+          SDK_VER=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "iOS SDK version: $SDK_VER"
+          SDK_MAJOR="${SDK_VER%%.*}"
+          if [ -z "$SDK_MAJOR" ] || [ "$SDK_MAJOR" -lt 27 ]; then
+            echo "::error::Expected iOS 27+ SDK (ITMS-90725), found $SDK_VER"
+            exit 1
+          fi
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: ${{ env.FLUTTER_VERSION }}
@@ -580,21 +594,34 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # go-rewrite branch variant: image tags are keyed off the branch name.
+      # Pushes to go-rewrite publish ONLY `.../web:go-rewrite` and
+      # `.../web:sha-<sha7>` — the `latest`/`bleeding-edge`/timestamp tags are
+      # unreachable from this branch, so a branch build can never overwrite
+      # the prod/beta image tags. The go-rewrite image also lives at the
+      # separate `/web` package path for full isolation.
       - name: Compute image tags
         id: meta
         run: |
           {
-            echo 'tags<<EOF'
-            echo "${{ env.IMAGE_NAME }}:sha-${GITHUB_SHA:0:7}"
-            if [ -n "${{ inputs.version }}" ]; then
-              echo "${{ env.IMAGE_NAME }}:${{ inputs.version }}"
-              echo "${{ env.IMAGE_NAME }}:latest"
+            IMAGE="${{ env.IMAGE_NAME }}"
+            if [ "${{ github.ref_name }}" = "go-rewrite" ]; then
+              IMAGE="${IMAGE}/web"
             fi
-            if [ "${{ inputs.edge }}" = "true" ]; then
-              echo "${{ env.IMAGE_NAME }}:bleeding-edge"
+            echo 'tags<<EOF'
+            echo "${IMAGE}:sha-${GITHUB_SHA:0:7}"
+            if [ -n "${{ inputs.version }}" ]; then
+              echo "${IMAGE}:${{ inputs.version }}"
+              echo "${IMAGE}:latest"
+            fi
+            if [ "${{ inputs.edge }}" = "true" ] && [ "${{ github.ref_name }}" = "bleeding" ]; then
+              echo "${IMAGE}:bleeding-edge"
+            fi
+            if [ "${{ github.ref_name }}" = "go-rewrite" ]; then
+              echo "${IMAGE}:go-rewrite"
             fi
             if [ "${{ github.event_name }}" = "pull_request" ]; then
-              echo "${{ env.IMAGE_NAME }}:pr-${{ github.event.pull_request.number }}"
+              echo "${IMAGE}:pr-${{ github.event.pull_request.number }}"
             fi
             echo 'EOF'
             echo 'labels<<EOF'
@@ -661,7 +688,9 @@ jobs:
 
   edge-release:
     name: Edge Prerelease
-    if: inputs.edge
+    # Bleeding only: go-rewrite branch builds must not pollute the edge
+    # prerelease channel with releases pointing at go-rewrite commits.
+    if: inputs.edge && github.ref_name == 'bleeding'
     needs: [android, ios, macos, windows, linux, web]
     runs-on: ubuntu-latest
     permissions:

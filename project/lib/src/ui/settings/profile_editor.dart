@@ -1,10 +1,11 @@
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
 import '../../core/i18n.dart';
+import '../../state/settings_store.dart';
 import '../../theme/tokens.dart';
 import '../image_cropper.dart';
 import '../modals/member_modals.dart';
@@ -148,8 +149,9 @@ class _ProfilePageState extends State<ProfilePage> {
       }
       if (profile.isNotEmpty) body['profile'] = profile;
       if (remove.isNotEmpty) body['remove'] = remove;
-      if (body.isNotEmpty)
+      if (body.isNotEmpty) {
         await _store.api.patch('/users/${widget.userId ?? '@me'}', body);
+      }
       await _store.fetchUser(_userId);
       _resetFromUser();
       await _loadProfile();
@@ -216,24 +218,23 @@ class _ProfilePageState extends State<ProfilePage> {
             _ImageField(
               title: tr('Avatar'),
               hint: tr('Square'),
-              preview: ClipOval(
-                child: SizedBox.square(
-                  dimension: 48,
-                  child: _newAvatar != null
-                      ? Image.memory(_newAvatar!.bytes, fit: BoxFit.cover)
-                      : (hasAvatar
-                            ? NetImage(
-                                _store.avatarUrl(_userId, size: 96) ?? '',
-                                fit: BoxFit.cover,
-                              )
-                            : ColoredBox(
-                                color: cs.surfaceContainerHighest,
-                                child: Icon(
-                                  Icons.person,
-                                  color: cs.onSurfaceVariant,
-                                ),
-                              )),
-                ),
+              preview: avatarRadiusClip(
+                context,
+                48,
+                _newAvatar != null
+                    ? Image.memory(_newAvatar!.bytes, fit: BoxFit.cover)
+                    : (hasAvatar
+                          ? NetImage(
+                              _store.avatarUrl(_userId, size: 96) ?? '',
+                              fit: BoxFit.cover,
+                            )
+                          : ColoredBox(
+                              color: cs.surfaceContainerHighest,
+                              child: Icon(
+                                Icons.person,
+                                color: cs.onSurfaceVariant,
+                              ),
+                            )),
               ),
               hasImage: hasAvatar,
               onUpload: () async {
@@ -254,7 +255,7 @@ class _ProfilePageState extends State<ProfilePage> {
               title: tr('Banner'),
               hint: '232 : 100',
               preview: ClipRRect(
-                borderRadius: br(Radius_.sm),
+                borderRadius: br(Radii.sm),
                 child: SizedBox(
                   width: 112,
                   height: 48,
@@ -326,8 +327,10 @@ class _ProfilePageState extends State<ProfilePage> {
                 alignLabelWithHint: true,
               ),
             ),
-            Row(
+            Wrap(
               spacing: Gap.md,
+              runSpacing: Gap.sm,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 TextButton(
                   onPressed: _dirty && !_busy ? _reset : null,
@@ -384,7 +387,7 @@ class _Preview extends StatelessWidget {
             fit: BoxFit.cover,
           );
     return ClipRRect(
-      borderRadius: br(Radius_.xl),
+      borderRadius: br(Radii.xl),
       child: Container(
         height: 144,
         color: cs.primaryContainer,
@@ -411,9 +414,7 @@ class _Preview extends StatelessWidget {
                 child: Row(
                   spacing: Gap.lg,
                   children: [
-                    ClipOval(
-                      child: SizedBox.square(dimension: 64, child: avatar),
-                    ),
+                    avatarRadiusClip(context, 64, avatar),
                     Expanded(
                       child: DefaultTextStyle.merge(
                         style: const TextStyle(
@@ -476,38 +477,66 @@ class _ImageField extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = context.cs;
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+        Text(
+          hint,
+          style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+        ),
+      ],
+    );
+    final actions = [
+      if (hasImage)
+        TextButton(onPressed: onRemove, child: Text(tr('Remove'))),
+      FilledButton.tonal(
+        onPressed: onUpload,
+        child: Text(tr('Upload Files')),
+      ),
+    ];
     return Container(
+      width: double.infinity,
       padding: const EdgeInsets.all(Gap.l),
       decoration: BoxDecoration(
         color: cs.surfaceContainerHigh,
-        borderRadius: br(Radius_.lg),
+        borderRadius: br(Radii.lg),
       ),
-      child: Row(
-        spacing: Gap.l,
-        children: [
-          preview,
-          Expanded(
-            child: Column(
+      child: LayoutBuilder(
+        builder: (context, box) {
+          if (box.maxWidth < 460) {
+            return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: Gap.md,
               children: [
-                Text(
-                  title,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
+                Row(
+                  spacing: Gap.l,
+                  children: [
+                    preview,
+                    Expanded(child: info),
+                  ],
                 ),
-                Text(
-                  hint,
-                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                Wrap(
+                  spacing: Gap.sm,
+                  runSpacing: Gap.sm,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: actions,
                 ),
               ],
-            ),
-          ),
-          if (hasImage)
-            TextButton(onPressed: onRemove, child: Text(tr('Remove'))),
-          FilledButton.tonal(
-            onPressed: onUpload,
-            child: Text(tr('Upload Files')),
-          ),
-        ],
+            );
+          }
+          return Row(
+            spacing: Gap.l,
+            children: [
+              preview,
+              Expanded(child: info),
+              ...actions,
+            ],
+          );
+        },
       ),
     );
   }
@@ -542,7 +571,9 @@ class _IdentityListState extends State<_IdentityList> {
           onTap: () => setState(() => _open = !_open),
         ),
         AnimatedSize(
-          duration: const Duration(milliseconds: 200),
+          duration: context.read<SettingsStore>().reduceMotion(context)
+              ? Duration.zero
+              : const Duration(milliseconds: 200),
           curve: Curves.easeOutCubic,
           alignment: Alignment.topCenter,
           child: !_open

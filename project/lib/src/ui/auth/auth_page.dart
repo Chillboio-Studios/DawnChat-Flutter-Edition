@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
@@ -497,8 +497,18 @@ class _FlowBubbleState extends State<FlowBubble>
     duration: const Duration(milliseconds: 600000),
   )..repeat();
   double _moodStart = 0;
+  bool _reduced = false;
 
   double get _now => _c.value * _loopMs;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Reduced motion freezes the perpetual float/typing/spin loops — the
+    // dots hold their static end-state instead of cycling forever.
+    _reduced = context.read<SettingsStore>().reduceMotion(context);
+    if (_reduced && _c.isAnimating) _c.stop();
+  }
 
   @override
   void didUpdateWidget(FlowBubble old) {
@@ -518,6 +528,16 @@ class _FlowBubbleState extends State<FlowBubble>
     BubbleMood mood,
     double now,
   ) {
+    if (_reduced) {
+      return switch (mood) {
+        BubbleMood.success => (
+          offset: Offset((1 - i) * _spacing, 0),
+          opacity: 0,
+          scale: 1,
+        ),
+        _ => (offset: Offset.zero, opacity: 1, scale: 1),
+      };
+    }
     double phase(double period, double stagger) =>
         ((((now - i * stagger) % period) + period) % period) / period;
     final entry = ((now - (80 + i * 120)) / 420).clamp(0.0, 1.0);
@@ -569,14 +589,16 @@ class _FlowBubbleState extends State<FlowBubble>
       builder: (_, _) {
         final now = _now;
         var shake = 0.0;
-        if (mood == BubbleMood.error) {
+        if (mood == BubbleMood.error && !_reduced) {
           final u = ((now - _moodStart) / 450).clamp(0.0, 1.0);
           shake = 6 * math.sin(2 * math.pi * 3 * u) * (1 - u);
         }
         return Transform.translate(
           offset: Offset(shake, 0),
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 240),
+            duration: _reduced
+                ? Duration.zero
+                : const Duration(milliseconds: 240),
             width: 62,
             height: 50,
             margin: const EdgeInsets.only(bottom: 24),

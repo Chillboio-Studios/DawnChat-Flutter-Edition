@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../net_image.dart';
 
@@ -6,11 +6,13 @@ import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
 import '../../api/permissions.dart';
+import '../../core/timeout_tracker.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../menus/context_menu.dart';
 import '../menus/user_menu.dart';
 import '../messaging/message_tile.dart';
+import '../profile/hover_user_card.dart';
 import '../../router.dart';
 import '../widgets.dart';
 import '../../core/i18n.dart';
@@ -31,8 +33,13 @@ String userStatusText(ClientStore store, String userId) {
 
 /// Right sidebar listing a server's or group's members.
 class MemberSidebar extends StatefulWidget {
-  const MemberSidebar({super.key, required this.channel});
+  const MemberSidebar({
+    super.key,
+    required this.channel,
+    this.width = Layout.channelSidebarWidth,
+  });
   final Json channel;
+  final double width;
 
   @override
   State<MemberSidebar> createState() => _MemberSidebarState();
@@ -134,7 +141,7 @@ class _MemberSidebarState extends State<MemberSidebar> {
             member: m,
             userId: userId,
           );
-          if ((p & Perm.viewChannel) != Perm.viewChannel) continue;
+          if (!p.contains(Perm.viewChannel)) continue;
         }
         final name = (m['nickname'] as String?) ?? store.displayName(userId);
         if (store.user(userId)?['online'] != true) {
@@ -189,7 +196,7 @@ class _MemberSidebarState extends State<MemberSidebar> {
                 children: [
                   if (s.$3 != null)
                     ClipRRect(
-                      borderRadius: br(Radius_.sm),
+                      borderRadius: br(Radii.sm),
                       child: NetImage(
                         s.$3!,
                         width: 16,
@@ -219,7 +226,7 @@ class _MemberSidebarState extends State<MemberSidebar> {
     }
 
     return SizedBox(
-      width: Layout.channelSidebarWidth,
+      width: widget.width,
       child: Padding(
         padding: const EdgeInsets.only(right: Gap.md),
         child: ListView(
@@ -242,6 +249,40 @@ class _MemberSidebarState extends State<MemberSidebar> {
   }
 }
 
+/// Phone/tablet presentation of the member list, matching Android's
+/// MemberListSheet: tapping opens the user card and long-pressing a row keeps
+/// the existing member context actions.
+Future<void> showMemberListSheet(BuildContext context, Json channel) {
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    isScrollControlled: true,
+    builder: (sheetContext) => SafeArea(
+      child: SizedBox(
+        height: MediaQuery.sizeOf(sheetContext).height * .78,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(Gap.xl, 0, Gap.xl, Gap.md),
+              child: Text(
+                tr('Members'),
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+              ),
+            ),
+            Expanded(
+              child: MemberSidebar(
+                channel: channel,
+                width: double.infinity,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
 class _Dot extends StatelessWidget {
   const _Dot();
   @override
@@ -255,7 +296,7 @@ class _Dot extends StatelessWidget {
   );
 }
 
-class MemberRow extends StatelessWidget {
+class MemberRow extends StatefulWidget {
   const MemberRow({
     super.key,
     required this.userId,
@@ -268,19 +309,32 @@ class MemberRow extends StatelessWidget {
   final Json? group;
 
   @override
+  State<MemberRow> createState() => _MemberRowState();
+}
+
+class _MemberRowState extends State<MemberRow> {
+  late final _timeoutTracker = TimeoutTracker(() {
+    if (mounted) setState(() {});
+  });
+
+  @override
+  void dispose() {
+    _timeoutTracker.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final store = context.watch<ClientStore>();
     final cs = context.cs;
+    final userId = widget.userId;
+    final serverId = widget.serverId;
     final online = store.user(userId)?['online'] == true;
     final member = serverId == null ? null : store.members[serverId]?[userId];
     final timeout = member?['timeout'] as String?;
-    final timedOut =
-        timeout != null &&
-        (DateTime.tryParse(timeout)?.isAfter(DateTime.now()) ?? false);
+    final timedOut = _timeoutTracker.isActive(timeout);
     final canModerate =
-        serverId != null &&
-        channelId != null &&
-        store.can(channelId!, Perm.timeoutMembers);
+        serverId != null && store.canInServer(serverId, Perm.timeoutMembers);
     final status = userStatusText(store, userId);
     final colour = store.roleColour(userId, serverId);
     final name = store.displayName(userId, server: serverId);
@@ -297,35 +351,40 @@ class MemberRow extends StatelessWidget {
         d.globalPosition,
         userMenu(context, userId, serverId: serverId),
       ),
-      child: MenuButton(
-        height: 42,
-        muted: !online,
-        active: online,
-        onTap: card,
-        leading: Opacity(
-          opacity: timedOut && canModerate ? .5 : 1,
-          child: UserAvatar(userId: userId, size: 32, showStatus: true),
-        ),
-        title: Row(
-          spacing: 4,
-          children: [
-            Flexible(
-              child: Text(
-                name,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontWeight: FontWeight.w600, color: colour),
+      child: HoverUserCard(
+        userId: userId,
+        serverId: serverId,
+        child: MenuButton(
+          height: 42,
+          muted: !online,
+          active: online,
+          onTap: card,
+          leading: Opacity(
+            opacity: timedOut && canModerate ? .5 : 1,
+            child: UserAvatar(userId: userId, size: 32, showStatus: true),
+          ),
+          title: Row(
+            spacing: 4,
+            children: [
+              Flexible(
+                child: Text(
+                  name,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontWeight: FontWeight.w600, color: colour),
+                ),
               ),
-            ),
-            if (timedOut && canModerate)
-              Tooltip(
-                message: 'Timed out until ${DateTime.parse(timeout).toLocal()}',
-                child: Icon(Icons.timer_off, size: 14, color: cs.outline),
-              ),
-          ],
-        ),
-        subtitle: Tooltip(
-          message: status,
-          child: Text(status, maxLines: 1, overflow: TextOverflow.ellipsis),
+              if (timedOut && canModerate)
+                Tooltip(
+                  message:
+                      'Timed out until ${DateTime.parse(timeout!).toLocal()}',
+                  child: Icon(Icons.timer_off, size: 14, color: cs.outline),
+                ),
+            ],
+          ),
+          subtitle: Tooltip(
+            message: status,
+            child: Text(status, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ),
         ),
       ),
     );
@@ -388,23 +447,26 @@ class _SearchSidebarState extends State<SearchSidebar> {
           child: FutureBuilder<List<Json>>(
             future: _future,
             builder: (c, snap) {
-              if (snap.connectionState != ConnectionState.done)
+              if (snap.connectionState != ConnectionState.done) {
                 return const Center(child: CircularProgressIndicator());
-              if (snap.hasError)
+              }
+              if (snap.hasError) {
                 return Center(
                   child: Text(
                     errorText(snap.error!),
                     style: TextStyle(color: cs.error),
                   ),
                 );
+              }
               final msgs = snap.data ?? const [];
-              if (msgs.isEmpty)
+              if (msgs.isEmpty) {
                 return Center(
                   child: Text(
                     widget.pinned ? 'No pinned messages' : 'No results',
                     style: TextStyle(color: cs.outline),
                   ),
                 );
+              }
               return ListView(
                 children: [
                   for (final m in msgs)

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
@@ -143,7 +143,8 @@ List<MenuItem> userMenu(
         ? (store.canInServer(sid, Perm.changeNickname) ||
               store.canInServer(sid, Perm.changeAvatar))
         : ((store.canInServer(sid, Perm.manageNicknames) ||
-                  store.canInServer(sid, Perm.removeAvatars)) &&
+                  (store.canInServer(sid, Perm.removeAvatars) &&
+                      member['avatar'] != null)) &&
               store.inferiorToMe(sid, userId));
   }
 
@@ -154,7 +155,7 @@ List<MenuItem> userMenu(
             store.inferiorToMe(sid, userId));
   }
 
-  bool moderate(BigInt perm) =>
+  bool moderate(String perm) =>
       !self &&
       member != null &&
       sid != null &&
@@ -174,9 +175,7 @@ List<MenuItem> userMenu(
   final voiceChannels = sid == null
       ? const <Json>[]
       : store.channels.values
-            .where(
-              (c) => c['server'] == sid && c['channel_type'] == 'VoiceChannel',
-            )
+            .where((c) => c['server'] == sid && c['voice'] != null)
             .toList();
   final canBanNonMember =
       !self &&

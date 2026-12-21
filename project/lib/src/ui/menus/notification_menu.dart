@@ -1,6 +1,7 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../api/client_store.dart';
+import '../../api/notification_settings.dart';
 import '../messaging/time_utils.dart';
 import 'context_menu.dart';
 import '../../core/i18n.dart';
@@ -12,8 +13,8 @@ Widget _radio(bool on, BuildContext context) => Icon(
 );
 
 String _levelLabel(String level) => switch (level) {
-  'all' => 'All Messages',
-  'mention' => 'Mentions Only',
+  NotificationSetting.allMessages => 'All Messages',
+  NotificationSetting.mentions => 'Mentions Only',
   _ => 'None',
 };
 
@@ -26,33 +27,43 @@ List<MenuItem> notificationMenu(
   String id,
 ) {
   final s = store.settings;
-  final muted = s.isMuted(kind, id);
-  final until = s.mutedUntil(kind, id);
-  final own = s.notifFor(kind, id);
+  final muted = store.isNotificationMuted(kind, id);
+  final until = store.notificationMuteUntil(kind, id);
+  final own = store.notificationPreferenceFor(kind, id);
   final isChannelInServer =
       kind == 'channel' && store.channels[id]?['server'] != null;
-  final serverLevel = isChannelInServer
-      ? (s.notifFor('server', store.channels[id]!['server'] as String) ??
-            'mention')
-      : 'all';
+  // Upstream labels the inherit option with the computed fallback: the server
+  // override (or Mentions) for server channels, All Messages for serverless
+  // DM/group channels, and Mentions for the server menu itself.
+  final defaultLevel = isChannelInServer
+      ? (store.notificationPreferenceFor(
+              'server',
+              store.channels[id]!['server'] as String,
+            ) ??
+            NotificationSetting.mentions)
+      : kind == 'channel'
+      ? NotificationSetting.allMessages
+      : NotificationSetting.mentions;
   final noun = kind == 'server' ? 'Server' : 'Channel';
 
   void mute(int? minutes) {
-    s.setMute(
-      kind,
-      id,
-      minutes == null
-          ? -1
-          : DateTime.now()
-                .add(Duration(minutes: minutes))
-                .millisecondsSinceEpoch,
-    );
-    store.refresh();
+    if (minutes == null) {
+      store.setNotificationPreference(kind, id, NotificationSetting.none);
+    } else {
+      store.setNotificationMuteUntil(
+        kind,
+        id,
+        DateTime.now().add(Duration(minutes: minutes)),
+      );
+    }
   }
 
   void level(String? v) {
-    s.setNotif(kind, id, v);
-    store.refresh();
+    store.setNotificationPreference(
+      kind,
+      id,
+      v ?? NotificationSetting.mentions,
+    );
   }
 
   return [
@@ -61,12 +72,11 @@ List<MenuItem> notificationMenu(
         'Unmute $noun',
         icon: Icons.do_not_disturb_off_outlined,
         capitalise: false,
-        sublabel: until != null && until > 0
-            ? 'Muted until ${formatDateTime(s, DateTime.fromMillisecondsSinceEpoch(until))}'
+        sublabel: until != null
+            ? 'Muted until ${formatDateTime(s, until)}'
             : null,
         onTap: () {
-          s.setMute(kind, id, null);
-          store.refresh();
+          store.clearNotificationMute(kind, id);
         },
       )
     else
@@ -96,27 +106,33 @@ List<MenuItem> notificationMenu(
       children: [
         MenuItem.button(
           kind == 'server' || !isChannelInServer ? 'Default' : 'Server Default',
-          sublabel: _levelLabel(serverLevel),
+          sublabel: _levelLabel(defaultLevel),
           trailing: Builder(builder: (c) => _radio(own == null, c)),
           onTap: () => level(null),
         ),
         MenuItem.button(
           tr('All Messages'),
           icon: Icons.notifications_active_outlined,
-          trailing: Builder(builder: (c) => _radio(own == 'all', c)),
-          onTap: () => level('all'),
+          trailing: Builder(
+            builder: (c) => _radio(own == NotificationSetting.allMessages, c),
+          ),
+          onTap: () => level(NotificationSetting.allMessages),
         ),
         MenuItem.button(
           tr('Mentions Only'),
           icon: Icons.alternate_email,
-          trailing: Builder(builder: (c) => _radio(own == 'mention', c)),
-          onTap: () => level('mention'),
+          trailing: Builder(
+            builder: (c) => _radio(own == NotificationSetting.mentions, c),
+          ),
+          onTap: () => level(NotificationSetting.mentions),
         ),
         MenuItem.button(
           tr('None'),
           icon: Icons.notifications_off_outlined,
-          trailing: Builder(builder: (c) => _radio(own == 'none', c)),
-          onTap: () => level('none'),
+          trailing: Builder(
+            builder: (c) => _radio(own == NotificationSetting.none, c),
+          ),
+          onTap: () => level(NotificationSetting.none),
         ),
       ],
     ),

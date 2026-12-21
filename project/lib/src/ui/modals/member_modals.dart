@@ -1,12 +1,15 @@
 import 'dart:typed_data';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../net_image.dart';
 
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
+import '../../api/permissions.dart';
+import '../../state/settings_store.dart';
+import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../image_cropper.dart';
 import '../widgets.dart';
@@ -216,7 +219,7 @@ Future<void> showBanMember(
               ),
               items: [
                 for (final e in deletes.entries)
-                  DropdownMenuItem(value: e.key, child: Text(e.value)),
+                  DropdownMenuItem(value: e.key, child: Text(tr(e.value))),
               ],
               onChanged: (v) => set(() => deleteSeconds = v ?? 0),
             ),
@@ -316,7 +319,12 @@ Future<void> showDeleteChannel(
   );
 }
 
-/// Edit nickname (and own avatar/pronouns) on a server.
+/// Edit nickname, pronouns and avatar on a server.
+///
+/// Capability split mirrors Android's `serverIdentityCapabilities`: users can
+/// always edit their own server pronouns; changing their nickname/avatar is
+/// governed by ChangeNickname/ChangeAvatar, while moderators use
+/// ManageNicknames and RemoveAvatars on other members.
 Future<void> showServerIdentity(
   BuildContext context,
   String serverId,
@@ -325,6 +333,14 @@ Future<void> showServerIdentity(
   final store = context.read<ClientStore>();
   final member = store.members[serverId]?[userId] ?? const <String, dynamic>{};
   final self = userId == store.userId;
+  final canChangeNickname = self
+      ? store.canInServer(serverId, Perm.changeNickname)
+      : store.canInServer(serverId, Perm.manageNicknames);
+  final canChangePronouns = self;
+  final canSetAvatar = self && store.canInServer(serverId, Perm.changeAvatar);
+  final canRemoveAvatar = self
+      ? store.canInServer(serverId, Perm.changeAvatar)
+      : store.canInServer(serverId, Perm.removeAvatars);
   final nickname = TextEditingController(
     text: member['nickname'] as String? ?? '',
   );
@@ -343,13 +359,27 @@ Future<void> showServerIdentity(
     context,
     title: self
         ? 'Change identity on $serverName'
-        : "Change $display's nickname",
+        : "Change $display's server identity",
     content: StatefulBuilder(
-      builder: (c, set) => Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          if (self) ...[
+      builder: (c, set) {
+        final cs = c.cs;
+        final hasCustomAvatar =
+            newAvatar != null || (hadAvatar && !removeAvatar);
+        final avatarDescription = !canSetAvatar && !canRemoveAvatar
+            ? (self
+                  ? 'You do not have permission to change your server avatar.'
+                  : "You do not have permission to remove this member's server avatar.")
+            : hasCustomAvatar
+            ? (self
+                  ? 'This avatar replaces your account avatar on this server.'
+                  : "This avatar replaces the member's account avatar on this server.")
+            : (self
+                  ? 'Your account avatar is used on this server.'
+                  : "The member's account avatar is used on this server.");
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
             Row(
               spacing: Gap.lg,
               children: [
@@ -371,36 +401,39 @@ Future<void> showServerIdentity(
                                       '',
                                   fit: BoxFit.cover,
                                 )
-                              : const Icon(Icons.person, size: 40)),
+                              : UserAvatar(userId: userId, size: 64)),
                   ),
                 ),
                 Expanded(
                   child: Wrap(
                     spacing: 8,
                     children: [
-                      FilledButton.tonal(
-                        onPressed: () async {
-                          final p = await pickImageForUpload(
-                            context,
-                            shape: CropShape.circle,
-                            name: 'avatar',
-                          );
-                          if (p != null && context.mounted)
-                            set(
-                              () => newAvatar = (
-                                name: p.name,
-                                bytes: p.bytes,
-                                mime: null,
-                              ),
+                      if (canSetAvatar)
+                        FilledButton.tonal(
+                          onPressed: () async {
+                            final p = await pickImageForUpload(
+                              context,
+                              shape: CropShape.circle,
+                              name: 'avatar',
                             );
-                        },
-                        child: Text(tr('Server Avatar')),
-                      ),
-                      if (hadAvatar || newAvatar != null)
+                            if (p != null && context.mounted) {
+                              set(() {
+                                newAvatar = (
+                                  name: p.name,
+                                  bytes: p.bytes,
+                                  mime: null,
+                                );
+                                removeAvatar = false;
+                              });
+                            }
+                          },
+                          child: Text(tr('Server Avatar')),
+                        ),
+                      if ((hadAvatar || newAvatar != null) && canRemoveAvatar)
                         TextButton(
                           onPressed: () => set(() {
                             newAvatar = null;
-                            removeAvatar = true;
+                            removeAvatar = hadAvatar;
                           }),
                           child: Text(tr('Remove')),
                         ),
@@ -409,24 +442,47 @@ Future<void> showServerIdentity(
                 ),
               ],
             ),
-            const SizedBox(height: Gap.lg),
-          ],
-          TextField(
-            controller: nickname,
-            maxLength: 32,
-            decoration: InputDecoration(
-              labelText: tr('Nickname'),
-              hintText: store.user(userId)?['display_name'] as String?,
+            Padding(
+              padding: const EdgeInsets.only(top: Gap.s, bottom: Gap.md),
+              child: Text(
+                tr(avatarDescription),
+                style: TextStyle(
+                  fontSize: 12,
+                  color: !canSetAvatar && !canRemoveAvatar
+                      ? cs.error
+                      : cs.onSurfaceVariant,
+                ),
+              ),
             ),
-          ),
-          if (self)
             TextField(
-              controller: pronouns,
-              maxLength: 24,
-              decoration: InputDecoration(labelText: tr('Pronouns')),
+              controller: nickname,
+              maxLength: 32,
+              enabled: canChangeNickname,
+              decoration: InputDecoration(
+                labelText: tr('Nickname'),
+                hintText: store.user(userId)?['display_name'] as String?,
+                helperText: canChangeNickname
+                    ? null
+                    : tr(
+                        self
+                            ? 'You do not have permission to change your nickname.'
+                            : "You do not have permission to change this member's nickname.",
+                      ),
+                helperStyle: canChangeNickname
+                    ? null
+                    : TextStyle(color: cs.error),
+              ),
             ),
-        ],
-      ),
+            if (self)
+              TextField(
+                controller: pronouns,
+                maxLength: 24,
+                enabled: canChangePronouns,
+                decoration: InputDecoration(labelText: tr('Pronouns')),
+              ),
+          ],
+        );
+      },
     ),
     actions: [
       DlgAction(tr('Cancel')),
@@ -435,7 +491,7 @@ Future<void> showServerIdentity(
         onPressed: () async {
           final remove = <String>[];
           final body = <String, dynamic>{};
-          if (nickname.text != initialNick) {
+          if (canChangeNickname && nickname.text != initialNick) {
             final n = nickname.text.trim();
             if (n.isEmpty) {
               remove.add('Nickname');
@@ -443,17 +499,17 @@ Future<void> showServerIdentity(
               body['nickname'] = n;
             }
           }
-          if (newAvatar != null) {
+          if (newAvatar != null && canSetAvatar) {
             body['avatar'] = await store.api.uploadFile(
               'avatars',
               newAvatar!.name,
               mimeFromNameSimple(newAvatar!.name),
               Uint8List.fromList(newAvatar!.bytes),
             );
-          } else if (removeAvatar && hadAvatar) {
+          } else if (removeAvatar && hadAvatar && canRemoveAvatar) {
             remove.add('Avatar');
           }
-          if (pronouns.text != initialPronouns) {
+          if (canChangePronouns && pronouns.text != initialPronouns) {
             if (pronouns.text.trim().isEmpty) {
               remove.add('Pronouns');
             } else {
@@ -461,13 +517,93 @@ Future<void> showServerIdentity(
             }
           }
           if (remove.isNotEmpty) body['remove'] = remove;
-          if (body.isNotEmpty)
+          if (body.isNotEmpty) {
             await store.api.patch('/servers/$serverId/members/$userId', body);
+          }
           return null;
         },
       ),
     ],
   );
+}
+
+/// Local per-user identity display overrides, matching Android's
+/// ServerIdentityOptionsSheet. These do not change server state; they control
+/// how this client renders that user's server identity in messages.
+Future<void> showServerIdentityOptions(BuildContext context, String userId) {
+  final content = _ServerIdentityOptionsView(userId: userId);
+  final sc = screenClassOf(MediaQuery.sizeOf(context));
+  if (sc == ScreenClass.desktop) {
+    return showDialog<void>(
+      context: context,
+      builder: (_) => Dialog(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 420),
+          child: content,
+        ),
+      ),
+    );
+  }
+  return showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (_) => SafeArea(child: content),
+  );
+}
+
+class _ServerIdentityOptionsView extends StatelessWidget {
+  const _ServerIdentityOptionsView({required this.userId});
+  final String userId;
+
+  @override
+  Widget build(BuildContext context) {
+    final store = context.watch<ClientStore>();
+    final settings = context.watch<SettingsStore>();
+    final user = store.user(userId);
+    if (user == null) {
+      return Padding(
+        padding: const EdgeInsets.all(Gap.xl),
+        child: Text(tr('No such user'), textAlign: TextAlign.center),
+      );
+    }
+    final showTag = settings.serverIdentityShowUsernameDiscriminator(userId);
+    final ignoreAvatar = settings.serverIdentityIgnoreAvatar(userId);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Gap.xl, Gap.md, Gap.xl, Gap.xl),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            tr('Identity Options'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+          ),
+          Text(
+            store.userTag(user),
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 16),
+          ),
+          const SizedBox(height: Gap.lg),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: showTag,
+            onChanged: (v) =>
+                settings.setServerIdentityShowUsernameDiscriminator(userId, v),
+            title: Text(
+              tr('Show Username#Tag next to nickname or display name'),
+            ),
+          ),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            value: ignoreAvatar,
+            onChanged: (v) => settings.setServerIdentityIgnoreAvatar(userId, v),
+            title: Text(tr('Ignore server avatar')),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 String _pronounString(Object? p) =>
