@@ -36,7 +36,7 @@ void main() {
     final prefs = await SharedPreferences.getInstance();
     final saved = jsonDecode(prefs.getString('dawnchat.state')!) as Map;
     expect(saved['theme.mode'], 'light');
-    expect(saved['theme.m3.accent'], '#112233');
+    expect(saved['theme.m3Accent'], '#112233');
     expect(saved['quickSwitch.recent'], ['a', 'b']);
     expect(saved['storage.migrationVersion'], 1);
   });
