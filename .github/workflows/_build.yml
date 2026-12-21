@@ -61,6 +61,14 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
       - run: flutter test
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - name: Test updater helper
+        working-directory: updater
+        env:
+          GOWORK: off
+        run: go test -v ./...
 
   android:
     name: Android

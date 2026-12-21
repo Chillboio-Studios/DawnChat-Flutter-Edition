@@ -79,7 +79,7 @@ func extractFixture(t *testing.T, job *Job) {
 		t.Fatal(err)
 	}
 	l := &logger{}
-	if err := extractAsset(l, job.AssetPath, extracted); err != nil {
+	if err := extractAsset(l, job.AssetPath, extracted, nil); err != nil {
 		t.Fatalf("extractAsset: %v", err)
 	}
 	job.PayloadDir = extracted
@@ -293,8 +293,88 @@ func TestExtractZipSlipRefused(t *testing.T) {
 	dest := filepath.Join(staging, "extracted")
 	os.MkdirAll(dest, 0755)
 	l := &logger{}
-	if err := extractAsset(l, asset, dest); err == nil {
+	if err := extractAsset(l, asset, dest, nil); err == nil {
 		t.Fatal("must refuse zip-slip entries")
+	}
+}
+
+func TestExtractZipEscapingSymlinkRefused(t *testing.T) {
+	staging, err := os.MkdirTemp("", "dawnchat-update-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(staging) })
+
+	for _, linkTarget := range []string{"/etc/passwd", "../../outside.txt"} {
+		asset := filepath.Join(staging, "evil-sym.zip")
+		f, err := os.Create(asset)
+		if err != nil {
+			t.Fatal(err)
+		}
+		zw := zip.NewWriter(f)
+		hdr := &zip.FileHeader{Name: "badlink"}
+		hdr.SetMode(os.ModeSymlink | 0o777)
+		w, err := zw.CreateHeader(hdr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w.Write([]byte(linkTarget))
+		zw.Close()
+		f.Close()
+
+		dest := filepath.Join(staging, "extracted")
+		os.RemoveAll(dest)
+		os.MkdirAll(dest, 0o755)
+		l := &logger{}
+		if err := extractAsset(l, asset, dest, nil); err == nil {
+			t.Fatalf("must refuse escaping zip symlink -> %q", linkTarget)
+		}
+	}
+}
+
+func TestExtractZipValidRelativeSymlink(t *testing.T) {
+	staging, err := os.MkdirTemp("", "dawnchat-update-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(staging) })
+
+	asset := filepath.Join(staging, "bundle.zip")
+	f, err := os.Create(asset)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(f)
+	w, err := zw.Create("Versions/A/lib.dylib")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.Write([]byte("dylib"))
+	hdr := &zip.FileHeader{Name: "Versions/Current"}
+	hdr.SetMode(os.ModeSymlink | 0o777)
+	sw, err := zw.CreateHeader(hdr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sw.Write([]byte("A"))
+	zw.Close()
+	f.Close()
+
+	dest := filepath.Join(staging, "extracted")
+	os.MkdirAll(dest, 0o755)
+	l := &logger{}
+	if err := extractAsset(l, asset, dest, nil); err != nil {
+		t.Fatalf("valid relative symlink should extract: %v", err)
+	}
+	got, err := os.Readlink(filepath.Join(dest, "Versions", "Current"))
+	if err != nil || got != "A" {
+		t.Fatalf("expected symlink -> A, got %q (err=%v)", got, err)
+	}
+}
+
+func TestSafeJoinRefusesNullByte(t *testing.T) {
+	if _, err := safeJoin(t.TempDir(), "foo\x00bar"); err == nil {
+		t.Fatal("must refuse null byte in archive entry")
 	}
 }
 
@@ -323,7 +403,7 @@ func TestExtractTarGz(t *testing.T) {
 	dest := filepath.Join(staging, "extracted")
 	os.MkdirAll(dest, 0755)
 	l := &logger{}
-	if err := extractAsset(l, asset, dest); err != nil {
+	if err := extractAsset(l, asset, dest, nil); err != nil {
 		t.Fatalf("tar.gz extraction failed: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dest, "dawnchat")); err != nil {
@@ -354,7 +434,7 @@ func TestExtractTarLinkRefused(t *testing.T) {
 	dest := filepath.Join(staging, "extracted")
 	os.MkdirAll(dest, 0755)
 	l := &logger{}
-	if err := extractAsset(l, asset, dest); err == nil {
+	if err := extractAsset(l, asset, dest, nil); err == nil {
 		t.Fatal("must refuse link entries in tarballs")
 	}
 }
@@ -369,7 +449,7 @@ func TestExtractUnknownFormatRefused(t *testing.T) {
 	dest := filepath.Join(staging, "extracted")
 	os.MkdirAll(dest, 0755)
 	l := &logger{}
-	if err := extractAsset(l, asset, dest); err == nil {
+	if err := extractAsset(l, asset, dest, nil); err == nil {
 		t.Fatal("must refuse unknown asset formats")
 	}
 }
@@ -378,8 +458,15 @@ func TestApplyTreeOverlaysAndPreservesExtras(t *testing.T) {
 	job, _ := fixture(t)
 	extractFixture(t, job)
 	l := &logger{}
-	if err := applyTree(l, job); err != nil {
+	var lastCur, lastTotal int
+	if err := applyTree(l, job, func(cur, total int) {
+		lastCur = cur
+		lastTotal = total
+	}); err != nil {
 		t.Fatalf("apply failed: %v", err)
+	}
+	if lastTotal != 3 || lastCur != 3 {
+		t.Fatalf("progress callback wrong: got %d/%d want 3/3", lastCur, lastTotal)
 	}
 	// new exe copied
 	data, _ := os.ReadFile(filepath.Join(job.InstallDir, "DawnChat.exe"))

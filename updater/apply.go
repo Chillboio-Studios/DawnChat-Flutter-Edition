@@ -12,7 +12,18 @@ import (
 // creates or overwrites — it never deletes files that exist only in the
 // install tree. There is deliberately no delete primitive here: a copy-only
 // update cannot destroy user data by construction.
-func applyTree(l *logger, job *Job) error {
+func applyTree(l *logger, job *Job, onProgress progressFunc) error {
+	total := 0
+	_ = filepath.Walk(job.PayloadDir, func(_ string, info os.FileInfo, err error) error {
+		if err == nil && !info.IsDir() {
+			total++
+		}
+		return nil
+	})
+	if onProgress != nil {
+		onProgress(0, total)
+	}
+
 	var files, dirs int
 	err := filepath.Walk(job.PayloadDir, func(src string, info os.FileInfo, walkErr error) error {
 		if walkErr != nil {
@@ -33,6 +44,9 @@ func applyTree(l *logger, job *Job) error {
 			if err != nil {
 				return fmt.Errorf("readlink %q: %w", src, err)
 			}
+			if err := validateRelativeSymlink(job.InstallDir, dst, target); err != nil {
+				return fmt.Errorf("refusing symlink %q: %w", rel, err)
+			}
 			// Replace existing symlink/file at dst if it is itself a symlink.
 			if lst, err := os.Lstat(dst); err == nil && lst.Mode()&os.ModeSymlink != 0 {
 				if err := os.Remove(dst); err != nil {
@@ -46,6 +60,10 @@ func applyTree(l *logger, job *Job) error {
 			}
 			if err := os.Symlink(target, dst); err != nil {
 				return fmt.Errorf("symlink %q: %w", dst, err)
+			}
+			files++
+			if onProgress != nil {
+				onProgress(files, total)
 			}
 			return nil
 		}
@@ -62,6 +80,9 @@ func applyTree(l *logger, job *Job) error {
 			return fmt.Errorf("copy %q: %w", rel, err)
 		}
 		files++
+		if onProgress != nil {
+			onProgress(files, total)
+		}
 		return nil
 	})
 	if err != nil {
