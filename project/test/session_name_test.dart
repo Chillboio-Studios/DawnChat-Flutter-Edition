@@ -1,5 +1,4 @@
 import 'package:dawnchat/src/core/session_name.dart';
-import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 

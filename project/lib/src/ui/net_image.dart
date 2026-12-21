@@ -239,6 +239,19 @@ class _NetSvgState extends State<NetSvg> {
           );
         }
         if (snap.hasError) {
+          // This widget's own fetch failed, but another widget may have since
+          // fetched the same URL successfully — adopt the recovered bytes
+          // rather than sticking on the fallback until remount.
+          final recovered = peekCachedBytes(widget.url);
+          if (recovered != null) {
+            _future = Future.value(recovered);
+            return SvgPicture.memory(
+              recovered,
+              width: widget.width,
+              height: widget.height,
+              errorBuilder: widget.errorBuilder,
+            );
+          }
           if (_attempt < _maxImageRetries) {
             _scheduleRetry();
           }
