@@ -22,3 +22,6 @@ Future<String> cachedMediaSource(String url) {
     }
   }();
 }
+
+/// Releases a previously acquired media source (no-op on native disk cache).
+void releaseCachedMediaSource(String url) {}

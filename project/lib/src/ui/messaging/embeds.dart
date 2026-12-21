@@ -255,11 +255,27 @@ class _MediaVideoState extends State<MediaVideo> {
   late final VideoController _video = VideoController(_player);
   int _openGen = 0;
   bool _opened = false;
+  String? _heldCacheUrl;
+
+  void _releaseHeldCache() {
+    final held = _heldCacheUrl;
+    if (held != null) {
+      _heldCacheUrl = null;
+      releaseCachedMediaSource(held);
+    }
+  }
 
   Future<void> _openSource(String url) async {
     final gen = ++_openGen;
     _opened = false;
-    final source = widget.loop ? await cachedMediaSource(url) : url;
+    _releaseHeldCache();
+    String source;
+    if (widget.loop) {
+      _heldCacheUrl = url;
+      source = await cachedMediaSource(url);
+    } else {
+      source = url;
+    }
     if (!mounted || gen != _openGen) return;
     _opened = true;
     await _player.open(Media(source), play: widget.autoplay);
@@ -296,6 +312,7 @@ class _MediaVideoState extends State<MediaVideo> {
   @override
   void dispose() {
     _openGen++;
+    _releaseHeldCache();
     _player.dispose();
     super.dispose();
   }

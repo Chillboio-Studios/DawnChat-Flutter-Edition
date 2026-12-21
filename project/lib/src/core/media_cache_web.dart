@@ -4,12 +4,27 @@ import 'package:web/web.dart' as web;
 
 const _maxBlobEntries = 64;
 final Map<String, String> _blobUrls = {};
+final Map<String, int> _activeRefs = {};
 final Map<String, Future<String>> _inFlight = {};
+
+void _evictIdleBlobs() {
+  if (_blobUrls.length <= _maxBlobEntries) return;
+  final keys = _blobUrls.keys.toList();
+  for (final k in keys) {
+    if (_blobUrls.length <= _maxBlobEntries) break;
+    if ((_activeRefs[k] ?? 0) > 0) continue;
+    final evicted = _blobUrls.remove(k);
+    if (evicted != null) web.URL.revokeObjectURL(evicted);
+  }
+}
 
 /// Fetches [url] once into a browser `Blob` object URL so looping media (e.g.
 /// GIFs played via `media_kit`) loops from local browser memory instead of
-/// re-downloading on every repeat. Falls back to [url] on fetch/CORS error.
+/// re-downloading on every repeat. Callers must pair each call with
+/// [releaseCachedMediaSource] on dispose so active players are never evicted.
+/// Falls back to [url] on fetch/CORS error.
 Future<String> cachedMediaSource(String url) {
+  _activeRefs[url] = (_activeRefs[url] ?? 0) + 1;
   final existing = _blobUrls.remove(url);
   if (existing != null) {
     _blobUrls[url] = existing;
@@ -26,11 +41,7 @@ Future<String> cachedMediaSource(String url) {
       final blob = await response.blob().toDart;
       final blobUrl = web.URL.createObjectURL(blob);
       _blobUrls[url] = blobUrl;
-      while (_blobUrls.length > _maxBlobEntries) {
-        final oldestKey = _blobUrls.keys.first;
-        final oldestUrl = _blobUrls.remove(oldestKey);
-        if (oldestUrl != null) web.URL.revokeObjectURL(oldestUrl);
-      }
+      _evictIdleBlobs();
       return blobUrl;
     } catch (_) {
       return url;
@@ -38,4 +49,16 @@ Future<String> cachedMediaSource(String url) {
       _inFlight.remove(url);
     }
   }();
+}
+
+/// Releases one active reference to [url] and evicts idle cached blobs if over
+/// budget.
+void releaseCachedMediaSource(String url) {
+  final count = (_activeRefs[url] ?? 0) - 1;
+  if (count <= 0) {
+    _activeRefs.remove(url);
+  } else {
+    _activeRefs[url] = count;
+  }
+  _evictIdleBlobs();
 }
