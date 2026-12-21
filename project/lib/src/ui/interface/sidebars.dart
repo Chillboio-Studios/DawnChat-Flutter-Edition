@@ -487,12 +487,14 @@ class ServerSidebar extends StatelessWidget {
                     ),
                   )
                 : null,
-            alignment: Alignment.bottomLeft,
-            padding: const EdgeInsets.symmetric(
-              horizontal: Gap.lg,
-              vertical: 12,
-            ),
+            alignment: banner != null
+                ? Alignment.bottomLeft
+                : Alignment.centerLeft,
+            padding: banner != null
+                ? const EdgeInsets.fromLTRB(Gap.lg, 12, Gap.sm, 10)
+                : const EdgeInsets.only(left: Gap.lg, right: Gap.sm),
             child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
               children: [
                 if (serverBadgeKind(server['flags']) != null) ...[
                   ServerBadge(
@@ -518,12 +520,23 @@ class ServerSidebar extends StatelessWidget {
                 ),
                 if (store.canInServer(serverId, Perm.manageChannel))
                   IconButton(
-                    icon: const Icon(Icons.add, size: 20),
+                    icon: Icon(
+                      Icons.add,
+                      size: 20,
+                      color: banner != null ? Colors.white : cs.onSurface,
+                    ),
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 32,
+                      height: 32,
+                    ),
+                    visualDensity: VisualDensity.compact,
                     tooltip: tr('Create'),
                     onPressed: () => _createMenu(context, serverId),
                   ),
                 Icon(
                   Icons.expand_more,
+                  size: 20,
                   color: banner != null ? Colors.white : cs.onSurface,
                 ),
               ],

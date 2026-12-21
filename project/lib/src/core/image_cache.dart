@@ -140,6 +140,32 @@ Future<Uint8List> _webCachedBytes(String url) {
   });
 }
 
+/// Inserts [bytes] for [url] directly into the memory cache. Exists so tests
+/// can simulate another widget's successful fetch without a network mock.
+@visibleForTesting
+void seedCachedBytesForTest(String url, Uint8List bytes) {
+  if (useDiskImageCache) {
+    _bytesMemory.put(url, bytes);
+  } else {
+    _webBytes.put(url, bytes);
+  }
+}
+
+/// Bytes for [url] if they are already in memory, WITHOUT triggering a fetch.
+/// Lets a widget whose own fetch failed adopt bytes another widget has since
+/// fetched successfully, instead of showing its fallback forever.
+Uint8List? peekCachedBytes(String url) =>
+    useDiskImageCache ? _bytesMemory.get(url) : _webBytes.get(url);
+
+/// Drops any cached failure for [url] so an explicit retry re-fetches from the
+/// network instead of reusing a previously rejected Future.
+void evictFailedCachedBytes(String url) {
+  if (_webFailedAt.containsKey(url)) {
+    _webFutures.remove(url);
+    _webFailedAt.remove(url);
+  }
+}
+
 /// Warms the cache for many images at once.
 Future<void> prefetchImages(Iterable<String> urls) async {
   // On web, Image.network uses the browser's native HTTP cache and off-thread
