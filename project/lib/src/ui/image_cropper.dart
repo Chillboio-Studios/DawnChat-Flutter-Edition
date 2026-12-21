@@ -99,6 +99,7 @@ class _ImageCropDialogState extends State<ImageCropDialog> {
   double get _scale => _tc.value.getMaxScaleOnAxis();
 
   void _computeLayout(Size viewport) {
+    final resized = _centered && _viewport != viewport;
     _viewport = viewport;
     final imgW = widget.image.width.toDouble();
     final imgH = widget.image.height.toDouble();
@@ -109,7 +110,24 @@ class _ImageCropDialogState extends State<ImageCropDialog> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _resetZoom();
       });
+    } else if (resized) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _clampTranslation();
+      });
     }
+  }
+
+  void _clampTranslation() {
+    final m = _tc.value.clone();
+    final storage = m.storage;
+    final s = storage[0].clamp(1.0, _maxScale);
+    final minTx = min(0.0, _viewport.width - _childSize.width * s);
+    final minTy = min(0.0, _viewport.height - _childSize.height * s);
+    storage[0] = s;
+    storage[5] = s;
+    storage[12] = storage[12].clamp(minTx, 0.0);
+    storage[13] = storage[13].clamp(minTy, 0.0);
+    _tc.value = m;
   }
 
   void _resetZoom() => _tc.value = Matrix4.identity()
@@ -133,11 +151,14 @@ class _ImageCropDialogState extends State<ImageCropDialog> {
     final m = _tc.value.clone();
     final storage = m.storage;
     final tx = storage[12], ty = storage[13];
-    // Zoom around the viewport centre: keep the child point under it fixed.
+    // Zoom around the viewport centre: keep the child point under it fixed,
+    // then clamp so zooming out from a panned edge never exposes blank margin.
+    final minTx = min(0.0, _viewport.width - _childSize.width * target);
+    final minTy = min(0.0, _viewport.height - _childSize.height * target);
     storage[0] = target;
     storage[5] = target;
-    storage[12] = cx - (cx - tx) * f;
-    storage[13] = cy - (cy - ty) * f;
+    storage[12] = (cx - (cx - tx) * f).clamp(minTx, 0.0);
+    storage[13] = (cy - (cy - ty) * f).clamp(minTy, 0.0);
     _tc.value = m;
   }
 
@@ -234,6 +255,7 @@ class _ImageCropDialogState extends State<ImageCropDialog> {
                     color: cs.surfaceContainerHighest,
                     child: InteractiveViewer(
                       transformationController: _tc,
+                      constrained: false,
                       minScale: 1.0,
                       maxScale: _maxScale,
                       boundaryMargin: EdgeInsets.zero,
@@ -242,7 +264,7 @@ class _ImageCropDialogState extends State<ImageCropDialog> {
                         height: _childSize.height,
                         child: Image.memory(
                           widget.bytes,
-                          fit: BoxFit.fill,
+                          fit: BoxFit.cover,
                           filterQuality: FilterQuality.high,
                         ),
                       ),
