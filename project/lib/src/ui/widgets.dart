@@ -137,11 +137,16 @@ class _WordmarkState extends State<Wordmark> {
 /// theme setting), morphing when the preference changes unless reduced
 /// motion is requested.
 Widget avatarRadiusClip(BuildContext context, double size, Widget child) {
-  final s = context.watch<SettingsStore>();
-  final radius = size * s.avatarRadius / 100;
+  final (avatarRadius, reducedMotion) = context
+      .select<SettingsStore, (double, bool)>(
+        (s) => (s.avatarRadius, s.reducedMotion),
+      );
+  final radius = size * avatarRadius / 100;
+  final disableMotion =
+      reducedMotion || (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
   return TweenAnimationBuilder<double>(
     tween: Tween(begin: radius, end: radius),
-    duration: s.reduceMotion(context)
+    duration: disableMotion
         ? Duration.zero
         : const Duration(milliseconds: 150),
     builder: (c, r, child) => ClipRRect(
@@ -179,6 +184,8 @@ class UserAvatar extends StatelessWidget {
           ? _Fallback(name: fallbackName ?? store.displayName(userId))
           : NetImage(
               src,
+              width: size,
+              height: size,
               fit: BoxFit.cover,
               errorBuilder: (_, _, _) =>
                   _Fallback(name: fallbackName ?? store.displayName(userId)),
@@ -269,6 +276,8 @@ class IconAvatar extends StatelessWidget {
           ? _Fallback(name: name)
           : NetImage(
               url!,
+              width: size,
+              height: size,
               fit: BoxFit.cover,
               errorBuilder: (_, _, _) => _Fallback(name: name),
             ),

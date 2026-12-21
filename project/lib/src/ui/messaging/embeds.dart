@@ -10,6 +10,8 @@ import '../net_image.dart';
 import 'package:http/http.dart' as http;
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+
+import '../../core/media_kit_init.dart';
 import 'package:provider/provider.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 
@@ -245,7 +247,10 @@ class MediaVideo extends StatefulWidget {
 }
 
 class _MediaVideoState extends State<MediaVideo> {
-  late final Player _player = Player();
+  late final Player _player = () {
+    ensureMediaKitInitialized();
+    return Player();
+  }();
   late final VideoController _video = VideoController(_player);
 
   @override
@@ -307,6 +312,7 @@ class _AudioPlayerBarState extends State<AudioPlayerBar> {
 
   Player get player {
     if (_player == null) {
+      ensureMediaKitInitialized();
       final p = _player = Player();
       _subs
         ..add(p.stream.playing.listen((v) => setState(() => playing = v)))

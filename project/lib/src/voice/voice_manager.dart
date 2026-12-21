@@ -10,6 +10,7 @@ import '../api/client_store.dart';
 import '../api/permissions.dart';
 import '../api/transport.dart';
 import '../call/call_service.dart';
+import '../core/media_kit_init.dart';
 import '../state/settings_store.dart';
 import 'voice_keybinds.dart';
 
@@ -18,7 +19,10 @@ class SoundService {
   SoundService(this.settings);
   final SettingsStore settings;
   mk.Player? _playerInstance;
-  mk.Player get _player => _playerInstance ??= mk.Player();
+  mk.Player get _player => _playerInstance ??= () {
+    ensureMediaKitInitialized();
+    return mk.Player();
+  }();
 
   static const _files = {
     'deafen': 'deafen.ogg',

@@ -2,7 +2,6 @@ import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_web_plugins/url_strategy.dart';
-import 'package:media_kit/media_kit.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 
 import 'src/api/client_store.dart';
@@ -33,7 +32,6 @@ Future<void> main(List<String> args) async {
 
 Future<void> _run(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
-  MediaKit.ensureInitialized();
   PaintingBinding.instance.imageCache
     ..maximumSize = 1000
     ..maximumSizeBytes = 128 << 20;
@@ -58,4 +56,9 @@ Future<void> _run(List<String> args) async {
   final store = ClientStore(settings);
   if (isDesktop) DesktopIntegration.bindUnreadBadges(store);
   runApp(DawnChatApp(settings: settings, store: store));
+  if (isDesktop) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      DesktopIntegration.initDeferred();
+    });
+  }
 }
