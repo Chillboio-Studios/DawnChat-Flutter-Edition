@@ -201,8 +201,9 @@ class _ImageCropDialogState extends State<ImageCropDialog> {
   Widget build(BuildContext context) {
     final cs = context.cs;
     final size = MediaQuery.sizeOf(context);
-    final pad = size.width < 560 ? 16.0 : 24.0;
-    var vw = min(size.width - pad * 2, 520.0);
+    const dialogInsetH = 16.0;
+    final availW = max(120.0, size.width - dialogInsetH * 2 - Gap.lg * 2);
+    var vw = min(availW, 520.0);
     var vh = vw / widget.aspectRatio;
     const maxH = 420.0;
     if (vh > maxH) {
@@ -214,10 +215,13 @@ class _ImageCropDialogState extends State<ImageCropDialog> {
     return Dialog(
       backgroundColor: cs.surfaceContainerHigh,
       shape: RoundedRectangleBorder(borderRadius: br(Radii.xl)),
-      insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+      insetPadding: const EdgeInsets.symmetric(
+        horizontal: dialogInsetH,
+        vertical: 24,
+      ),
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxWidth: vw + pad * 2,
+          maxWidth: vw + Gap.lg * 2,
           maxHeight: size.height - 48,
         ),
         child: Column(
