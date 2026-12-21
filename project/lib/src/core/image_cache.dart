@@ -140,19 +140,13 @@ Future<Uint8List> _webCachedBytes(String url) {
   });
 }
 
-Future<void> _settled(Future<Uint8List> f) async {
-  try {
-    await f;
-  } catch (_) {}
-}
-
 /// Warms the cache for many images at once.
 Future<void> prefetchImages(Iterable<String> urls) async {
+  // On web, Image.network uses the browser's native HTTP cache and off-thread
+  // decoding; eagerly downloading bytes into Dart RAM wastes bandwidth and
+  // stalls the main thread right after Ready.
+  if (!useDiskImageCache) return;
   final unique = urls.toSet().toList();
-  if (!useDiskImageCache) {
-    await Future.wait([for (final u in unique) _settled(_webCachedBytes(u))]);
-    return;
-  }
   await Future.wait([
     for (final u in unique)
       _limited(() async {
