@@ -134,6 +134,43 @@ func TestValidateRefusesDesktopInstall(t *testing.T) {
 	}
 }
 
+func TestValidateAcceptsAppImageInDownloads(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home")
+	}
+	downloads := filepath.Join(home, "Downloads")
+	if err := os.MkdirAll(downloads, 0o755); err != nil {
+		t.Skipf("cannot create Downloads: %v", err)
+	}
+	appImg := filepath.Join(downloads, "DawnChat-test-updater.AppImage")
+	if err := os.WriteFile(appImg, []byte("old appimage"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Remove(appImg) })
+
+	staging, err := os.MkdirTemp("", "dawnchat-update-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(staging) })
+	asset := filepath.Join(staging, "DawnChat-x86_64.AppImage")
+	if err := os.WriteFile(asset, []byte("new appimage"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	job := &Job{
+		PID:          1,
+		StagingDir:   staging,
+		AssetPath:    asset,
+		ExePath:      appImg,
+		AppImagePath: appImg,
+	}
+	if err := validateJob(job); err != nil {
+		t.Fatalf("AppImage in Downloads should validate: %v", err)
+	}
+}
+
 func TestValidateRefusesMissingExe(t *testing.T) {
 	job, _ := fixture(t)
 	os.Remove(job.ExePath)

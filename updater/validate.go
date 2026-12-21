@@ -59,6 +59,19 @@ func validateJob(job *Job) error {
 		return fmt.Errorf("install dir %q does not exist or is not a directory", job.InstallDir)
 	}
 
+	if job.AppImagePath != "" {
+		// AppImage updates replace a single file in place — never sibling files
+		// in the parent directory — so shared folders like ~/Downloads,
+		// ~/Desktop, ~/Documents, or $HOME are legitimate locations.
+		if depthBelowRoot(job.AppImagePath) < 2 {
+			return fmt.Errorf("appimage path %q is too shallow", job.AppImagePath)
+		}
+		if st, err := os.Stat(job.AppImagePath); err != nil || !st.Mode().IsRegular() {
+			return fmt.Errorf("appimage %q does not exist or is not a regular file", job.AppImagePath)
+		}
+		return nil
+	}
+
 	// Depth gate: refuse anything at or above two segments below the volume
 	// root. This rules out drive roots, filesystem roots, and profile roots —
 	// the shape of every catastrophic outcome.
