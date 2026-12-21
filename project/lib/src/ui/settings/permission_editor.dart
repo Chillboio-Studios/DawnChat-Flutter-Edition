@@ -48,7 +48,10 @@ class PermissionValue {
   Map<String, bool> get cached => Map.of(map);
 }
 
+const administratorPermissionKey = 'com.dawnchat.permissions.Administrator';
+
 const permissionEntries = <(String, String)>[
+  ('Administrator', administratorPermissionKey),
   ('Manage Channel', 'com.dawnchat.permissions.ManageChannel'),
   ('Manage Server', 'com.dawnchat.permissions.ManageServer'),
   ('Manage Permissions', 'com.dawnchat.permissions.ManagePermissions'),
@@ -118,6 +121,7 @@ class PermissionEditor extends StatelessWidget {
     this.server = true,
     this.enabled = true,
     this.availablePermissions,
+    this.showAdministrator = false,
   });
   final PermissionValue value;
   final ValueChanged<PermissionValue> onChanged;
@@ -128,11 +132,17 @@ class PermissionEditor extends StatelessWidget {
   /// override permissions they do not themselves have.
   final Set<String>? availablePermissions;
 
+  /// Administrator is grantable on roles only — the backend rejects it on
+  /// server default permissions and every channel override path, so only the
+  /// role editor opts in.
+  final bool showAdministrator;
+
   @override
   Widget build(BuildContext context) => Column(
     children: [
       for (final entry in permissionEntries)
-        if (server || _channelRelevant(entry.$2))
+        if ((server || _channelRelevant(entry.$2)) &&
+            (showAdministrator || entry.$2 != administratorPermissionKey))
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: LayoutBuilder(

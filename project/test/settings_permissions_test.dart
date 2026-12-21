@@ -69,7 +69,7 @@ void main() {
   });
 
   testWidgets(
-    'server roles open a full editor and save tri-state permissions',
+    'server roles open a binary editor and save grant permissions',
     (tester) async {
       SharedPreferences.setMockInitialValues({});
       final settings = await SettingsStore.load();
@@ -113,10 +113,15 @@ void main() {
       final editor = tester.widget<PermissionEditor>(
         find.byType(PermissionEditor),
       );
+      // Binary role editor: switches, not the tri-state segmented control.
+      expect(find.byType(SegmentedButton<PermissionChoice>), findsNothing);
+      expect(find.byType(Switch), findsWidgets);
+      // Administrator is grantable on roles, so its row is visible here.
+      expect(find.text('Administrator'), findsOneWidget);
       editor.onChanged(
         editor.value.change(
           'com.dawnchat.permissions.Video',
-          PermissionChoice.deny,
+          PermissionChoice.allow,
         ),
       );
       await tester.pump();
@@ -128,11 +133,14 @@ void main() {
       expect(api.calls, isNotEmpty);
       final request = api.calls.where((call) => call.$1 == 'PUT').single;
       expect(request.$2, '/servers/server/permissions/role');
+      // The legacy deny on MoveMembers round-trips untouched: stripping it
+      // silently could escalate members, so only an explicit toggle rewrites
+      // a key.
       expect(request.$3, {
         'permissions': {
           'com.dawnchat.permissions.BypassSlowmode': true,
           'com.dawnchat.permissions.MoveMembers': false,
-          'com.dawnchat.permissions.Video': false,
+          'com.dawnchat.permissions.Video': true,
         },
       });
       expect(
@@ -140,7 +148,7 @@ void main() {
         {
           'com.dawnchat.permissions.BypassSlowmode': true,
           'com.dawnchat.permissions.MoveMembers': false,
-          'com.dawnchat.permissions.Video': false,
+          'com.dawnchat.permissions.Video': true,
         },
       );
       expect(tester.takeException(), isNull);

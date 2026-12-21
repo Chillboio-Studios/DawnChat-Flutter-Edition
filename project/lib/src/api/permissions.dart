@@ -50,6 +50,7 @@ class Perm {
   static const shareScreen = 'com.dawnchat.permissions.ShareScreen';
   static const shareCamera = 'com.dawnchat.permissions.ShareCamera';
   static const disconnectMembers = 'com.dawnchat.permissions.DisconnectMembers';
+  static const administrator = 'com.dawnchat.permissions.Administrator';
 
   /// Every permission key this client knows about. "Grant all" semantics are
   /// the universe of known keys; keys newer than the client are additive
@@ -93,6 +94,7 @@ class Perm {
     shareScreen,
     shareCamera,
     disconnectMembers,
+    administrator,
   };
 
   /// Default permissions of a user in a DM/group.
@@ -218,17 +220,24 @@ Set<String> channelPermissions({
     previewRoleIds: previewRoleIds,
   );
 
-  _applyOverride(p, channel['default_permissions']);
+  // Administrators are never excluded by channel overrides: serverPermissions
+  // already escalated them to every key, so all channel-level application is
+  // skipped. (Owners/privileged users returned before this point.)
+  final administrator = p.contains(Perm.administrator);
 
-  final memberRoles = ((effectiveMember?['roles'] as List?) ?? const [])
-      .cast<String>();
-  final ordered = _rolesLowestPriorityFirst(server, memberRoles);
+  if (!administrator) {
+    _applyOverride(p, channel['default_permissions']);
 
-  final overrides = ((channel['role_permissions'] as Map?) ?? const {})
-      .cast<String, dynamic>();
-  for (final id in ordered) {
-    if (!overrides.containsKey(id)) continue;
-    _applyOverride(p, overrides[id]);
+    final memberRoles = ((effectiveMember?['roles'] as List?) ?? const [])
+        .cast<String>();
+    final ordered = _rolesLowestPriorityFirst(server, memberRoles);
+
+    final overrides = ((channel['role_permissions'] as Map?) ?? const {})
+        .cast<String, dynamic>();
+    for (final id in ordered) {
+      if (!overrides.containsKey(id)) continue;
+      _applyOverride(p, overrides[id]);
+    }
   }
 
   final timeout = effectiveMember?['timeout'];
@@ -265,6 +274,16 @@ Set<String> serverPermissions({
   final ordered = _rolesLowestPriorityFirst(server, mine);
   for (final id in ordered) {
     _applyOverride(p, roles[id]['permissions']);
+  }
+
+  // Administrator (role-only) escalates to every permission; overrides can
+  // never exclude them. Timeout is member state, not a permission — it is
+  // still applied below, mirroring the backend.
+  final administrator = p.contains(Perm.administrator);
+  if (administrator) {
+    p
+      ..clear()
+      ..addAll(Perm.all);
   }
 
   final timeout = effectiveMember?['timeout'];

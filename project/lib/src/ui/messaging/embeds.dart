@@ -77,8 +77,17 @@ class ApiClientUrls {
 
   String proxied(String url) =>
       '$proxyBase/proxy?url=${Uri.encodeQueryComponent(url)}';
-  String originalUrl(Map f) =>
-      '$filesBase/${f['tag'] ?? 'attachments'}/${f['_id']}/original';
+  /// The canonical download URL carries the real filename; the client already
+  /// has it in the attachment metadata, so it can skip the /original redirect
+  /// round trip. Falls back to the /original alias when filename is absent.
+  String originalUrl(Map f) {
+    final filename = f['filename'] as String?;
+    if (filename == null || filename.isEmpty) {
+      return '$filesBase/${f['tag'] ?? 'attachments'}/${f['_id']}/original';
+    }
+    return '$filesBase/${f['tag'] ?? 'attachments'}/${f['_id']}'
+        '/${Uri.encodeComponent(filename)}';
+  }
   String previewUrl(Map f) =>
       '$filesBase/${f['tag'] ?? 'attachments'}/${f['_id']}';
 }

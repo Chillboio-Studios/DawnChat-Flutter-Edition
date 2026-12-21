@@ -351,6 +351,12 @@ class _RoleEditorState extends State<RoleEditor> {
         const Divider(),
         PermissionEditor(
           value: permissions,
+          // Role permissions are binary: granted or neutral — the tri-state
+          // deny/neutral/allow control is for channel overrides only.
+          overrides: false,
+          // Administrator is role-only; the default/everyone editor writes
+          // the server default permissions endpoint, which rejects it.
+          showAdministrator: widget.roleId != 'default',
           enabled: canPermissions,
           availablePermissions: store.serverPermissionKeys(widget.serverId),
           onChanged: (next) => setState(() => permissions = next),
