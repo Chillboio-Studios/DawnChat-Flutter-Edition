@@ -71,13 +71,16 @@ class UpdateCard extends StatelessWidget {
             icon: Icons.restart_alt,
             text: tr('Restarting to apply update...'),
           ),
-        UpdateStatus.error => _row(
-            context,
-            icon: Icons.error_outline,
-            text: tr('Update check failed'),
-            trailing: TextButton(
-              onPressed: updater.check,
-              child: Text(tr('Retry')),
+        UpdateStatus.error => Tooltip(
+            message: updater.errorMessage ?? '',
+            child: _row(
+              context,
+              icon: Icons.error_outline,
+              text: tr('Update failed'),
+              trailing: TextButton(
+                onPressed: updater.check,
+                child: Text(tr('Retry')),
+              ),
             ),
           ),
         UpdateStatus.idle => _row(

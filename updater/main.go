@@ -47,14 +47,23 @@ func (l *logger) log(format string, args ...interface{}) {
 	}
 }
 
-func fatal(l *logger, format string, args ...interface{}) {
-	l.log("FATAL: "+format, args...)
+func fatal(l *logger, ui progressUI, logPath, format string, args ...interface{}) {
+	msg := fmt.Sprintf(format, args...)
+	l.log("FATAL: %s", msg)
 	closeLog(l)
+	if ui != nil {
+		detail := msg
+		if logPath != "" {
+			detail = fmt.Sprintf("%s\n\nLog: %s", msg, logPath)
+		}
+		ui.ShowError("DawnChat Update Failed", detail)
+	}
 	os.Exit(1)
 }
 
 func main() {
 	jobPath := flag.String("job", "", "path to the update job JSON file")
+	noUI := flag.Bool("no-ui", false, "disable the native progress window")
 	flag.Parse()
 	if *jobPath == "" {
 		fmt.Fprintln(os.Stderr, "usage: dawnchat-updater -job <job.json>")
@@ -80,12 +89,20 @@ func main() {
 	// cleanup or Windows cannot delete the tree — there is no defer-close for
 	// that reason; closeLog is called explicitly ahead of cleanupStaging.
 
+	var ui progressUI = noopUI{}
+	if !*noUI {
+		ui = newProgressUI()
+	}
+	defer ui.Close()
+
 	l.log("updater starting (job %s)", *jobPath)
 	l.log("pid=%d install=%q asset=%q staging=%q exe=%q appimage=%q",
 		job.PID, job.InstallDir, job.AssetPath, job.StagingDir, job.ExePath, job.AppImagePath)
 
+	ui.SetStatus("Validating update...")
+	ui.SetProgress(0, 0)
 	if err := validateJob(&job); err != nil {
-		fatal(l, "validation refused the update: %v", err)
+		fatal(l, ui, logPath, "validation refused the update: %v", err)
 	}
 	l.log("validation passed")
 
@@ -93,34 +110,62 @@ func main() {
 	// Doing it here (rather than in the app) means no console-subsystem child
 	// processes are ever spawned from the GUI app, and no shell of any kind
 	// exists anywhere in the update chain.
+	ui.SetStatus("Extracting update...")
 	extracted := filepath.Join(job.StagingDir, "extracted")
 	if err := os.MkdirAll(extracted, 0o755); err != nil {
-		fatal(l, "cannot create extraction dir: %v", err)
+		fatal(l, ui, logPath, "cannot create extraction dir: %v", err)
 	}
-	if err := extractAsset(l, job.AssetPath, extracted); err != nil {
-		fatal(l, "extraction failed: %v", err)
+	extractProgress := func(current, total int) {
+		if total > 0 {
+			ui.SetStatus(fmt.Sprintf("Extracting update (%d / %d)...", current, total))
+			// Map extraction to 0..50% of overall progress.
+			ui.SetProgress(current, total*2)
+		} else if current > 0 {
+			ui.SetStatus(fmt.Sprintf("Extracting update (%d files)...", current))
+			ui.SetProgress(0, 0)
+		}
+	}
+	if err := extractAsset(l, job.AssetPath, extracted, extractProgress); err != nil {
+		fatal(l, ui, logPath, "extraction failed: %v", err)
 	}
 	job.PayloadDir = extracted
 	if err := validatePayload(&job); err != nil {
-		fatal(l, "payload validation refused the update: %v", err)
+		fatal(l, ui, logPath, "payload validation refused the update: %v", err)
 	}
 	l.log("extraction completed and validated")
 
+	ui.SetStatus("Waiting for DawnChat to close...")
+	ui.SetProgress(0, 0)
 	waitForProcessExit(l, job.PID, 60*time.Second)
 
+	ui.SetStatus("Installing update...")
+	applyProgress := func(current, total int) {
+		if total > 0 {
+			ui.SetStatus(fmt.Sprintf("Installing files (%d / %d)...", current, total))
+			// Map apply to 50..100% of overall progress.
+			ui.SetProgress(total+current, total*2)
+		}
+	}
 	if job.AppImagePath != "" {
+		ui.SetProgress(1, 2)
 		err = applyAppImage(l, &job)
+		if err == nil {
+			ui.SetProgress(2, 2)
+		}
 	} else {
-		err = applyTree(l, &job)
+		err = applyTree(l, &job, applyProgress)
 	}
 	if err != nil {
-		fatal(l, "apply failed: %v", err)
+		fatal(l, ui, logPath, "apply failed: %v", err)
 	}
 	l.log("apply completed")
 
+	ui.SetStatus("Relaunching DawnChat...")
+	ui.SetProgress(1, 1)
 	relaunch(l, job.ExePath)
 
 	l.log("updater finished; cleaning staging")
+	ui.Close()
 	closeLog(l)
 	if err := cleanupStaging(l, job.StagingDir); err != nil {
 		// The staging tree remains — leave the explanation inside it.

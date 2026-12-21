@@ -61,6 +61,14 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos
       - run: flutter test
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - name: Test updater helper
+        working-directory: updater
+        env:
+          GOWORK: off
+        run: go test -v ./...
 
   android:
     name: Android
@@ -468,7 +476,9 @@ jobs:
         with:
           workspaces: project/rust
       - name: Set unique build number
-        run: echo "BUILD_NUMBER=$(( $(date +%s) / 60 ))" >> "$GITHUB_ENV"
+        run: |
+          $n = [int64][math]::Floor([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() / 60)
+          "BUILD_NUMBER=$n" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       # On releases, the version input becomes the app version (versionName /
       # CFBundleShortVersionString); --build-number still supplies the +N.
       - name: Set app version from release input

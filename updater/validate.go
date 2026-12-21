@@ -25,7 +25,10 @@ func validateJob(job *Job) error {
 		return fmt.Errorf("staging dir: %w", err)
 	}
 	job.StagingDir = staging
-	tmp := filepath.Clean(os.TempDir())
+	tmp, err := cleanAbs(os.TempDir())
+	if err != nil {
+		return fmt.Errorf("temp dir: %w", err)
+	}
 	if !withinDir(tmp, staging) {
 		return fmt.Errorf("staging dir %q is not inside the OS temp dir %q", staging, tmp)
 	}
@@ -56,6 +59,19 @@ func validateJob(job *Job) error {
 		return fmt.Errorf("install dir %q does not exist or is not a directory", job.InstallDir)
 	}
 
+	if job.AppImagePath != "" {
+		// AppImage updates replace a single file in place — never sibling files
+		// in the parent directory — so shared folders like ~/Downloads,
+		// ~/Desktop, ~/Documents, or $HOME are legitimate locations.
+		if depthBelowRoot(job.AppImagePath) < 2 {
+			return fmt.Errorf("appimage path %q is too shallow", job.AppImagePath)
+		}
+		if st, err := os.Stat(job.AppImagePath); err != nil || !st.Mode().IsRegular() {
+			return fmt.Errorf("appimage %q does not exist or is not a regular file", job.AppImagePath)
+		}
+		return nil
+	}
+
 	// Depth gate: refuse anything at or above two segments below the volume
 	// root. This rules out drive roots, filesystem roots, and profile roots —
 	// the shape of every catastrophic outcome.
@@ -66,7 +82,11 @@ func validateJob(job *Job) error {
 	// Home/profile gate: the install dir must not BE the user's home or its
 	// direct children that are shared spaces (Desktop, Documents, Downloads).
 	if home, err := os.UserHomeDir(); err == nil {
-		home = filepath.Clean(home)
+		if canonical, err := cleanAbs(home); err == nil {
+			home = canonical
+		} else {
+			home = filepath.Clean(home)
+		}
 		if strings.EqualFold(job.InstallDir, home) {
 			return fmt.Errorf("install dir is the user home directory")
 		}
@@ -236,8 +256,14 @@ func cleanupStaging(l *logger, staging string) error {
 	// Re-validate immediately before deleting: the ONLY recursive delete in
 	// this program must never be aimed at anything but a validated staging
 	// tree inside the OS temp dir.
-	tmp := filepath.Clean(os.TempDir())
-	clean := filepath.Clean(staging)
+	tmp, err := cleanAbs(os.TempDir())
+	if err != nil {
+		return fmt.Errorf("refusing cleanup: temp dir: %w", err)
+	}
+	clean, err := cleanAbs(staging)
+	if err != nil {
+		return fmt.Errorf("refusing cleanup: staging dir: %w", err)
+	}
 	if !withinDir(tmp, clean) {
 		return fmt.Errorf("refusing cleanup: %q is not inside temp %q", clean, tmp)
 	}

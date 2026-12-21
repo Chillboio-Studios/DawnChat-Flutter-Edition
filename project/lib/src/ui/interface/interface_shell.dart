@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io' show exit;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:provider/provider.dart';
@@ -17,10 +16,10 @@ import '../widgets.dart';
 import 'server_rail.dart';
 import 'sidebars.dart';
 import '../../core/i18n.dart';
+import '../../core/updater.dart';
 import '../modals/app_dialog.dart';
 import '../quick_switcher.dart';
 import '../settings/settings_pages.dart';
-import '../../updater/desktop_updater.dart';
 
 /// Parsed in-app location used to pick sidebars.
 class NavTarget {
@@ -68,6 +67,8 @@ class _InterfaceShellState extends State<InterfaceShell> {
   late final ClientStore _store;
   late final SoundService _sounds;
   late final KeybindDispatcher _keybinds;
+  DesktopUpdater? _updater;
+  String? _promptedUpdateTag;
   StreamSubscription<Json>? _eventsSub;
   bool _quickSwitcherOpen = false;
 
@@ -84,6 +85,14 @@ class _InterfaceShellState extends State<InterfaceShell> {
     _sounds = context.read<SoundService>();
     _store.dmCall.addListener(_onCallUpdate);
     _eventsSub = _store.events.listen(_onStoreEvent);
+    if (updaterSupported) {
+      try {
+        _updater = context.read<DesktopUpdater>();
+        _updater?.addListener(_onUpdaterChange);
+      } catch (_) {
+        // Widget tests may mount InterfaceShell without a DesktopUpdater provider.
+      }
+    }
     _keybinds = KeybindDispatcher(context.read<SettingsStore>());
     _keybinds.listen(AppKeybindAction.quickSwitch, () {
       if (_store.authState == AuthState.loggedIn && _store.ready) {
@@ -96,94 +105,123 @@ class _InterfaceShellState extends State<InterfaceShell> {
         _channelIdFromLocation(widget.location),
       );
       _checkChangelog();
-      _checkUpdate();
+      _onUpdaterChange();
     });
   }
 
-  /// Checks GitHub releases for a newer desktop build (Windows/Linux).
-  Future<void> _checkUpdate() async {
-    if (!mounted || !DesktopUpdater.isSupported) return;
-    final update = await DesktopUpdater.check();
-    if (update == null || !mounted) return;
-    await _showUpdateDialog(update);
+  void _onUpdaterChange() {
+    if (!mounted) return;
+    final updater = _updater;
+    if (updater == null) return;
+    final status = updater.status;
+    if (status != UpdateStatus.available &&
+        status != UpdateStatus.downloading &&
+        status != UpdateStatus.readyToApply) {
+      return;
+    }
+    final info = updater.update;
+    if (info == null || _promptedUpdateTag == info.tag) return;
+    _promptedUpdateTag = info.tag;
+    _showUpdateDialog(updater, info);
   }
 
-  Future<void> _showUpdateDialog(ReleaseInfo update) async {
-    var progress = 0.0;
-    var installing = false;
-    var shouldExit = false;
+  Future<void> _showUpdateDialog(
+    DesktopUpdater updater,
+    UpdateInfo info,
+  ) async {
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (c) => StatefulBuilder(
-        builder: (c, set) => AlertDialog(
-          title: Text(tr('Update available')),
-          content: SizedBox(
-            width: 420,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  tr('DawnChat {v} is available.', {'v': update.version}),
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-                if (update.notes.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxHeight: 160),
-                    child: SingleChildScrollView(
-                      child: Text(
-                        update.notes,
-                        style: const TextStyle(fontSize: 12),
-                        maxLines: 12,
-                        overflow: TextOverflow.ellipsis,
+      builder: (c) => AnimatedBuilder(
+        animation: updater,
+        builder: (c, _) {
+          final status = updater.status;
+          final busy = status == UpdateStatus.downloading ||
+              status == UpdateStatus.applying;
+          final ready = status == UpdateStatus.readyToApply;
+          final pct = (updater.downloadProgress * 100).toStringAsFixed(0);
+          return AlertDialog(
+            title: Text(tr('Update available')),
+            content: SizedBox(
+              width: 420,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    tr('DawnChat {v} is available.', {'v': info.versionLabel}),
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  if (info.notes.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxHeight: 160),
+                      child: SingleChildScrollView(
+                        child: Text(
+                          info.notes,
+                          style: const TextStyle(fontSize: 12),
+                          maxLines: 12,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ),
-                  ),
+                  ],
+                  if (status == UpdateStatus.downloading) ...[
+                    const SizedBox(height: 12),
+                    LinearProgressIndicator(
+                      value: updater.downloadProgress > 0
+                          ? updater.downloadProgress
+                          : null,
+                    ),
+                    const SizedBox(height: 4),
+                    Text('$pct%', style: const TextStyle(fontSize: 11)),
+                  ] else if (status == UpdateStatus.applying) ...[
+                    const SizedBox(height: 12),
+                    const LinearProgressIndicator(),
+                    const SizedBox(height: 4),
+                    Text(
+                      tr('Launching updater...'),
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                  ] else if (status == UpdateStatus.error &&
+                      (updater.errorMessage ?? '').isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      updater.errorMessage!,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: Theme.of(c).colorScheme.error,
+                      ),
+                    ),
+                  ],
                 ],
-                if (installing) ...[
-                  const SizedBox(height: 12),
-                  LinearProgressIndicator(value: progress),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${(progress * 100).toStringAsFixed(0)}%',
-                    style: const TextStyle(fontSize: 11),
-                  ),
-                ],
-              ],
+              ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: installing
-                  ? null
-                  : () {
-                      shouldExit = true;
-                      Navigator.pop(c);
-                    },
-              child: Text(tr('Later')),
-            ),
-            FilledButton(
-              onPressed: installing || shouldExit
-                  ? null
-                  : () async {
-                      set(() => installing = true);
-                      final quit = await DesktopUpdater.install(
-                        update,
-                        onProgress: (p) => set(() => progress = p),
-                      );
-                      if (quit) {
-                        shouldExit = true;
-                        exit(0);
-                      } else {
-                        set(() => installing = false);
-                      }
-                    },
-              child: Text(tr('Update now')),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: status == UpdateStatus.applying
+                    ? null
+                    : () => Navigator.pop(c),
+                child: Text(tr('Later')),
+              ),
+              FilledButton(
+                onPressed: busy
+                    ? null
+                    : () async {
+                        if (!ready) {
+                          await updater.download();
+                        }
+                        if (updater.status == UpdateStatus.readyToApply) {
+                          await updater.applyAndRestart();
+                        }
+                      },
+                child: Text(
+                  ready ? tr('Restart & install') : tr('Update now'),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -215,6 +253,7 @@ class _InterfaceShellState extends State<InterfaceShell> {
   @override
   void dispose() {
     _keybinds.dispose();
+    _updater?.removeListener(_onUpdaterChange);
     _voice.lastError.removeListener(_onVoiceError);
     _store.dmCall.removeListener(_onCallUpdate);
     _eventsSub?.cancel();

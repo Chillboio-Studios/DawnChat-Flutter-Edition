@@ -4,6 +4,7 @@ package main
 
 import (
 	"os/exec"
+	"path/filepath"
 	"syscall"
 )
 
@@ -26,7 +27,7 @@ func processAlive(pid int) bool {
 // with -H windowsgui, so neither it nor the child ever shows a console window.
 func relaunch(l *logger, exe string) {
 	cmd := exec.Command(exe)
-	cmd.Dir = dirOf(exe)
+	cmd.Dir = filepath.Dir(exe)
 	cmd.SysProcAttr = &syscall.SysProcAttr{
 		CreationFlags: 0x00000008 | 0x00000200, // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
 	}
@@ -39,14 +40,5 @@ func relaunch(l *logger, exe string) {
 	if cmd.Process != nil {
 		cmd.Process.Release()
 	}
-}
-
-func dirOf(p string) string {
-	for i := len(p) - 1; i >= 0; i-- {
-		if p[i] == 92 || p[i] == '/' {
-			return p[:i]
-		}
-	}
-	return "."
 }
 

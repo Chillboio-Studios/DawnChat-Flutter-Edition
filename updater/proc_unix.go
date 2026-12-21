@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"syscall"
 )
 
@@ -20,6 +21,18 @@ func processAlive(pid int) bool {
 
 // relaunch starts the updated app detached from our process group.
 func relaunch(l *logger, exe string) {
+	if runtime.GOOS == "darwin" {
+		if bundle := macAppBundle(exe); bundle != "" {
+			cmd := exec.Command("open", "-a", bundle)
+			if err := cmd.Start(); err == nil {
+				l.log("relaunched bundle %q via open", bundle)
+				if cmd.Process != nil {
+					cmd.Process.Release()
+				}
+				return
+			}
+		}
+	}
 	cmd := exec.Command(exe)
 	cmd.Dir = filepath.Dir(exe)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}

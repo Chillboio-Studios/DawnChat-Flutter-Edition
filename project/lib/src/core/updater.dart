@@ -8,22 +8,25 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'links.dart';
 
 /// Desktop self-updater. Checks GitHub releases for a newer build, downloads
-/// the platform asset in the background, and applies it via a small detached
-/// helper script that waits for this process to exit before swapping files
-/// and relaunching.
+/// the platform asset in the background, and applies it via the standalone
+/// Go updater binary (`dawnchat-updater`) that validates paths, waits for
+/// this process to exit, overlay-copies payload files, and relaunches.
 ///
 /// Channels: edge builds (`APP_VERSION_LABEL` = `BE-<sha>`) track the bleeding
-/// edge prereleases; release builds (empty label) track stable releases.
+/// edge prereleases; release builds (empty label) track stable releases;
+/// PR builds (`pr-<id>`) do not self-update.
 /// Mobile and web are out of scope — stores and the docker image handle those.
 const updaterRepoOwner = 'Chillboio-Studios';
 const updaterRepoName = 'DawnChat-Flutter-Edition';
 
 bool get updaterSupported {
   if (kIsWeb) return false;
+  if (const bool.fromEnvironment('DAWNCHAT_DISABLE_UPDATER')) return false;
   return Platform.isWindows || Platform.isMacOS || Platform.isLinux;
 }
 
 bool get isEdgeBuild => appVersionLabel.startsWith('BE-');
+bool get isPrBuild => appVersionLabel.startsWith('pr-');
 
 /// The commit sha embedded in edge build labels, or null for stable builds.
 String? get edgeBuildSha {
@@ -65,7 +68,7 @@ enum UpdateStatus {
 /// Non-numeric segments compare as zero; missing segments are zero.
 int compareVersions(String a, String b) {
   List<int> parts(String v) {
-    final clean = v.startsWith('v') ? v.substring(1) : v;
+    final clean = v.trim().replaceFirst(RegExp(r'^[vV]'), '');
     final core = clean.split('+').first.split('-').first;
     final segs = core.split('.');
     final out = <int>[];
@@ -153,8 +156,13 @@ bool stableUpdateAvailable(String releaseTag, String localVersion) {
 /// different from this one. Shas are unordered, so any mismatch is treated
 /// as an update — edge users always move with the branch tip.
 bool edgeUpdateAvailable(String targetCommit, String localSha) {
-  if (targetCommit.isEmpty || localSha.isEmpty) return false;
-  return !targetCommit.startsWith(localSha) && !localSha.startsWith(targetCommit);
+  final target = targetCommit.trim().toLowerCase();
+  final local = localSha.trim().toLowerCase();
+  if (target.isEmpty || local.isEmpty) return false;
+  // A branch name (e.g. "bleeding") in target_commitish is not a commit SHA
+  // and would never match localSha, causing an infinite update loop.
+  if (!RegExp(r'^[0-9a-f]{7,40}$').hasMatch(target)) return false;
+  return !target.startsWith(local) && !local.startsWith(target);
 }
 
 class DesktopUpdater extends ChangeNotifier {
@@ -229,9 +237,11 @@ class DesktopUpdater extends ChangeNotifier {
   }
 
   Future<UpdateInfo?> _fetchUpdate() async {
-    final client = HttpClient();
+    if (isPrBuild) return null;
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 15)
+      ..userAgent = 'dawnchat-updater';
     try {
-      client.userAgent = 'dawnchat-updater';
       if (isEdgeBuild) {
         final sha = edgeBuildSha;
         if (sha == null) return null;
@@ -286,28 +296,36 @@ class DesktopUpdater extends ChangeNotifier {
     downloadedBytes = 0;
     errorMessage = null;
     _emit();
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 15)
+      ..userAgent = 'dawnchat-updater';
     try {
+      await _cleanupStaging();
       final tmp = await Directory.systemTemp.createTemp('dawnchat-update-');
       _stagingDir = tmp;
-      final assetFile = File('${tmp.path}${Platform.pathSeparator}${info.downloadUrl.split('/').last}');
-      final client = HttpClient();
-      client.userAgent = 'dawnchat-updater';
+      final fileName = Uri.parse(info.downloadUrl).pathSegments.last;
+      final assetFile = File('${tmp.path}${Platform.pathSeparator}$fileName');
       final req = await client.getUrl(Uri.parse(info.downloadUrl));
       final resp = await req.close();
       if (resp.statusCode != 200) {
         throw StateError('download failed: HTTP ${resp.statusCode}');
       }
       final sink = assetFile.openWrite();
-      await for (final chunk in resp) {
-        sink.add(chunk);
-        downloadedBytes += chunk.length;
-        if (info.sizeBytes > 0) {
-          downloadProgress = downloadedBytes / info.sizeBytes;
+      try {
+        await for (final chunk in resp) {
+          sink.add(chunk);
+          downloadedBytes += chunk.length;
+          if (info.sizeBytes > 0) {
+            downloadProgress = (downloadedBytes / info.sizeBytes).clamp(0.0, 1.0);
+          }
+          _emit();
         }
-        _emit();
+      } finally {
+        await sink.close();
       }
-      await sink.close();
-      client.close();
+      if (downloadedBytes == 0) {
+        throw StateError('download failed: empty response body');
+      }
       // No extraction here: the standalone Go helper extracts the archive
       // itself (pure stdlib). Nothing in this process ever spawns tar/unzip
       // or a shell — console-subsystem children of a GUI app flash a console
@@ -318,6 +336,8 @@ class DesktopUpdater extends ChangeNotifier {
       status = UpdateStatus.error;
       errorMessage = e.toString();
       unawaited(_cleanupStaging());
+    } finally {
+      client.close(force: true);
     }
     _emit();
   }
@@ -366,10 +386,14 @@ class DesktopUpdater extends ChangeNotifier {
       );
     }
 
-    // The helper runs from its own copy outside the staging tree, because on
-    // Windows a running executable cannot be deleted — and staging cleanup is
-    // one of its jobs.
-    final runCopy = File('${Directory.systemTemp.path}${Platform.pathSeparator}$helperName');
+    // The helper runs from its own PID-scoped copy outside the staging tree,
+    // because on Windows a running executable cannot be deleted (and staging
+    // cleanup is one of its jobs), and a fixed filename can collide with a
+    // still-exiting or AV-scanned copy from a prior run.
+    final runCopyName = Platform.isWindows
+        ? 'dawnchat-updater-$pid.exe'
+        : 'dawnchat-updater-$pid';
+    final runCopy = File('${Directory.systemTemp.path}${Platform.pathSeparator}$runCopyName');
     await bundled.copy(runCopy.path);
     if (!Platform.isWindows) {
       await Process.run('chmod', ['+x', runCopy.path]);
