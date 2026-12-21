@@ -1,0 +1,17 @@
+# Screen-share audio capture exclusions — one executable name per line.
+#
+# When you share your SCREEN (not a single window), DawnChat captures the
+# audio of every application individually and mixes it — except the ones
+# listed here. Audio from these processes never enters the share.
+#
+# The following are always excluded even without this file:
+#   dawnchat.exe            (the call itself — prevents echoing the call back)
+#   voicemeeter.exe / voicemeeter_x64.exe / voicemeeter8.exe /
+#   voicemeeter8x64.exe / voicemeeterpro.exe / voicemeeterpro_x64.exe
+#   voicemod.exe / voicemoddesktop.exe
+# (mixer apps re-render everything they mix — including the call — as their
+#  own audio, so capturing them echoes the call back to everyone)
+#
+# Add your own below, one per line, case-insensitive. '#' starts a comment.
+# Example:
+# some-game-overlay.exe

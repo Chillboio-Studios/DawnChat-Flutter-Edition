@@ -91,6 +91,11 @@ dependencies:
   material_ui: ^1.14.0
 dependency_overrides:
   cli_util: ^0.6.2
+  # Vendored fork: the Windows screen-audio capturer is extended for
+  # multi-process additive capture with an exe exclusion list (stock
+  # upstream only supports excluding a single process tree).
+  flutter_webrtc:
+    path: third_party/flutter_webrtc
 
 dev_dependencies:
   flutter_test:

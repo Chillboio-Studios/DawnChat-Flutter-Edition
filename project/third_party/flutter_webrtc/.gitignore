@@ -1,0 +1,9 @@
+# Vendored fork of flutter_webrtc — build-time downloads must never be
+# committed: the libwebrtc prebuilt binaries (~400 MB) are fetched into the
+# source tree by third_party/CMakeLists.txt on first build.
+third_party/downloads/
+third_party/libwebrtc/
+
+# Standard Flutter/Dart build artifacts.
+.dart_tool/
+build/

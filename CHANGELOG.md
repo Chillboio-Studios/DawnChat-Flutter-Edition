@@ -5,6 +5,20 @@ Versions follow the stable release tags; edge builds are not listed.
 
 ## [2.0.7] — Unreleased
 
+### Added
+
+- **Screen shares on Windows now capture audio per application.** Instead
+  of one all-or-nothing desktop mix, every application producing sound is
+  captured on its own channel and mixed in software (Windows 10 2004 and
+  newer; older systems keep the previous whole-desktop capture). DawnChat
+  itself is always excluded, so call participants never hear their own
+  voices echoed back — and so are virtual-mixer applications (Voicemeeter,
+  Voicemod), which otherwise double every sound they process. Additional
+  applications can be excluded by listing their executable names in
+  `share-audio-exclusions.txt` next to the app (a commented template ships
+  with the installer). Window shares were already per-application and are
+  unchanged.
+
 ### Fixed
 
 - **Admin policy page went blank whenever changes existed.** The

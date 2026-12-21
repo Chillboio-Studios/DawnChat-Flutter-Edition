@@ -38,3 +38,10 @@ target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)
+
+# Ship the screen-share audio exclusion template next to the executable so
+# users can extend the capture blacklist without recompiling.
+add_custom_command(TARGET ${BINARY_NAME} POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+    "${CMAKE_CURRENT_SOURCE_DIR}/share-audio-exclusions.txt"
+    "$<TARGET_FILE_DIR:${BINARY_NAME}>/share-audio-exclusions.txt")
