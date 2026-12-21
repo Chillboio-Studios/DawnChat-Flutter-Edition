@@ -7,7 +7,6 @@ import 'package:scrollable_positioned_list/scrollable_positioned_list.dart';
 import '../../api/client_store.dart';
 import '../../api/permissions.dart';
 import '../../router.dart';
-import '../../state/settings_store.dart';
 import '../../theme/tokens.dart';
 import '../messaging/message_tile.dart';
 import '../messaging/time_utils.dart';
@@ -491,7 +490,6 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final store = context.watch<ClientStore>();
-    context.watch<SettingsStore>();
     final cs = Theme.of(context).colorScheme;
     final canReadHistory = store.can(id, Perm.readMessageHistory);
     if (canReadHistory != _canReadHistory) {
@@ -565,12 +563,15 @@ class _MessageListState extends State<MessageList> with WidgetsBindingObserver {
         final e = _entries[i];
         switch (e) {
           case _Msg():
-            return MessageTile(
+            return RepaintBoundary(
               key: ValueKey(e.message['_id']),
-              message: e.message,
-              serverId: serverId,
-              tail: e.tail,
-              highlight: e.message['_id'] == (_jumpedTo ?? widget.highlightId),
+              child: MessageTile(
+                message: e.message,
+                serverId: serverId,
+                tail: e.tail,
+                highlight:
+                    e.message['_id'] == (_jumpedTo ?? widget.highlightId),
+              ),
             );
           case _Divider():
             return MessageDivider(date: e.date, unread: e.unread);
