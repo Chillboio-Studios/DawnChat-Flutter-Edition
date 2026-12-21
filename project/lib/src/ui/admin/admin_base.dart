@@ -360,3 +360,257 @@ Future<bool> confirmYesNo(
   );
   return result ?? false;
 }
+
+/// Visual metadata for helpdesk ticket statuses.
+({String label, Color color, IconData icon}) ticketStatusMeta(
+  String status,
+  ColorScheme cs,
+) {
+  return switch (status) {
+    'open' => (
+      label: 'Open',
+      color: cs.primary,
+      icon: Icons.markunread_outlined,
+    ),
+    'in_progress' => (
+      label: 'In Progress',
+      color: Colors.amber.shade700,
+      icon: Icons.pending_actions_outlined,
+    ),
+    'resolved' => (
+      label: 'Resolved',
+      color: Colors.green.shade600,
+      icon: Icons.check_circle_outline,
+    ),
+    'closed' => (
+      label: 'Closed',
+      color: cs.outline,
+      icon: Icons.lock_outline,
+    ),
+    _ => (
+      label: status.replaceAll('_', ' '),
+      color: cs.outline,
+      icon: Icons.confirmation_number_outlined,
+    ),
+  };
+}
+
+/// Visual metadata for helpdesk ticket priorities.
+({String label, Color color, IconData icon}) ticketPriorityMeta(
+  String priority,
+  ColorScheme cs,
+) {
+  return switch (priority) {
+    'urgent' => (
+      label: 'Urgent',
+      color: cs.error,
+      icon: Icons.priority_high,
+    ),
+    'high' => (
+      label: 'High',
+      color: Colors.deepOrange.shade600,
+      icon: Icons.keyboard_double_arrow_up,
+    ),
+    'normal' => (
+      label: 'Normal',
+      color: cs.primary,
+      icon: Icons.remove,
+    ),
+    'low' => (
+      label: 'Low',
+      color: cs.outline,
+      icon: Icons.keyboard_arrow_down,
+    ),
+    _ => (
+      label: priority,
+      color: cs.outline,
+      icon: Icons.remove,
+    ),
+  };
+}
+
+/// Visual metadata for safety report statuses.
+({String label, Color color, IconData icon}) reportStatusMeta(
+  String status,
+  ColorScheme cs,
+) {
+  return switch (status) {
+    'Created' || 'created' => (
+      label: 'Open',
+      color: cs.error,
+      icon: Icons.flag,
+    ),
+    'Resolved' || 'resolved' => (
+      label: 'Resolved',
+      color: Colors.green.shade600,
+      icon: Icons.check_circle_outline,
+    ),
+    'Rejected' || 'rejected' => (
+      label: 'Rejected',
+      color: cs.outline,
+      icon: Icons.cancel_outlined,
+    ),
+    _ => (
+      label: status,
+      color: cs.outline,
+      icon: Icons.flag_outlined,
+    ),
+  };
+}
+
+/// Compact human-friendly relative timestamp for helpdesk queues and timelines.
+String formatAdminRelativeTime(String? raw, {DateTime? now}) {
+  if (raw == null || raw.isEmpty) return '';
+  final dt = DateTime.tryParse(raw)?.toUtc();
+  if (dt == null) return raw.split('T').first;
+  final ref = (now ?? DateTime.now()).toUtc();
+  final diff = ref.difference(dt);
+  if (diff.isNegative) return raw.split('T').first;
+  if (diff.inSeconds < 60) return 'just now';
+  if (diff.inMinutes < 60) return '${diff.inMinutes}m ago';
+  if (diff.inHours < 24) return '${diff.inHours}h ago';
+  if (diff.inDays < 7) return '${diff.inDays}d ago';
+  return '${dt.year}-${dt.month.toString().padLeft(2, '0')}-${dt.day.toString().padLeft(2, '0')}';
+}
+
+/// Compact semantic pill badge for status, priority, or metadata tags.
+class AdminStatusPill extends StatelessWidget {
+  const AdminStatusPill({
+    super.key,
+    required this.label,
+    required this.color,
+    this.icon,
+    this.compact = false,
+  });
+
+  final String label;
+  final Color color;
+  final IconData? icon;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: compact ? 6 : 8,
+        vertical: compact ? 2 : 3,
+      ),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withValues(alpha: 0.35), width: 1),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: compact ? 11 : 13, color: color),
+            const SizedBox(width: 4),
+          ],
+          Text(
+            tr(label),
+            style: TextStyle(
+              fontSize: compact ? 10 : 11,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Interactive KPI metric card used in the Admin Overview dashboard.
+class AdminStatCard extends StatelessWidget {
+  const AdminStatCard({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.icon,
+    required this.accent,
+    this.subtitle,
+    this.onTap,
+  });
+
+  final String label;
+  final String value;
+  final IconData icon;
+  final Color accent;
+  final String? subtitle;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.cs;
+    return Material(
+      color: cs.surfaceContainerLow,
+      borderRadius: BorderRadius.circular(Radii.lg),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(Radii.lg),
+        child: Container(
+          width: 196,
+          padding: const EdgeInsets.all(Gap.md),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(Radii.lg),
+            border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.6)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: accent.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(Radii.md),
+                    ),
+                    child: Icon(icon, size: 18, color: accent),
+                  ),
+                  const Spacer(),
+                  if (onTap != null)
+                    Icon(
+                      Icons.arrow_outward,
+                      size: 16,
+                      color: cs.onSurfaceVariant,
+                    ),
+                ],
+              ),
+              const SizedBox(height: Gap.md),
+              Text(
+                value,
+                style: TextStyle(
+                  fontSize: 26,
+                  fontWeight: FontWeight.w800,
+                  color: cs.onSurface,
+                  height: 1.0,
+                ),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                tr(label),
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: cs.onSurfaceVariant,
+                ),
+              ),
+              if (subtitle != null) ...[
+                const SizedBox(height: 2),
+                Text(
+                  tr(subtitle!),
+                  style: TextStyle(fontSize: 11, color: cs.outline),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
