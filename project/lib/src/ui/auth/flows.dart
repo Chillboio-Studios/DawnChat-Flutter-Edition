@@ -236,6 +236,9 @@ class _FlowLoginState extends State<FlowLogin> {
       store.users[id] = created;
       store.refresh();
     }
+    // The user profile now exists, so the events service will accept the
+    // session: start the realtime connection deferred by the bootstrap gate.
+    store.connectRealtime();
     if (!mounted) return;
     final badges = (created['badges'] as Map?)?.cast<String, dynamic>() ?? {};
     await _showPostOnboardingSheets(

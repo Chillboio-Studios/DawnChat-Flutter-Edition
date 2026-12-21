@@ -635,6 +635,44 @@ class ClientStore extends ChangeNotifier {
     _applyLimitTier(session.userId);
     authState = AuthState.loggedIn;
     notifyListeners();
+    unawaited(_connectGated(session.token, _clientGeneration));
+  }
+
+  /// The events service authenticates websocket tokens against the user
+  /// profile, which does not exist until onboarding completes. Connecting
+  /// before then yields a deterministic InvalidSession error frame on an
+  /// otherwise perfectly valid session, and the backoff loop would spin on
+  /// it for the entire onboarding flow. Probe the onboarding state first and
+  /// defer realtime until the profile exists; the onboarding UI calls
+  /// [connectRealtime] once `/onboard/complete` succeeds.
+  Future<void> _connectGated(String token, int generation) async {
+    var onboarding = false;
+    try {
+      final r = await api.get('/onboard/hello');
+      onboarding = r is Map && r['onboarding'] == true;
+    } catch (_) {
+      // A transient probe failure must not strand realtime for normal
+      // accounts: fall through to the plain connect, matching previous
+      // behaviour. Genuinely dead sessions are still expired by the REST
+      // hooks regardless of what happens here.
+    }
+    if (generation != _clientGeneration) return;
+    if (token != api.token) return;
+    if (onboarding) return;
+    // The guarded connect keeps this race-free with the onboarding flow's
+    // own connectRealtime() call when the probe is still in flight at the
+    // moment `/onboard/complete` lands.
+    connectRealtime();
+  }
+
+  /// Starts the events websocket if it is not already up. Called by the
+  /// onboarding flow after `/onboard/complete` creates the user profile,
+  /// which is the first moment the events service will accept the session.
+  void connectRealtime() {
+    if (connection == LinkState.connected ||
+        connection == LinkState.connecting) {
+      return;
+    }
     _connect();
   }
 
