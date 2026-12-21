@@ -19,8 +19,10 @@ const updaterRepoOwner = 'Chillboio-Studios';
 const updaterRepoName = 'DawnChat-Flutter-Edition';
 
 bool get updaterSupported {
-  if (kIsWeb) return false;
-  return Platform.isWindows || Platform.isMacOS || Platform.isLinux;
+  // HARD DISABLED: the shell-script swapper destroyed user files (install dir
+  // and parent directory contents). No checks, no downloads, no applies until
+  // the updater is rewritten as a validated standalone binary.
+  return false;
 }
 
 bool get isEdgeBuild => appVersionLabel.startsWith('BE-');
