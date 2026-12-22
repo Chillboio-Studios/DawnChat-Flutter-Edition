@@ -66,6 +66,15 @@ Versions follow the stable release tags; edge builds are not listed.
 
 ### Fixed
 
+- **Login could strand users on a permanent loading screen during a server
+  restart.** After credentials are accepted the app waits for the realtime
+  connection before showing anything useful — and that wait was a bare
+  spinner with no way forward or back. If the events service was restarting
+  or the network blocked the socket, the spinner never ended and the only
+  way out was killing the app. The loading gate now escalates after a grace
+  period to an explainer with a retry button (which forces a fresh connect
+  instead of waiting out the backoff loop) and a sign-out escape, so no
+  point in the experience leaves the user stuck.
 - **No server could ever apply for Discover.** The server-settings Discover
   page treated the endpoint's 404 — the normal response for a server that
   has never applied — as a hard failure and showed an error instead of the

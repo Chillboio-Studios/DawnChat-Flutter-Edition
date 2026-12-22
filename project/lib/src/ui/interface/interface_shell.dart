@@ -430,7 +430,7 @@ class _InterfaceShellState extends State<InterfaceShell> {
         backgroundColor: cs.surfaceContainerHigh,
         body: store.connection == LinkState.offline
             ? _Offline(onRetry: store.init)
-            : const LoadingScreen(),
+            : const _Connecting(),
       );
     }
 
@@ -628,6 +628,98 @@ class _DrawerContent extends StatelessWidget {
   @override
   Widget build(BuildContext context) =>
       Container(color: context.cs.surfaceContainerLow, child: child);
+}
+
+/// Post-login loading gate. The socket retries silently forever, so a bare
+/// spinner here can strand the user when anything blocks the connection —
+/// filtered networks, a server hiccup, a blackholed first connect with no
+/// underlying timeout. After a grace period the screen escalates to an
+/// explainer with a manual retry (which forces a fresh connect rather than
+/// waiting out the backoff loop) and a sign-out escape, so there is no
+/// point in the experience with no way forward.
+class _Connecting extends StatefulWidget {
+  const _Connecting();
+
+  @visibleForTesting
+  static const escalationDelay = Duration(seconds: 12);
+
+  @override
+  State<_Connecting> createState() => _ConnectingState();
+}
+
+class _ConnectingState extends State<_Connecting> {
+  Timer? _timer;
+  bool _escalated = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _arm();
+  }
+
+  void _arm() {
+    _timer?.cancel();
+    _timer = Timer(_Connecting.escalationDelay, () {
+      if (mounted) setState(() => _escalated = true);
+    });
+  }
+
+  void _retry() {
+    context.read<ClientStore>().reconnectRealtime();
+    setState(() {
+      _escalated = false;
+      _arm();
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_escalated) return const LoadingScreen();
+    final cs = context.cs;
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 340),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Wordmark(width: 140),
+            const SizedBox(height: 24),
+            Text(
+              tr('Taking longer than expected…'),
+              style: TextStyle(
+                color: cs.onSurface,
+                fontSize: 17,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              tr(
+                'The realtime connection has not answered yet. Check your connection and try again.',
+              ),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: cs.onSurfaceVariant, height: 1.4),
+            ),
+            const SizedBox(height: 20),
+            FilledButton(
+              onPressed: _retry,
+              child: Text(tr('Try again')),
+            ),
+            TextButton(
+              onPressed: () => context.read<ClientStore>().logout(),
+              child: Text(tr('Sign out')),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _Offline extends StatelessWidget {

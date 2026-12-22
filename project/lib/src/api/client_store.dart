@@ -676,6 +676,18 @@ class ClientStore extends ChangeNotifier {
     _connect();
   }
 
+  /// Drops the current socket attempt and reconnects immediately. Unlike
+  /// [connectRealtime] this is not a no-op while a connection is in flight:
+  /// the first connect to a filtered or blackholed network can sit in
+  /// `connecting` for minutes with no underlying timeout, and the backoff
+  /// loop's idle waits stretch to 15s — neither must be able to strand the
+  /// user behind a manual retry that does nothing.
+  void reconnectRealtime() {
+    if (api.config == null || api.token == null) return;
+    _gateway.close();
+    _connect();
+  }
+
   /// Caches the active user's label/avatar before the account becomes
   /// inactive. Inactive user objects are not reliably fetchable, so the
   /// switcher must not depend on live collections.
