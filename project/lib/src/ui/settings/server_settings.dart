@@ -5,7 +5,6 @@ import '../net_image.dart';
 
 import 'package:provider/provider.dart';
 
-import '../../api/api_client.dart';
 import '../../api/client_store.dart';
 import '../../api/permissions.dart';
 import '../../state/channel_ordering.dart';
@@ -19,6 +18,7 @@ import '../modals/server_modals.dart';
 import '../modals/view_as_role_modal.dart';
 import '../profile/profile.dart' show showUserRoles;
 import '../../core/i18n.dart';
+import 'discoverable.dart';
 import 'permission_editor.dart';
 import 'role_editor.dart';
 import 'settings_page.dart'
@@ -200,7 +200,11 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
                   )
                 : switch (_page) {
                     'overview' => _Overview(serverId: widget.serverId),
-                    'discover' => _Discoverable(serverId: widget.serverId),
+                    'discover' => DiscoverableStatus(
+                      id: widget.serverId,
+                      kind: 'server',
+                      listed: store.servers[widget.serverId]?['discoverable'] == true,
+                    ),
                     'channels' => _ChannelOrder(serverId: widget.serverId),
                     'emojis' => _Emojis(serverId: widget.serverId),
                     'members' => _Members(serverId: widget.serverId),
@@ -1427,184 +1431,3 @@ class _ChannelOrderState extends State<_ChannelOrder> {
 
 /// Server "Discover" settings page — port of the web client's
 /// `settings/shared/Discoverable.tsx`.
-class _Discoverable extends StatefulWidget {
-  const _Discoverable({required this.serverId});
-  final String serverId;
-  @override
-  State<_Discoverable> createState() => _DiscoverableState();
-}
-
-class _DiscoverableState extends State<_Discoverable> {
-  Map<String, dynamic>? _status;
-  String? _error;
-
-  /// The endpoint 404s when the server has never applied — that is the
-  /// normal "can submit" state, not a failure. Treating it as a load error
-  /// hid the submit button behind a failure message, so no server could
-  /// ever apply from the app.
-  bool _notFound = false;
-  bool _busy = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    setState(() {
-      _status = null;
-      _error = null;
-      _notFound = false;
-    });
-    try {
-      final r = await context.read<ClientStore>().api.get(
-        '/servers/${widget.serverId}/discover',
-      );
-      if (mounted) {
-        setState(
-          () => _status = r is Map ? Map<String, dynamic>.from(r) : null,
-        );
-      }
-    } catch (e) {
-      if (!mounted) return;
-      if (e is ApiException && e.status == 404) {
-        setState(() => _notFound = true);
-      } else {
-        setState(() => _error = errorText(e));
-      }
-    }
-  }
-
-  Future<void> _act(String method) => _guard(context, () async {
-    setState(() => _busy = true);
-    try {
-      final api = context.read<ClientStore>().api;
-      switch (method) {
-        case 'request':
-          // Canonical Rust route is PUT /servers/<id>/discover
-          // (discover_add.rs); the Go backend matches it.
-          await api.put('/servers/${widget.serverId}/discover', {});
-        case 'cancel':
-          await api.delete('/servers/${widget.serverId}/discover');
-      }
-      await _load();
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = context.cs;
-    final store = context.watch<ClientStore>();
-    final server = store.servers[widget.serverId];
-    if (server == null) return const SizedBox.shrink();
-
-    Widget preview(String title, String body) => Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(Gap.md),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        spacing: 4,
-        children: [
-          Text(
-            title,
-            style: TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w600,
-              color: cs.onSurface,
-            ),
-          ),
-          Text(
-            body,
-            style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
-          ),
-        ],
-      ),
-    );
-
-    Widget submitButton() => CategoryGroup(
-      children: [
-        CategoryButton(
-          icon: const Icon(Icons.public),
-          title: Text(tr('Submit to Discover')),
-          description: Text(
-            tr('Allow others to join your server from Discover'),
-          ),
-          onTap: _busy ? null : () => _act('request'),
-        ),
-      ],
-    );
-
-    // Already discoverable.
-    if (server['discoverable'] == true) {
-      return preview(
-        tr('This server is discoverable'),
-        tr('Contact support to remove this server from discover'),
-      );
-    }
-
-    if (_notFound) return submitButton();
-    if (_status == null && _error != null) {
-      return preview(
-        tr("Can't get discover request status right now"),
-        _error!,
-      );
-    }
-    if (_status == null) {
-      return const Center(child: CircularProgressIndicator());
-    }
-
-    final status = _status!['status'];
-    if (status == null) return submitButton();
-    if (status == 'Pending' || status == 'UnderReview') {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          preview(
-            tr('Your server is under review'),
-            tr('Check back often to see if your server has been approved!'),
-          ),
-          CategoryGroup(
-            children: [
-              CategoryButton(
-                icon: const Icon(Icons.cancel_outlined),
-                title: Text(tr('Cancel discover request')),
-                description: Text(
-                  tr(
-                    'Cancel your discover request and remove it from the review queue',
-                  ),
-                ),
-                onTap: _busy ? null : () => _act('cancel'),
-              ),
-            ],
-          ),
-        ],
-      );
-    }
-    if (status is Map && status.containsKey('Denied')) {
-      final reason = status['Denied'];
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          preview(
-            tr('Your discover request has been denied'),
-            '${reason != null ? '${tr('Reason:')} $reason\n' : ''}${tr('You can request again below')}',
-          ),
-          submitButton(),
-        ],
-      );
-    }
-    if (status is Map && status.containsKey('Removed')) {
-      final reason = status['Removed'];
-      return preview(
-        tr('Your discover request has been removed'),
-        reason != null
-            ? '${tr('Reason:')} $reason ${tr('Contact support for more information.')}'
-            : '',
-      );
-    }
-    return submitButton();
-  }
-}

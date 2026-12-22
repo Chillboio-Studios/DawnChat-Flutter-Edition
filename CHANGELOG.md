@@ -7,6 +7,20 @@ Versions follow the stable release tags; edge builds are not listed.
 
 ### Added
 
+- **Bots can now apply to Discover from the client.** The bot management
+  page gained the same application, cancel and status UI servers have,
+  refactored into a shared widget both entity types use, with a note that
+  only public bots can be listed.
+- **Discover listings are now moderated snapshots with owner self-service.**
+  The public directory renders the last staff-approved version of each
+  listing rather than live entity data, so a compromised listed server or
+  bot cannot deface the directory before review. Owners of listed servers
+  and bots can propose their own tags (applied once staff approve them),
+  see when their entity has diverged from the approved listing, and remove
+  themselves from Discover instantly instead of contacting support. Staff
+  get a changes-pending filter in the review queue and a side-by-side
+  review dialog — name, description, icon and banner thumbnails, approved
+  versus proposed tags — with one-tap adopt or discard.
 - **Discover review queue in the admin panel.** Staff with server or user
   permissions get a new Discover section listing directory applications by
   state (pending, under review, approved, denied, removed) for both servers
@@ -26,6 +40,20 @@ Versions follow the stable release tags; edge builds are not listed.
   to non-default output devices — virtual cables, Voicemeeter inputs,
   per-app output routing — are captured as well. Window shares were
   already per-application and are unchanged.
+
+### Changed
+
+- **The Discover directory has been redesigned.** Entries are now proper
+  community cards — banner with a name-derived gradient fallback, circular
+  avatar overlapping the banner edge, official/verified badges, member
+  counts with a colored activity indicator, tag chips, and a featured-new
+  pill — instead of flat rows of small text on a plain color strip. The
+  search field and server/bot switch adapt to narrow screens, and cards
+  on phones no longer risk a layout crash from unconstrained expansion.
+  Tapping an entry now opens a details view — large banner, full
+  description, every tag — with the join or add action inline, instead of
+  jumping straight into the bare invite prompt; servers you have already
+  joined offer an Open button that navigates straight to them.
 
 ### Fixed
 

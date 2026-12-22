@@ -32,6 +32,7 @@ import '../modals/app_dialog.dart';
 import '../menus/account_switcher.dart';
 import '../widgets.dart';
 import '../font_scale.dart';
+import 'discoverable.dart';
 import 'settings_page.dart' show isDesktopPlatform;
 import 'keybinds_page.dart';
 import 'permission_editor.dart';
@@ -815,6 +816,7 @@ class BotView extends StatefulWidget {
 class _BotViewState extends State<BotView> {
   String? _token;
   bool _public = false;
+  bool _discoverable = false;
   bool _loading = true;
   bool _editingPermissions = false;
   PermissionValue _defaultPermissions = const PermissionValue({});
@@ -835,6 +837,7 @@ class _BotViewState extends State<BotView> {
         setState(() {
           _token = bot['token'] as String?;
           _public = bot['public'] == true;
+          _discoverable = bot['discoverable'] == true;
           _defaultPermissions = PermissionValue.from(
             bot['default_permissions'],
           );
@@ -914,6 +917,9 @@ class _BotViewState extends State<BotView> {
             initial: _defaultPermissions.cached,
             overrides: false,
             server: true,
+            // Valid here: bot default permissions are copied into a managed
+            // role at invite time, and roles may carry Administrator.
+            showAdministrator: true,
             onSave: (value) async {
               final response = await store.api.patch('/bots/${widget.id}', {
                 'default_permissions': value.payload,
@@ -1055,6 +1061,29 @@ class _BotViewState extends State<BotView> {
               },
             ),
           ],
+        ),
+        _gap(24),
+        Text(
+          tr('Discover'),
+          style: TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w600,
+            color: cs.onSurface,
+          ),
+        ),
+        _gap(8),
+        if (!_public)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              tr('Only public bots can be listed in Discover.'),
+              style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+            ),
+          ),
+        DiscoverableStatus(
+          id: widget.id,
+          kind: 'bot',
+          listed: _discoverable,
         ),
       ],
     );

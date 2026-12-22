@@ -91,14 +91,10 @@ class _DiscoverPageState extends State<DiscoverPage> {
 
   Future<void> _openEntry(DiscoverEntry entry) async {
     if (!mounted) return;
-    if (entry.kind == DiscoverKind.servers) {
-      // Discoverable servers intentionally use their server id as a synthetic
-      // invite target. Verified against GET/POST /invites/{target} in Go.
-      await showInvitePrompt(context, entry.id);
-    } else {
-      // Verified against GET/POST /bots/{target}/invite in Go.
-      await showBotPrompt(context, entry.id);
-    }
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _DiscoverDetailsDialog(entry: entry),
+    );
   }
 
   String? _fileUrl(Map<String, dynamic>? file) {
@@ -140,19 +136,35 @@ class _DiscoverPageState extends State<DiscoverPage> {
           padding: const EdgeInsets.fromLTRB(Gap.l, 0, Gap.l, Gap.md),
           child: Column(
             children: [
-              Row(
+              Wrap(
+                spacing: Gap.md,
+                runSpacing: Gap.sm,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _search,
-                      decoration: InputDecoration(
-                        prefixIcon: const Icon(Icons.search),
-                        hintText: tr('Search communities and bots'),
-                        isDense: true,
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 420),
+                    child: SizedBox(
+                      width: width > 560 ? 420 : double.infinity,
+                      child: TextField(
+                        controller: _search,
+                        decoration: InputDecoration(
+                          prefixIcon: const Icon(Icons.search, size: 20),
+                          hintText: tr('Search communities and bots'),
+                          isDense: true,
+                          filled: true,
+                          fillColor: cs.surfaceContainerHigh,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 12,
+                          ),
+                          border: OutlineInputBorder(
+                            borderRadius: br(28),
+                            borderSide: BorderSide.none,
+                          ),
+                        ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: Gap.md),
                   SegmentedButton<DiscoverKind>(
                     segments: [
                       ButtonSegment(
@@ -204,11 +216,22 @@ class _DiscoverPageState extends State<DiscoverPage> {
                 )
               : entries.isEmpty
               ? Center(
-                  child: Text(
-                    page == null
-                        ? tr('Loading Discover…')
-                        : tr('Nothing matches this search.'),
-                    style: TextStyle(color: cs.onSurfaceVariant),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.explore_off_outlined,
+                        size: 40,
+                        color: cs.outline,
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        page == null
+                            ? tr('Loading Discover…')
+                            : tr('Nothing matches this search.'),
+                        style: TextStyle(color: cs.onSurfaceVariant),
+                      ),
+                    ],
                   ),
                 )
               : RefreshIndicator(
@@ -218,8 +241,8 @@ class _DiscoverPageState extends State<DiscoverPage> {
                           padding: const EdgeInsets.all(Gap.l),
                           gridDelegate:
                               const SliverGridDelegateWithMaxCrossAxisExtent(
-                                maxCrossAxisExtent: 390,
-                                mainAxisExtent: 218,
+                                maxCrossAxisExtent: 360,
+                                mainAxisExtent: 258,
                                 crossAxisSpacing: Gap.l,
                                 mainAxisSpacing: Gap.l,
                               ),
@@ -236,11 +259,14 @@ class _DiscoverPageState extends State<DiscoverPage> {
                           itemCount: entries.length,
                           itemBuilder: (c, i) => Padding(
                             padding: const EdgeInsets.only(bottom: Gap.l),
-                            child: _DiscoverCard(
-                              entry: entries[i],
-                              iconUrl: _fileUrl(entries[i].icon),
-                              bannerUrl: _fileUrl(entries[i].banner),
-                              onTap: () => _openEntry(entries[i]),
+                            child: SizedBox(
+                              height: 258,
+                              child: _DiscoverCard(
+                                entry: entries[i],
+                                iconUrl: _fileUrl(entries[i].icon),
+                                bannerUrl: _fileUrl(entries[i].banner),
+                                onTap: () => _openEntry(entries[i]),
+                              ),
                             ),
                           ),
                         ),
@@ -304,6 +330,24 @@ class _DiscoverUnavailable extends StatelessWidget {
   }
 }
 
+/// Deterministic two-stop gradient derived from the entry name, used as the
+/// banner fallback so cardless entries still read as distinct communities
+/// instead of a flat slab of container color.
+LinearGradient _fallbackGradient(String name) {
+  var hash = 0;
+  for (final unit in name.codeUnits) {
+    hash = (hash * 31 + unit) & 0x7fffffff;
+  }
+  final hue = (hash % 360).toDouble();
+  final a = HSLColor.fromAHSL(1, hue, 0.45, 0.32).toColor();
+  final b = HSLColor.fromAHSL(1, (hue + 40) % 360, 0.5, 0.2).toColor();
+  return LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [a, b],
+  );
+}
+
 class _DiscoverCard extends StatelessWidget {
   const _DiscoverCard({
     required this.entry,
@@ -317,120 +361,550 @@ class _DiscoverCard extends StatelessWidget {
   final String? bannerUrl;
   final VoidCallback onTap;
 
+  static const double _bannerHeight = 84;
+  static const double _avatarSize = 64;
+
+  ({String label, Color color})? _activity(BuildContext context) {
+    final cs = context.cs;
+    return switch (entry.activity) {
+      'high' => (label: tr('Very active'), color: const Color(0xFF3BA55D)),
+      'medium' => (label: tr('Active'), color: cs.tertiary),
+      'low' => (label: tr('Quiet'), color: cs.outline),
+      _ => null,
+    };
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = context.cs;
+    final activity = _activity(context);
     return Card(
       clipBehavior: Clip.antiAlias,
       margin: EdgeInsets.zero,
+      elevation: 0,
+      color: cs.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: br(Radii.lg),
+        side: BorderSide(color: cs.outlineVariant.withValues(alpha: .5)),
+      ),
       child: InkWell(
         onTap: onTap,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Stack(
           children: [
-            SizedBox(
-              height: 66,
-              width: double.infinity,
-              child: bannerUrl == null
-                  ? Container(color: cs.primaryContainer)
-                  : NetImage(
-                      bannerUrl!,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, _, _) =>
-                          Container(color: cs.primaryContainer),
-                    ),
-            ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Transform.translate(
-                      offset: const Offset(0, -20),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          borderRadius: br(16),
-                          border: Border.all(color: cs.surface, width: 3),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  height: _bannerHeight,
+                  width: double.infinity,
+                  child: bannerUrl == null
+                      ? Container(
+                          decoration: BoxDecoration(
+                            gradient: _fallbackGradient(entry.name),
+                          ),
+                        )
+                      : NetImage(
+                          bannerUrl!,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, _, _) => Container(
+                            decoration: BoxDecoration(
+                              gradient: _fallbackGradient(entry.name),
+                            ),
+                          ),
                         ),
-                        child: IconAvatar(
-                          url: iconUrl,
-                          name: entry.name,
-                          size: 54,
-                          forceCircle: true,
-                        ),
-                      ),
-                    ),
-                    Transform.translate(
-                      offset: const Offset(0, -12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              if (serverBadgeKind(entry.flags) != null) ...[
-                                ServerBadge(flags: entry.flags, size: 16),
-                                const SizedBox(width: 6),
-                              ],
-                              Expanded(
-                                child: Text(
-                                  entry.name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 16,
-                                  ),
+                ),
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 38, 16, 14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            if (serverBadgeKind(entry.flags) != null) ...[
+                              ServerBadge(flags: entry.flags, size: 17),
+                              const SizedBox(width: 5),
+                            ],
+                            Expanded(
+                              child: Text(
+                                entry.name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 16.5,
+                                  letterSpacing: -0.2,
                                 ),
                               ),
-                              if (entry.featuredNew)
-                                const Icon(Icons.fiber_new, size: 18),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 3),
+                        Row(
+                          children: [
+                            Icon(
+                              entry.kind == DiscoverKind.servers
+                                  ? Icons.groups_outlined
+                                  : Icons.dns_outlined,
+                              size: 14,
+                              color: cs.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 4),
+                            Flexible(
+                              child: Text(
+                                entry.countLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: cs.onSurfaceVariant,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                            ),
+                            if (activity != null) ...[
+                              const SizedBox(width: 10),
+                              Container(
+                                width: 7,
+                                height: 7,
+                                decoration: BoxDecoration(
+                                  color: activity.color,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                activity.label,
+                                style: TextStyle(
+                                  color: activity.color,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
                             ],
-                          ),
-                          Text(
-                            entry.countLabel,
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Expanded(
+                          child: Text(
+                            entry.description.trim().isEmpty
+                                ? tr('No description yet.')
+                                : entry.description.trim(),
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               color: cs.onSurfaceVariant,
-                              fontSize: 12,
+                              fontSize: 12.5,
+                              height: 1.35,
                             ),
                           ),
-                          const SizedBox(height: 4),
-                          SizedBox(
-                            height: 45,
-                            child: Text(
-                              entry.description.trim(),
-                              maxLines: 3,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: cs.onSurfaceVariant,
-                                fontSize: 12.5,
-                              ),
-                            ),
+                        ),
+                        if (entry.tags.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              for (final tag in entry.tags.take(3))
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 3,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: cs.secondaryContainer.withValues(
+                                      alpha: .65,
+                                    ),
+                                    borderRadius: br(20),
+                                  ),
+                                  child: Text(
+                                    '#$tag',
+                                    style: TextStyle(
+                                      color: cs.onSecondaryContainer,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
-                          if (entry.tags.isNotEmpty)
-                            Text(
-                              entry.tags
-                                  .take(4)
-                                  .map((tag) => '#$tag')
-                                  .join(' '),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: cs.primary,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
                         ],
-                      ),
+                      ],
                     ),
-                  ],
+                  ),
+                ),
+              ],
+            ),
+            Positioned(
+              top: _bannerHeight - _avatarSize / 2,
+              left: 16,
+              child: Container(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: cs.surfaceContainerLow, width: 4),
+                ),
+                child: IconAvatar(
+                  url: iconUrl,
+                  name: entry.name,
+                  size: _avatarSize - 8,
+                  forceCircle: true,
                 ),
               ),
             ),
+            if (entry.featuredNew)
+              Positioned(
+                top: 10,
+                right: 10,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
+                  ),
+                  decoration: BoxDecoration(
+                    color: cs.inverseSurface.withValues(alpha: .85),
+                    borderRadius: br(20),
+                  ),
+                  child: Text(
+                    tr('NEW'),
+                    style: TextStyle(
+                      color: cs.onInverseSurface,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.6,
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
     );
   }
 }
+
+/// Rich preview opened from a directory card: large banner, full description
+/// and tags, with the join/add action inline — the details view itself is the
+/// confirmation step, so joining happens directly rather than chaining into
+/// the bare invite prompt.
+class _DiscoverDetailsDialog extends StatefulWidget {
+  const _DiscoverDetailsDialog({required this.entry});
+  final DiscoverEntry entry;
+
+  @override
+  State<_DiscoverDetailsDialog> createState() =>
+      _DiscoverDetailsDialogState();
+}
+
+class _DiscoverDetailsDialogState extends State<_DiscoverDetailsDialog> {
+  bool _busy = false;
+
+  String? _fileUrl(Map<String, dynamic>? file) {
+    final tag = file?['tag'] as String?;
+    if (tag == null || tag.isEmpty) return null;
+    return context.read<ClientStore>().api.fileUrl(tag, file);
+  }
+
+  Future<void> _join() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final store = context.read<ClientStore>();
+    final entry = widget.entry;
+    try {
+      if (entry.kind == DiscoverKind.bots) {
+        Navigator.of(context).pop();
+        // The bot flow needs the target-server picker, which is a real
+        // second step rather than a redundant confirmation.
+        await showBotPrompt(context, entry.id);
+        return;
+      }
+      // Discoverable servers intentionally use their server id as a
+      // synthetic invite target. Verified against POST /invites/{target}.
+      final res = await store.joinInvite(entry.id);
+      if (!mounted) return;
+      final server = res['server'] as Map?;
+      if (server != null) {
+        store.servers[server['_id']] = server.cast<String, dynamic>();
+        for (final c in (res['channels'] as List? ?? [])) {
+          store.channels[c['_id']] = (c as Map).cast<String, dynamic>();
+        }
+        Navigator.of(context).pop();
+        context.goPath('/server/${server['_id']}');
+      } else if (res['channel'] != null) {
+        final ch = (res['channel'] as Map).cast<String, dynamic>();
+        store.channels[ch['_id']] = ch;
+        Navigator.of(context).pop();
+        context.goPath('/channel/${ch['_id']}');
+      } else {
+        if (mounted) setState(() => _busy = false);
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _busy = false);
+        showSnack(context, errorText(e));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = context.cs;
+    final store = context.watch<ClientStore>();
+    final entry = widget.entry;
+    final bannerUrl = _fileUrl(entry.banner);
+    final iconUrl = _fileUrl(entry.icon);
+    final joined =
+        entry.kind == DiscoverKind.servers &&
+        store.servers.containsKey(entry.id);
+    final activity = switch (entry.activity) {
+      'high' => (tr('Very active'), const Color(0xFF3BA55D)),
+      'medium' => (tr('Active'), cs.tertiary),
+      'low' => (tr('Quiet'), cs.outline),
+      _ => null,
+    };
+
+    return Dialog(
+      clipBehavior: Clip.antiAlias,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 32),
+      shape: RoundedRectangleBorder(borderRadius: br(Radii.lg)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 470),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Stack(
+                children: [
+                  SizedBox(
+                    height: 150,
+                    width: double.infinity,
+                    child: bannerUrl == null
+                        ? Container(
+                            decoration: BoxDecoration(
+                              gradient: _fallbackGradient(entry.name),
+                            ),
+                          )
+                        : NetImage(
+                            bannerUrl,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) => Container(
+                              decoration: BoxDecoration(
+                                gradient: _fallbackGradient(entry.name),
+                              ),
+                            ),
+                          ),
+                  ),
+                  Positioned(
+                    top: 10,
+                    right: 10,
+                    child: IconButton.filledTonal(
+                      icon: const Icon(Icons.close, size: 20),
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                  ),
+                  Positioned(
+                    bottom: 12,
+                    left: 20,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        border: Border.all(color: cs.surface, width: 4),
+                      ),
+                      child: IconAvatar(
+                        url: iconUrl,
+                        name: entry.name,
+                        size: 64,
+                        forceCircle: true,
+                      ),
+                    ),
+                  ),
+                  if (entry.featuredNew)
+                    Positioned(
+                      top: 10,
+                      left: 10,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: cs.inverseSurface.withValues(alpha: .85),
+                          borderRadius: br(20),
+                        ),
+                        child: Text(
+                          tr('NEW'),
+                          style: TextStyle(
+                            color: cs.onInverseSurface,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: 0.6,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 14, 20, 20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        if (serverBadgeKind(entry.flags) != null) ...[
+                          ServerBadge(flags: entry.flags, size: 20),
+                          const SizedBox(width: 6),
+                        ],
+                        Expanded(
+                          child: Text(
+                            entry.name,
+                            style: const TextStyle(
+                              fontSize: 21,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.3,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Icon(
+                          entry.kind == DiscoverKind.servers
+                              ? Icons.groups_outlined
+                              : Icons.dns_outlined,
+                          size: 15,
+                          color: cs.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            entry.countLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: cs.onSurfaceVariant,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                        ),
+                        if (activity != null) ...[
+                          const SizedBox(width: 12),
+                          Container(
+                            width: 8,
+                            height: 8,
+                            decoration: BoxDecoration(
+                              color: activity.$2,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            activity.$1,
+                            style: TextStyle(
+                              color: activity.$2,
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (entry.description.trim().isNotEmpty) ...[
+                      const SizedBox(height: 14),
+                      Text(
+                        entry.description.trim(),
+                        style: TextStyle(
+                          color: cs.onSurfaceVariant,
+                          fontSize: 14,
+                          height: 1.45,
+                        ),
+                      ),
+                    ],
+                    if (entry.tags.isNotEmpty) ...[
+                      const SizedBox(height: 14),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final tag in entry.tags)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 9,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: cs.secondaryContainer.withValues(
+                                  alpha: .65,
+                                ),
+                                borderRadius: br(20),
+                              ),
+                              child: Text(
+                                '#$tag',
+                                style: TextStyle(
+                                  color: cs.onSecondaryContainer,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 20),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          shape: const StadiumBorder(),
+                          textStyle: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        onPressed: _busy
+                            ? null
+                            : joined
+                            ? () {
+                                Navigator.of(context).pop();
+                                context.goPath('/server/${entry.id}');
+                              }
+                            : _join,
+                        icon: _busy
+                            ? const SizedBox.square(
+                                dimension: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : Icon(
+                                entry.kind == DiscoverKind.servers
+                                    ? joined
+                                        ? Icons.open_in_new
+                                        : Icons.login
+                                    : Icons.smart_toy_outlined,
+                                size: 19,
+                              ),
+                        label: Text(
+                          entry.kind == DiscoverKind.servers
+                              ? joined
+                                  ? tr('Open server')
+                                  : tr('Join server')
+                              : tr('Add bot'),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+

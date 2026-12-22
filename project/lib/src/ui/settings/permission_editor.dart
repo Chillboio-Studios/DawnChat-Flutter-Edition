@@ -220,11 +220,16 @@ class PermissionSettings extends StatefulWidget {
     this.server = true,
     this.availablePermissions,
     this.enabled = true,
+    this.showAdministrator = false,
   });
   final Object? initial;
   final Future<void> Function(PermissionValue) onSave;
   final bool overrides, server, enabled;
   final Set<String>? availablePermissions;
+
+  /// Forwarded to [PermissionEditor.showAdministrator] — opt in only where
+  /// administrator is a legitimate grant (roles, bot default permissions).
+  final bool showAdministrator;
   @override
   State<PermissionSettings> createState() => _PermissionSettingsState();
 }
@@ -242,6 +247,7 @@ class _PermissionSettingsState extends State<PermissionSettings> {
         server: widget.server,
         enabled: widget.enabled && !busy,
         availablePermissions: widget.availablePermissions,
+        showAdministrator: widget.showAdministrator,
         onChanged: (next) => setState(() => value = next),
       ),
       Row(
