@@ -117,7 +117,7 @@ class PolicyViewState extends State<PolicyView> {
                   maxLength: 500,
                   decoration: InputDecoration(
                     labelText: tr('Details URL'),
-                    hintText: 'https://www.chillboiostudios.com/terms',
+                    hintText: 'https://legal.chillboiostudios.com/terms/dawnchat/',
                   ),
                 ),
                 const SizedBox(height: 8),

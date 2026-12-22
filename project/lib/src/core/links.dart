@@ -28,9 +28,10 @@ const dawnchatOfficialHosts = <String>[
 
 const statusUrl = 'https://status.dawn-chat.com';
 const supportUrl = 'https://support.chillboiostudios.com';
-const termsUrl = 'https://www.chillboiostudios.com/terms';
-const privacyUrl = 'https://www.chillboiostudios.com/terms';
-const acceptableUseUrl = 'https://www.chillboiostudios.com/terms';
+const termsUrl = 'https://legal.chillboiostudios.com/terms/dawnchat/';
+const privacyUrl = 'https://legal.chillboiostudios.com/privacy/dawnchat/';
+const acceptableUseUrl =
+    'https://legal.chillboiostudios.com/guidelines/dawnchat/';
 const translationsUrl = 'https://translate.stoat.chat/projects/revolt/';
 const changelogUrl =
     'https://git.chillboiostudios.com/Chillboio-Studios/DawnChat-Static-Files/raw/branch/main/changelog.json';
