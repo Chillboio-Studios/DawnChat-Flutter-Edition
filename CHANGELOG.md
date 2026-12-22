@@ -23,6 +23,12 @@ Versions follow the stable release tags; edge builds are not listed.
 
 ### Fixed
 
+- **Post-username onboarding screens overlaid the login page.** The early
+  access notice and notification permission prompt were modal bottom sheets
+  sliding up over the still-visible login flow, so the two screens read as
+  one jumbled stack — nearly fullscreen on small devices, with the login
+  header and footer peeking around the sheet. Both are now proper steps
+  inside the login flow itself, laid out like the username step before them.
 - **Admin policy page went blank whenever changes existed.** The
   published-changes list was embedded inside the page's own scroll view,
   where its expanding layout is illegal — layout failed on every frame,

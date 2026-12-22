@@ -196,6 +196,14 @@ class _FlowLoginState extends State<FlowLogin> {
   bool _onboardingCheckPending = false;
   String? _onboardingCheckedFor;
 
+  /// Post-username onboarding progression: 0 = picking the username,
+  /// 1 = early-access notice, 2 = notification rationale. Rendered as
+  /// in-flow steps rather than bottom sheets so nothing overlays the
+  /// login page — on small screens a modal sheet nearly covers it and
+  /// the two layouts visually collide.
+  int _onboardingStep = 0;
+  bool _earlyAdopter = false;
+
   /// The web client checks `/onboard/hello` after login and asks for a
   /// username when the account has none (`TransitionType.NoUser`). This runs
   /// after every login transition; doing it only in initState misses accounts
@@ -212,6 +220,7 @@ class _FlowLoginState extends State<FlowLogin> {
           if (!mounted) return;
           setState(() {
             _onboarding = r is Map && r['onboarding'] == true;
+            _onboardingStep = 0;
             _onboardingCheckPending = false;
           });
         })
@@ -241,26 +250,29 @@ class _FlowLoginState extends State<FlowLogin> {
     store.connectRealtime();
     if (!mounted) return;
     final badges = (created['badges'] as Map?)?.cast<String, dynamic>() ?? {};
-    await _showPostOnboardingSheets(
-      earlyAdopter: badges['com.dawnchat.badges.EarlyAdopter'] == true,
-    );
-    if (mounted) setState(() => _onboarding = false);
+    setState(() {
+      _earlyAdopter = badges['com.dawnchat.badges.EarlyAdopter'] == true;
+      _onboardingStep = 1;
+    });
   }
 
-  Future<void> _showPostOnboardingSheets({required bool earlyAdopter}) async {
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      builder: (_) => _EarlyAccessSheet(earlyAdopter: earlyAdopter),
-    );
-    if (!mounted) return;
-    if (context.read<SettingsStore>().pushNotifications != 'allowed') {
-      await showModalBottomSheet<void>(
-        context: context,
-        isScrollControlled: true,
-        builder: (_) => const _NotificationRationaleSheet(),
-      );
-    }
+  /// Advance past the early-access step, showing the notification rationale
+  /// only when push permission has never been granted — matching the web
+  /// client's onboarding, which doesn't re-ask users who already allowed it.
+  void _advanceFromEarlyAccess() {
+    final allowed =
+        context.read<SettingsStore>().pushNotifications == 'allowed';
+    setState(() {
+      if (allowed) {
+        _onboarding = false;
+      } else {
+        _onboardingStep = 2;
+      }
+    });
+  }
+
+  void _finishOnboarding() {
+    if (mounted) setState(() => _onboarding = false);
   }
 
   @override
@@ -269,6 +281,15 @@ class _FlowLoginState extends State<FlowLogin> {
     final settings = context.watch<SettingsStore>();
 
     if (_onboarding) {
+      if (_onboardingStep == 1) {
+        return _EarlyAccessStep(
+          earlyAdopter: _earlyAdopter,
+          onContinue: _advanceFromEarlyAccess,
+        );
+      }
+      if (_onboardingStep == 2) {
+        return _NotificationRationaleStep(onDone: _finishOnboarding);
+      }
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -743,8 +764,12 @@ class DeleteAccountFlow extends StatelessWidget {
   }
 }
 
-class _OnboardingSheetFrame extends StatelessWidget {
-  const _OnboardingSheetFrame({
+/// Layout shared by the post-username onboarding steps. These render inside
+/// the auth flow itself — the previous implementation showed them as modal
+/// bottom sheets over the login page, which read as two screens stacked on
+/// top of each other and nearly covered small screens edge to edge.
+class _OnboardingStepFrame extends StatelessWidget {
+  const _OnboardingStepFrame({
     required this.icon,
     required this.title,
     required this.body,
@@ -759,71 +784,56 @@ class _OnboardingSheetFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = context.cs;
-    return SafeArea(
-      child: Padding(
-        padding: EdgeInsets.fromLTRB(
-          24,
-          20,
-          24,
-          24 + MediaQuery.viewInsetsOf(context).bottom,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Container(
+            width: 54,
+            height: 54,
+            decoration: BoxDecoration(
+              color: cs.primaryContainer,
+              borderRadius: br(18),
+            ),
+            child: Icon(icon, color: cs.onPrimaryContainer, size: 28),
+          ),
         ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Align(
-              alignment: Alignment.centerLeft,
-              child: Container(
-                width: 54,
-                height: 54,
-                decoration: BoxDecoration(
-                  color: cs.primaryContainer,
-                  borderRadius: br(18),
-                ),
-                child: Icon(icon, color: cs.onPrimaryContainer, size: 28),
-              ),
-            ),
-            const SizedBox(height: 18),
-            Text(
-              tr(title),
-              style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w800),
-            ),
-            const SizedBox(height: 10),
-            Text(
-              tr(body),
-              style: TextStyle(
-                color: cs.onSurfaceVariant,
-                fontSize: 14.5,
-                height: 1.42,
-              ),
-            ),
-            const SizedBox(height: 22),
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
-              children: [
-                for (var i = 0; i < actions.length; i++) ...[
-                  if (i != 0) const SizedBox(width: 8),
-                  actions[i],
-                ],
-              ],
-            ),
-          ],
+        const SizedBox(height: 18),
+        Text(
+          tr(title),
+          style: const TextStyle(fontSize: 23, fontWeight: FontWeight.w800),
         ),
-      ),
+        const SizedBox(height: 10),
+        Text(
+          tr(body),
+          style: TextStyle(
+            color: cs.onSurfaceVariant,
+            fontSize: 14.5,
+            height: 1.42,
+          ),
+        ),
+        const SizedBox(height: 24),
+        ...actions,
+      ],
     );
   }
 }
 
 /// First-run early-access notice shown after the server-side username
 /// onboarding step. The Early Adopter badge itself is authoritative from
-/// `/onboard/complete`; this sheet only explains what it means.
-class _EarlyAccessSheet extends StatelessWidget {
-  const _EarlyAccessSheet({required this.earlyAdopter});
+/// `/onboard/complete`; this step only explains what it means.
+class _EarlyAccessStep extends StatelessWidget {
+  const _EarlyAccessStep({
+    required this.earlyAdopter,
+    required this.onContinue,
+  });
   final bool earlyAdopter;
+  final VoidCallback onContinue;
 
   @override
   Widget build(BuildContext context) {
-    return _OnboardingSheetFrame(
+    return _OnboardingStepFrame(
       icon: Icons.rocket_launch_outlined,
       title: 'Welcome to DawnChat Early Access',
       body:
@@ -831,28 +841,39 @@ class _EarlyAccessSheet extends StatelessWidget {
           'new features land, and your feedback helps decide what we fix next.'
           '${earlyAdopter ? ' As one of our first members, you also received the Early Adopter badge.' : ''}',
       actions: [
-        FilledButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: Text(tr('Continue')),
+        SizedBox(
+          height: 54,
+          child: FilledButton(
+            style: FilledButton.styleFrom(
+              shape: const StadiumBorder(),
+              textStyle: const TextStyle(
+                fontSize: 15.2,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            onPressed: onContinue,
+            child: Text(tr('Continue')),
+          ),
         ),
       ],
     );
   }
 }
 
-/// Pre-permission rationale sheet. The operating system prompt is only opened
-/// from the affirmative action; dismissing this sheet preserves the user's
-/// later ability to enable notifications from settings.
-class _NotificationRationaleSheet extends StatefulWidget {
-  const _NotificationRationaleSheet();
+/// Pre-permission rationale step. The operating system prompt is only opened
+/// from the affirmative action; skipping preserves the user's later ability
+/// to enable notifications from settings.
+class _NotificationRationaleStep extends StatefulWidget {
+  const _NotificationRationaleStep({required this.onDone});
+  final VoidCallback onDone;
 
   @override
-  State<_NotificationRationaleSheet> createState() =>
-      _NotificationRationaleSheetState();
+  State<_NotificationRationaleStep> createState() =>
+      _NotificationRationaleStepState();
 }
 
-class _NotificationRationaleSheetState
-    extends State<_NotificationRationaleSheet> {
+class _NotificationRationaleStepState
+    extends State<_NotificationRationaleStep> {
   bool _busy = false;
 
   Future<void> _enable() async {
@@ -865,12 +886,12 @@ class _NotificationRationaleSheetState
       // PushService records the resulting preference and the settings page can
       // surface a detailed retry error; onboarding must not trap a new user.
     }
-    if (mounted) Navigator.of(context).pop();
+    if (mounted) widget.onDone();
   }
 
   @override
   Widget build(BuildContext context) {
-    return _OnboardingSheetFrame(
+    return _OnboardingStepFrame(
       icon: Icons.notifications_active_outlined,
       title: 'Never miss a message',
       body:
@@ -878,18 +899,30 @@ class _NotificationRationaleSheetState
           'and incoming calls while you are doing something else. You can '
           'change this at any time in notification settings.',
       actions: [
-        TextButton(
-          onPressed: _busy ? null : () => Navigator.of(context).pop(),
-          child: Text(tr('Not now')),
+        SizedBox(
+          height: 54,
+          child: FilledButton(
+            style: FilledButton.styleFrom(
+              shape: const StadiumBorder(),
+              textStyle: const TextStyle(
+                fontSize: 15.2,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            onPressed: _busy ? null : _enable,
+            child: _busy
+                ? const SizedBox.square(
+                    dimension: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : Text(tr('Enable notifications')),
+          ),
         ),
-        FilledButton(
-          onPressed: _busy ? null : _enable,
-          child: _busy
-              ? const SizedBox.square(
-                  dimension: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : Text(tr('Enable notifications')),
+        Center(
+          child: TextButton(
+            onPressed: _busy ? null : widget.onDone,
+            child: Text(tr('Not now')),
+          ),
         ),
       ],
     );
