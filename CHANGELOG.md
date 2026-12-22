@@ -7,6 +7,15 @@ Versions follow the stable release tags; edge builds are not listed.
 
 ### Added
 
+- **Bot invites now carry the bot's requested permissions.** The add-bot
+  dialog shows the permissions a bot requests through its owner-configured
+  defaults, strikes through the ones you cannot grant because you do not
+  hold them yourself, and adds the bot with a managed role for the rest —
+  instead of every bot joining with no permissions at all. The backend
+  enforces the same cap server-side, so nobody can grant a bot permissions
+  they do not personally have. The bot permission editor also offers
+  Administrator, which is legitimate there because requested permissions
+  become a role at invite time.
 - **Bots can now apply to Discover from the client.** The bot management
   page gained the same application, cancel and status UI servers have,
   refactored into a shared widget both entity types use, with a note that

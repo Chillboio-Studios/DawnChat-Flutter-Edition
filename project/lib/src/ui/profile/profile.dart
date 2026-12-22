@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
 import '../../api/permissions.dart';
+import '../settings/permission_editor.dart' show permissionEntries;
 import '../../core/css_colour.dart';
 import '../../core/device.dart';
 import '../../router.dart';
@@ -1432,13 +1433,10 @@ Future<void> showAddBot(BuildContext context, Json bot) {
               ),
             ),
             const SizedBox(height: Gap.sm),
+            if (kind == 'server' && selected != null)
+              ..._botPermissionSection(c, store, bot, selected!),
             Text(
               'Bots are not verified by DawnChat.',
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 12, color: c.cs.outline),
-            ),
-            Text(
-              'The bot will not be granted any permissions.',
               textAlign: TextAlign.center,
               style: TextStyle(fontSize: 12, color: c.cs.outline),
             ),
@@ -1452,12 +1450,141 @@ Future<void> showAddBot(BuildContext context, Json bot) {
         tr('Add'),
         onPressed: () async {
           if (selected == null) return false;
-          await store.api.post('/bots/${bot['_id']}/invite', {
+          final payload = <String, dynamic>{
             kind == 'server' ? 'server' : 'group': selected,
-          });
+          };
+          if (kind == 'server') {
+            // Grant only what the inviter personally holds — the backend
+            // enforces the same cap, so this just keeps the invite from
+            // being rejected outright.
+            final granted = _grantableBotPermissions(store, bot, selected!);
+            if (granted.isNotEmpty) {
+              payload['permissions'] = {for (final key in granted) key: true};
+            }
+          }
+          await store.api.post('/bots/${bot['_id']}/invite', payload);
           return null;
         },
       ),
     ],
   );
+}
+
+/// The bot's requested permissions intersected with what the inviter can
+/// actually grant in [serverId]: anything they do not personally hold, and
+/// everything when they lack ManageRole (the backend requires it to attach
+/// any managed role at all).
+Set<String> _grantableBotPermissions(
+  ClientStore store,
+  Json bot,
+  String serverId,
+) {
+  final requested = _requestedBotPermissions(bot);
+  if (requested.isEmpty) return const {};
+  final held = store.serverPermissionKeys(serverId);
+  if (!held.contains(Perm.manageRole)) return const {};
+  return requested.where(held.contains).toSet();
+}
+
+/// Permission keys the bot asks for through its owner-configured defaults.
+Set<String> _requestedBotPermissions(Json bot) {
+  final raw = bot['default_permissions'];
+  if (raw is! Map) return const {};
+  return {
+    for (final entry in raw.entries)
+      if (entry.value == true) entry.key as String,
+  };
+}
+
+/// Invite-time permission disclosure: what the bot requests, split into
+/// what the inviter can and cannot grant. Permissions are never silently
+/// dropped from view — a bot that cannot get what it needs is visible as
+/// such before the inviter commits.
+List<Widget> _botPermissionSection(
+  BuildContext context,
+  ClientStore store,
+  Json bot,
+  String serverId,
+) {
+  final requested = _requestedBotPermissions(bot);
+  if (requested.isEmpty) {
+    return [
+      Text(
+        'This bot does not request any permissions.',
+        textAlign: TextAlign.center,
+        style: TextStyle(fontSize: 12, color: context.cs.outline),
+      ),
+    ];
+  }
+  final grantable = _grantableBotPermissions(store, bot, serverId);
+  String nameOf(String key) {
+    for (final entry in permissionEntries) {
+      if (entry.$2 == key) return entry.$1;
+    }
+    return key.split('.').last;
+  }
+
+  Widget row(String key, bool granted) {
+    final label = nameOf(key);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          granted ? Icons.check_circle_outline : Icons.block,
+          size: 14,
+          color: granted ? context.cs.primary : context.cs.error,
+        ),
+        const SizedBox(width: 4),
+        Flexible(
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              color: granted ? context.cs.onSurface : context.cs.error,
+              decoration: granted ? null : TextDecoration.lineThrough,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  final ordered = requested.toList()..sort();
+  return [
+    Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: Gap.sm),
+      padding: const EdgeInsets.all(Gap.md),
+      decoration: BoxDecoration(
+        color: context.cs.surfaceContainerHighest,
+        borderRadius: br(Radii.lg),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 4,
+        children: [
+          Text(
+            tr('Requests permissions'),
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: context.cs.onSurfaceVariant,
+            ),
+          ),
+          for (final key in ordered) row(key, grantable.contains(key)),
+          if (grantable.length < requested.length)
+            Text(
+              tr(
+                'Struck-through permissions are ones you do not hold yourself — the bot will not receive them.',
+              ),
+              style: TextStyle(
+                fontSize: 11,
+                fontStyle: FontStyle.italic,
+                color: context.cs.outline,
+              ),
+            ),
+        ],
+      ),
+    ),
+  ];
 }
