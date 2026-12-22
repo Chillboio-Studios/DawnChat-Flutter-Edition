@@ -3,7 +3,7 @@
 All notable changes to the DawnChat Flutter client are documented here.
 Versions follow the stable release tags; edge builds are not listed.
 
-## [2.0.7] — Unreleased
+## [2.0.7] — 2026-12-21
 
 ### Added
 
