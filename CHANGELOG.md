@@ -7,6 +7,12 @@ Versions follow the stable release tags; edge builds are not listed.
 
 ### Added
 
+- **Discover review queue in the admin panel.** Staff with server or user
+  permissions get a new Discover section listing directory applications by
+  state (pending, under review, approved, denied, removed) for both servers
+  and bots. Applications can be approved, denied or removed with an optional
+  applicant-visible reason, and each listing's directory presentation —
+  tags, activity level, featured-as-new — can be curated from the same page.
 - **Screen shares on Windows now capture audio per application.** Instead
   of one all-or-nothing desktop mix, every application producing sound is
   captured on its own channel and mixed in software (Windows 10 2004 and
@@ -23,6 +29,11 @@ Versions follow the stable release tags; edge builds are not listed.
 
 ### Fixed
 
+- **No server could ever apply for Discover.** The server-settings Discover
+  page treated the endpoint's 404 — the normal response for a server that
+  has never applied — as a hard failure and showed an error instead of the
+  submit button, so the review queue stayed empty no matter what owners did.
+  404 now correctly means "no application yet" and the submit UI appears.
 - **Post-username onboarding screens overlaid the login page.** The early
   access notice and notification permission prompt were modal bottom sheets
   sliding up over the still-visible login flow, so the two screens read as

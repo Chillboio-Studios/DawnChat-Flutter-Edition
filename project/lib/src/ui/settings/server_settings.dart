@@ -5,6 +5,7 @@ import '../net_image.dart';
 
 import 'package:provider/provider.dart';
 
+import '../../api/api_client.dart';
 import '../../api/client_store.dart';
 import '../../api/permissions.dart';
 import '../../state/channel_ordering.dart';
@@ -1436,6 +1437,12 @@ class _Discoverable extends StatefulWidget {
 class _DiscoverableState extends State<_Discoverable> {
   Map<String, dynamic>? _status;
   String? _error;
+
+  /// The endpoint 404s when the server has never applied — that is the
+  /// normal "can submit" state, not a failure. Treating it as a load error
+  /// hid the submit button behind a failure message, so no server could
+  /// ever apply from the app.
+  bool _notFound = false;
   bool _busy = false;
 
   @override
@@ -1448,6 +1455,7 @@ class _DiscoverableState extends State<_Discoverable> {
     setState(() {
       _status = null;
       _error = null;
+      _notFound = false;
     });
     try {
       final r = await context.read<ClientStore>().api.get(
@@ -1459,7 +1467,12 @@ class _DiscoverableState extends State<_Discoverable> {
         );
       }
     } catch (e) {
-      if (mounted) setState(() => _error = errorText(e));
+      if (!mounted) return;
+      if (e is ApiException && e.status == 404) {
+        setState(() => _notFound = true);
+      } else {
+        setState(() => _error = errorText(e));
+      }
     }
   }
 
@@ -1532,6 +1545,7 @@ class _DiscoverableState extends State<_Discoverable> {
       );
     }
 
+    if (_notFound) return submitButton();
     if (_status == null && _error != null) {
       return preview(
         tr("Can't get discover request status right now"),
@@ -1543,8 +1557,7 @@ class _DiscoverableState extends State<_Discoverable> {
     }
 
     final status = _status!['status'];
-    // NotFound → can request.
-    if (_error != null || status == null) return submitButton();
+    if (status == null) return submitButton();
     if (status == 'Pending' || status == 'UnderReview') {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,

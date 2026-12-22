@@ -17,6 +17,7 @@ import 'pages/content_page.dart';
 import 'pages/deleted_page.dart';
 import 'pages/diagnostics_page.dart';
 import 'pages/disabled_page.dart';
+import 'pages/discover_page.dart';
 import 'pages/history_page.dart';
 import 'pages/legal_page.dart';
 import 'pages/lookup_page.dart';
@@ -177,6 +178,15 @@ final List<({String? group, List<_Section> sections})> _navGroups = [
             s.canAdmin(ClientStore.adminViewUsers) ||
             s.canAdmin(ClientStore.adminEditUsers),
         build: (_) => const BotsView(),
+      ),
+      (
+        id: 'discover',
+        title: 'Discover',
+        icon: Icons.explore_outlined,
+        visible: (s) =>
+            s.canAdmin(ClientStore.adminViewServers) ||
+            s.canAdmin(ClientStore.adminViewUsers),
+        build: (_) => const DiscoverView(),
       ),
     ],
   ),
