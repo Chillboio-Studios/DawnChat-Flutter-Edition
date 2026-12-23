@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../../api/client_store.dart';
 import '../../../core/i18n.dart';
+import '../../../router.dart';
 import '../../../theme/tokens.dart';
 import '../../modals/app_dialog.dart';
 import '../../net_image.dart';
@@ -120,9 +121,12 @@ class UsersViewState extends State<UsersView> {
     final store = context.read<ClientStore>();
     final canEdit = store.canAdmin(ClientStore.adminEditUsers);
     final canBan = store.canAdmin(ClientStore.adminBanUsers);
+    final canImpersonate = store.canAdmin(ClientStore.adminImpersonateUsers);
     final isPrivilegedActor = store.me?['privileged'] == true;
 
     var displayName = u['display_name'] as String? ?? '';
+    var username = u['username'] as String? ?? '';
+    var discriminator = u['discriminator'] as String? ?? '';
     var badges = Map<String, bool>.of(
       ((u['badges'] as Map?) ?? const {}).map(
         (k, v) => MapEntry('$k', v == true),
@@ -169,6 +173,39 @@ class UsersViewState extends State<UsersView> {
                       offset: displayName.length,
                     ),
                 ),
+                if (isPrivilegedActor) ...[
+                  Row(
+                    children: [
+                      Expanded(
+                        flex: 3,
+                        child: TextField(
+                          decoration: InputDecoration(
+                            labelText: tr('Username'),
+                          ),
+                          maxLength: 32,
+                          onChanged: (v) => username = v,
+                          controller: TextEditingController(text: username)
+                            ..selection = TextSelection.collapsed(
+                              offset: username.length,
+                            ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          decoration: InputDecoration(
+                            labelText: tr('Discriminator'),
+                          ),
+                          maxLength: 4,
+                          onChanged: (v) => discriminator = v,
+                          controller: TextEditingController(
+                            text: discriminator,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 8),
                 Text(
                   tr('Badges'),
@@ -201,6 +238,14 @@ class UsersViewState extends State<UsersView> {
                   enabled: canGrantAccess,
                   onChanged: (v) => setDlg(() => perms = v),
                 ),
+                if (isPrivilegedActor) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    tr('Roles'),
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  AdminUserRolesEditor(userId: '${u['_id']}'),
+                ],
               ] else ...[
                 Text('${u['display_name'] ?? ''}'),
                 Text(
@@ -227,6 +272,56 @@ class UsersViewState extends State<UsersView> {
       ),
       actions: [
         DlgAction(tr('Close')),
+        if (canEdit && u['avatar'] != null)
+          DlgAction(
+            tr('Remove avatar'),
+            destructive: true,
+            onPressed: () async {
+              try {
+                await store.api.delete('/admin/users/${u['_id']}/avatar');
+                await _load();
+                return null;
+              } catch (e) {
+                if (mounted) showSnack(context, errorText(e));
+                return false;
+              }
+            },
+          ),
+        if (canImpersonate && u['_id'] != store.userId)
+          DlgAction(
+            tr('Impersonate'),
+            onPressed: () async {
+              final confirmed = await confirmYesNo(
+                context,
+                title: tr('Impersonate {user}?', {'user': '@${u['username']}'}),
+                body:
+                    'You will be signed in as this user and can act as them. '
+                    'A banner lets you return to your own account; returning '
+                    'revokes the impersonated session. The action is audit-logged.',
+                confirmLabel: 'Impersonate',
+                destructive: true,
+              );
+              if (!confirmed) return false;
+              try {
+                final r = await store.api.post(
+                      '/admin/users/${u['_id']}/impersonate',
+                      const {},
+                    )
+                    as Map;
+                final token = r['session_token'] as String?;
+                final uid = r['user_id'] as String?;
+                if (token == null || uid == null) {
+                  throw StateError('missing session token');
+                }
+                await store.impersonate(uid, token);
+                if (mounted) context.goPath('/');
+                return null;
+              } catch (e) {
+                if (mounted) showSnack(context, errorText(e));
+                return false;
+              }
+            },
+          ),
         if (canBan)
           DlgAction(
             banned ? tr('Unban') : tr('Ban'),
@@ -259,6 +354,15 @@ class UsersViewState extends State<UsersView> {
             tr('Save'),
             onPressed: () async {
               try {
+                if (isPrivilegedActor &&
+                    (username != u['username'] ||
+                        discriminator != u['discriminator'])) {
+                  await store.api.patch('/admin/users/${u['_id']}/identity', {
+                    if (username != u['username']) 'username': username,
+                    if (discriminator != u['discriminator'])
+                      'discriminator': discriminator,
+                  });
+                }
                 await store.api.patch('/admin/users/${u['_id']}', {
                   'display_name': displayName,
                   'badges': badges,

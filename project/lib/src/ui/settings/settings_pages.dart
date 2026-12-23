@@ -2313,7 +2313,6 @@ class AdvancedPage extends StatelessWidget {
       children: [
         SectionTitle(tr('Advanced behaviour'), small: true),
         cb('Compact mode', s.compactMode, (v) => s.compactMode = v),
-        cb("Show 'copy ID' in context menus", s.copyId, (v) => s.copyId = v),
         Padding(
           padding: const EdgeInsets.only(bottom: Gap.md),
           child: Text(

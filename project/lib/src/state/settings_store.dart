@@ -344,6 +344,14 @@ class SettingsStore extends ChangeNotifier {
   bool hasInactiveSessions(String? host) =>
       inactiveSessionsFor(host).isNotEmpty;
 
+  /// Cross-account impersonation marker: `hostKey|impersonatedUserId|
+  /// adminUserId`, written when an admin impersonates through the panel.
+  /// Lives in global storage because it must be readable while the
+  /// impersonated account — not the admin's — is the active scope.
+  String get impersonationMarker => _get('auth.impersonation', '');
+  set impersonationMarker(String v) =>
+      _set('auth.impersonation', v.isEmpty ? null : v);
+
   Future<AccountSession> _upsertSession(
     String? host,
     String token,
@@ -741,8 +749,6 @@ class SettingsStore extends ChangeNotifier {
       reducedMotion || (MediaQuery.maybeDisableAnimationsOf(context) ?? false);
   bool get compactMode => _get('settings.appearance:compact_mode', false);
   set compactMode(bool v) => _set('settings.appearance:compact_mode', v);
-  bool get copyId => _get('settings.advanced:copy_id', false);
-  set copyId(bool v) => _set('settings.advanced:copy_id', v);
 
   /// Per-user server-identity display overrides (Android's experimental
   /// ServerIdentityOptionsSheet). They are account-local preference state and

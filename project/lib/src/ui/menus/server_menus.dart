@@ -34,7 +34,6 @@ Future<void> markServerRead(ClientStore store, String serverId) async {
 
 List<MenuItem> serverMenu(BuildContext context, String serverId) {
   final store = context.read<ClientStore>();
-  final settings = store.settings;
   final server = store.servers[serverId];
   if (server == null) return const [];
   final isOwner = store.hasOwnerPrivileges(serverId);
@@ -193,25 +192,23 @@ List<MenuItem> serverMenu(BuildContext context, String serverId) {
         destructive: true,
         onTap: () => showLeaveServer(context, serverId),
       ),
-    if (store.isAdmin && settings.copyId) const MenuItem.divider(),
+    const MenuItem.divider(),
     if (store.isAdmin)
       MenuItem.button(
         tr('Admin Panel'),
         icon: Icons.shield_outlined,
         onTap: () => context.goPath('/admin?s=lookup&id=$serverId'),
       ),
-    if (settings.copyId)
-      MenuItem.button(
-        tr('Copy server ID'),
-        icon: Icons.badge_outlined,
-        onTap: () => copyText(context, serverId),
-      ),
+    MenuItem.button(
+      tr('Copy server ID'),
+      icon: Icons.badge_outlined,
+      onTap: () => copyText(context, serverId),
+    ),
   ];
 }
 
 List<MenuItem> channelMenu(BuildContext context, Json channel) {
   final store = context.read<ClientStore>();
-  final settings = store.settings;
   final id = channel['_id'] as String;
   final sid = channel['server'] as String?;
   final type = channel['channel_type'];
@@ -291,12 +288,11 @@ List<MenuItem> channelMenu(BuildContext context, Json channel) {
         context.fullHref('${sid != null ? '/server/$sid' : ''}/channel/$id'),
       ),
     ),
-    if (settings.copyId)
-      MenuItem.button(
-        tr('Copy channel ID'),
-        icon: Icons.badge_outlined,
-        onTap: () => copyText(context, id),
-      ),
+    MenuItem.button(
+      tr('Copy channel ID'),
+      icon: Icons.badge_outlined,
+      onTap: () => copyText(context, id),
+    ),
   ];
 }
 
@@ -306,7 +302,6 @@ List<MenuItem> categoryMenu(
   Map<String, dynamic> category,
 ) {
   final store = context.read<ClientStore>();
-  final settings = store.settings;
   final channelIds = (category['channels'] as List).cast<String>();
   final unread = channelIds.any(store.isUnread);
   final canManage = store.canInServer(serverId, Perm.manageChannel);
@@ -362,7 +357,7 @@ List<MenuItem> categoryMenu(
               showDeleteCategory(context, serverId, category['id'] as String),
         ),
     ],
-    if (!isDefault && settings.copyId) ...[
+    if (!isDefault) ...[
       const MenuItem.divider(),
       MenuItem.button(
         tr('Copy category ID'),

@@ -503,18 +503,17 @@ List<MenuItem> userMenu(
           ),
         ),
     ],
-    if (store.isAdmin || settings.copyId) const MenuItem.divider(),
+    const MenuItem.divider(),
     if (store.isAdmin)
       MenuItem.button(
         tr('Admin Panel'),
         icon: Icons.admin_panel_settings_outlined,
         onTap: () => context.goPath('/admin?s=users&uid=$userId'),
       ),
-    if (settings.copyId)
-      MenuItem.button(
-        tr('Copy user ID'),
-        icon: Icons.badge_outlined,
-        onTap: () => copyText(context, userId),
-      ),
+    MenuItem.button(
+      tr('Copy user ID'),
+      icon: Icons.badge_outlined,
+      onTap: () => copyText(context, userId),
+    ),
   ];
 }

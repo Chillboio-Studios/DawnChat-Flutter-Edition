@@ -6,7 +6,6 @@ import '../../api/client_store.dart';
 import '../../api/permissions.dart';
 import '../../router.dart';
 import '../../state/draft_store.dart';
-import '../../state/settings_store.dart';
 import '../messaging/emoji_picker.dart';
 import '../messaging/embeds.dart';
 import '../messaging/markdown_view.dart';
@@ -47,7 +46,6 @@ List<MenuItem> messageMenu(
   String? link,
 }) {
   final store = context.read<ClientStore>();
-  final settings = context.read<SettingsStore>();
   final channelId = message['channel'] as String;
   final channel = store.channels[channelId];
   final self = message['author'] == store.userId;
@@ -204,11 +202,10 @@ List<MenuItem> messageMenu(
         ),
       ),
     ),
-    if (settings.copyId)
-      MenuItem.button(
-        tr('Copy message ID'),
-        icon: Icons.badge_outlined,
-        onTap: () => copyText(context, id),
-      ),
+    MenuItem.button(
+      tr('Copy message ID'),
+      icon: Icons.badge_outlined,
+      onTap: () => copyText(context, id),
+    ),
   ];
 }

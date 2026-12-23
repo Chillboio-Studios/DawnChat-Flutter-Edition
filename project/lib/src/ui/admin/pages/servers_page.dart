@@ -57,6 +57,9 @@ class _ServersViewState extends State<ServersView> {
     var discoverable = s['discoverable'] == true;
     var nsfw = s['nsfw'] == true;
     var analytics = s['analytics'] == true;
+    final flags = (s['flags'] as Map?) ?? const {};
+    var official = flags['com.dawnchat.flags.Official'] == true;
+    var verified = flags['com.dawnchat.flags.Verified'] == true;
     final saved = await showDialog<bool>(
       context: context,
       builder: (c) => StatefulBuilder(
@@ -101,6 +104,20 @@ class _ServersViewState extends State<ServersView> {
                   dense: true,
                   contentPadding: EdgeInsets.zero,
                 ),
+                CheckboxListTile(
+                  value: official,
+                  onChanged: (v) => set(() => official = v ?? false),
+                  title: Text(tr('Official platform server')),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                ),
+                CheckboxListTile(
+                  value: verified,
+                  onChanged: (v) => set(() => verified = v ?? false),
+                  title: Text(tr('Verified server')),
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                ),
               ],
             ),
           ),
@@ -125,6 +142,8 @@ class _ServersViewState extends State<ServersView> {
         'discoverable': discoverable,
         'nsfw': nsfw,
         'analytics': analytics,
+        'official': official,
+        'verified': verified,
       });
       _load();
     } catch (e) {

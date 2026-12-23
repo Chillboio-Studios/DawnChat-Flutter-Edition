@@ -20,6 +20,7 @@ class _ContentModViewState extends State<ContentModView> {
   String? _channelName;
   bool _loading = false;
   String? _error;
+  final Set<String> _selected = {};
 
   Future<void> _load() async {
     final id = _channel.text.trim();
@@ -29,6 +30,7 @@ class _ContentModViewState extends State<ContentModView> {
       _error = null;
       _messages = null;
       _channelName = null;
+      _selected.clear();
     });
     final api = context.read<ClientStore>().api;
     try {
@@ -53,6 +55,63 @@ class _ContentModViewState extends State<ContentModView> {
           _loading = false;
         });
       }
+    }
+  }
+
+  Future<void> _deleteOne(Map<String, dynamic> m) async {
+    final channelId = _channel.text.trim();
+    final id = '${m['_id'] ?? m['id']}';
+    final confirmed = await confirmYesNo(
+      context,
+      title: tr('Delete this message?'),
+      confirmLabel: tr('Delete'),
+      destructive: true,
+    );
+    if (!confirmed || !mounted) return;
+    try {
+      await context.read<ClientStore>().api.delete(
+        '/channels/$channelId/messages/$id',
+      );
+      if (mounted) {
+        setState(() {
+          _messages?.removeWhere((e) => '${e['_id'] ?? e['id']}' == id);
+          _selected.remove(id);
+        });
+      }
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
+    }
+  }
+
+  Future<void> _bulkDelete() async {
+    final channelId = _channel.text.trim();
+    final ids = _selected.toList();
+    if (ids.isEmpty) return;
+    final confirmed = await confirmYesNo(
+      context,
+      title: tr('Delete {n} message(s)?', {'n': ids.length}),
+      body: tr(
+        'Messages older than 7 days cannot be bulk-deleted; the request fails entirely in that case.',
+      ),
+      confirmLabel: tr('Delete'),
+      destructive: true,
+    );
+    if (!confirmed || !mounted) return;
+    try {
+      await context.read<ClientStore>().api.delete(
+        '/channels/$channelId/messages/bulk',
+        body: {'ids': ids},
+      );
+      if (mounted) {
+        setState(() {
+          final gone = ids.toSet();
+          _messages?.removeWhere((e) => gone.contains('${e['_id'] ?? e['id']}'));
+          _selected.clear();
+        });
+        showSnack(context, tr('Messages deleted.'));
+      }
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
     }
   }
 
@@ -97,24 +156,75 @@ class _ContentModViewState extends State<ContentModView> {
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
           ),
+        if (msgs != null && _selected.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Gap.md),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    tr('{n} selected', {'n': _selected.length}),
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () => setState(() => _selected.clear()),
+                  child: Text(tr('Clear')),
+                ),
+                FilledButton.icon(
+                  icon: const Icon(Icons.delete_outline, size: 18),
+                  label: Text(tr('Delete selected')),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: context.cs.error,
+                  ),
+                  onPressed: _bulkDelete,
+                ),
+              ],
+            ),
+          ),
         if (msgs != null)
           for (final m in msgs.reversed)
-            ListTile(
-              dense: true,
-              leading: const Icon(Icons.chat_bubble_outline, size: 20),
-              title: Text('${m['author']}'),
-              subtitle: Text(
-                '${m['content'] ?? ''}',
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-              ),
-              trailing: Text(
-                (m['id'] as String? ?? '').substring(
-                  0,
-                  ((m['id'] as String? ?? '').length).clamp(0, 8),
-                ),
-                style: const TextStyle(fontSize: 11),
-              ),
+            Builder(
+              builder: (context) {
+                final mid = '${m['_id'] ?? m['id']}';
+                return ListTile(
+                  dense: true,
+                  leading: Checkbox(
+                    value: _selected.contains(mid),
+                    onChanged: (v) => setState(() {
+                      if (v == true) {
+                        _selected.add(mid);
+                      } else {
+                        _selected.remove(mid);
+                      }
+                    }),
+                  ),
+                  title: Text('${m['author']}'),
+                  subtitle: Text(
+                    '${m['content'] ?? ''}',
+                    maxLines: 3,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        mid.substring(0, mid.length.clamp(0, 8)),
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      IconButton(
+                        icon: Icon(
+                          Icons.delete_outline,
+                          size: 20,
+                          color: context.cs.error,
+                        ),
+                        tooltip: tr('Delete message'),
+                        onPressed: () => _deleteOne(m),
+                      ),
+                    ],
+                  ),
+                );
+              },
             ),
         if (msgs != null && msgs.isEmpty)
           adminEmptyOrError(null, false, tr('No messages in this channel.')),

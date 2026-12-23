@@ -14,6 +14,7 @@ import '../../voice/voice_manager.dart';
 import '../voice/voice_ui.dart';
 import '../widgets.dart';
 import 'server_rail.dart';
+import 'impersonation_banner.dart';
 import 'sidebars.dart';
 import '../../core/i18n.dart';
 import '../../core/updater.dart';
@@ -563,7 +564,12 @@ class _InterfaceShellState extends State<InterfaceShell> {
               )
             : null,
         body: SafeArea(
-          child: _DrawerContent(scaffold: _scaffold, child: content),
+          child: Column(
+            children: [
+              const ImpersonationBanner(),
+              Expanded(child: _DrawerContent(scaffold: _scaffold, child: content)),
+            ],
+          ),
         ),
       );
     }
@@ -592,6 +598,7 @@ class _InterfaceShellState extends State<InterfaceShell> {
                   ),
                 ),
               ),
+            const ImpersonationBanner(),
             Expanded(
               child: Row(
                 children: [

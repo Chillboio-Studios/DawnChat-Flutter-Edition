@@ -880,12 +880,11 @@ class _ServerRailState extends State<ServerRail> {
           ),
         ),
       ],
-      if (store.settings.copyId)
-        MenuItem.button(
-          tr('Copy user ID'),
-          icon: Icons.contact_page_outlined,
-          onTap: () => copyText(context, store.userId!),
-        ),
+      MenuItem.button(
+        tr('Copy user ID'),
+        icon: Icons.contact_page_outlined,
+        onTap: () => copyText(context, store.userId!),
+      ),
     ];
   }
 }

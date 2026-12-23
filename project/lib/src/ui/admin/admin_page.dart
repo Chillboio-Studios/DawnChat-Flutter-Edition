@@ -29,6 +29,7 @@ import 'pages/staff_page.dart';
 import 'pages/strikes_page.dart';
 import 'pages/tickets_page.dart';
 import 'pages/users_page.dart';
+import 'pages/roles_page.dart';
 
 /// Platform admin panel — helpdesk-first shell with live queue badges,
 /// quick ID lookup, and permission-gated grouped navigation.
@@ -69,7 +70,9 @@ final List<({String? group, List<_Section> sections})> _navGroups = [
         id: 'tickets',
         title: 'Tickets',
         icon: Icons.support_agent_outlined,
-        visible: (s) => s.canAdmin(ClientStore.adminViewReports),
+        visible: (s) =>
+            s.canAdmin(ClientStore.adminViewTickets) ||
+            s.canAdmin(ClientStore.adminManageTickets),
         build: (qp) => TicketsView(focusTicketId: qp['tid']),
       ),
       (
@@ -133,6 +136,13 @@ final List<({String? group, List<_Section> sections})> _navGroups = [
         build: (qp) => StaffView(focusUserId: qp['uid']),
       ),
       (
+        id: 'roles',
+        title: 'Roles',
+        icon: Icons.admin_panel_settings_outlined,
+        visible: (s) => s.me?['privileged'] == true,
+        build: (_) => const RolesView(),
+      ),
+      (
         id: 'disabled',
         title: 'Disabled',
         icon: Icons.pause_circle_outline,
@@ -175,17 +185,15 @@ final List<({String? group, List<_Section> sections})> _navGroups = [
         title: 'Bots',
         icon: Icons.smart_toy_outlined,
         visible: (s) =>
-            s.canAdmin(ClientStore.adminViewUsers) ||
-            s.canAdmin(ClientStore.adminEditUsers),
+            s.canAdmin(ClientStore.adminViewBots) ||
+            s.canAdmin(ClientStore.adminManageBots),
         build: (_) => const BotsView(),
       ),
       (
         id: 'discover',
         title: 'Discover',
         icon: Icons.explore_outlined,
-        visible: (s) =>
-            s.canAdmin(ClientStore.adminViewServers) ||
-            s.canAdmin(ClientStore.adminViewUsers),
+        visible: (s) => s.canAdmin(ClientStore.adminManageDiscover),
         build: (_) => const DiscoverView(),
       ),
     ],
@@ -211,14 +219,14 @@ final List<({String? group, List<_Section> sections})> _navGroups = [
         id: 'legal',
         title: 'Legal',
         icon: Icons.gavel,
-        visible: (s) => s.canAdmin(ClientStore.adminViewAudit),
+        visible: (s) => s.canAdmin(ClientStore.adminManageLegal),
         build: (_) => const LegalView(),
       ),
       (
         id: 'diagnostics',
         title: 'Diagnostics',
         icon: Icons.monitor_heart_outlined,
-        visible: (s) => s.canAdmin(ClientStore.adminViewAudit),
+        visible: (s) => s.canAdmin(ClientStore.adminViewDiagnostics),
         build: (_) => const DiagnosticsView(),
       ),
     ],
@@ -237,14 +245,14 @@ final List<({String? group, List<_Section> sections})> _navGroups = [
         id: 'changelogs',
         title: 'Changelogs',
         icon: Icons.campaign_outlined,
-        visible: (s) => s.canAdmin(ClientStore.adminBroadcast),
+        visible: (s) => s.canAdmin(ClientStore.adminManageChangelogs),
         build: (_) => const ChangelogsView(),
       ),
       (
         id: 'policy',
         title: 'Policy',
         icon: Icons.gavel_outlined,
-        visible: (s) => s.canAdmin(ClientStore.adminBroadcast),
+        visible: (s) => s.canAdmin(ClientStore.adminManageLegal),
         build: (_) => const PolicyView(),
       ),
     ],

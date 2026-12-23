@@ -477,12 +477,11 @@ class _ChannelHeader extends StatelessWidget {
             icon: const Icon(Icons.search),
             onPressed: () => onMode(_SidebarMode.search),
           ),
-        if (settings.copyId)
-          IconButton(
-            icon: const Icon(Icons.tag_outlined),
-            tooltip: tr('Copy ID'),
-            onPressed: () => copyText(context, id),
-          ),
+        IconButton(
+          icon: const Icon(Icons.tag_outlined),
+          tooltip: tr('Copy ID'),
+          onPressed: () => copyText(context, id),
+        ),
         if (store.isAdmin)
           IconButton(
             icon: const Icon(Icons.admin_panel_settings_outlined),

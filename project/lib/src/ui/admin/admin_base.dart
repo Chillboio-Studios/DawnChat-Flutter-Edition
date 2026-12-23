@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
+import 'package:provider/provider.dart';
 
+import '../../api/client_store.dart';
 import '../../core/i18n.dart';
 import '../../theme/tokens.dart';
 import '../widgets.dart';
@@ -220,6 +222,15 @@ const adminPermissionEntries = <(String, String, String)>[
   ('View Servers', 'com.dawnchat.admin.ViewServers', 'View the server directory'),
   ('Edit Servers', 'com.dawnchat.admin.EditServers', 'Edit or remove server listings'),
   ('Broadcast', 'com.dawnchat.admin.Broadcast', 'Post announcements and manage changelogs'),
+  ('Impersonate Users', 'com.dawnchat.admin.ImpersonateUsers', 'Mint sessions as another user'),
+  ('View Tickets', 'com.dawnchat.admin.ViewTickets', 'View helpdesk tickets'),
+  ('Manage Tickets', 'com.dawnchat.admin.ManageTickets', 'Create, reply to and resolve tickets'),
+  ('View Bots', 'com.dawnchat.admin.ViewBots', 'View the bot directory'),
+  ('Manage Bots', 'com.dawnchat.admin.ManageBots', 'Edit, delete and reset bot tokens'),
+  ('Manage Changelogs', 'com.dawnchat.admin.ManageChangelogs', 'Create and edit changelog entries'),
+  ('View Diagnostics', 'com.dawnchat.admin.ViewDiagnostics', 'View node and infrastructure health'),
+  ('Manage Legal', 'com.dawnchat.admin.ManageLegal', 'Manage legal documents and policy content'),
+  ('Manage Discover', 'com.dawnchat.admin.ManageDiscover', 'Review and curate discover listings'),
 ];
 
 /// Editor for a user's admin permission map using yes/no toggles.
@@ -319,6 +330,121 @@ class AdminBadgeEditor extends StatelessWidget {
             enabled: false,
             value: true,
             onChanged: (_) {},
+          ),
+      ],
+    );
+  }
+}
+
+
+/// Editor for a staff member's admin role assignments. Mutations apply
+/// immediately — assignments live on separate endpoints from the user edit
+/// payload, so batching them into the dialog's Save would never send them.
+class AdminUserRolesEditor extends StatefulWidget {
+  const AdminUserRolesEditor({
+    super.key,
+    required this.userId,
+    this.enabled = true,
+  });
+  final String userId;
+  final bool enabled;
+
+  @override
+  State<AdminUserRolesEditor> createState() => _AdminUserRolesEditorState();
+}
+
+class _AdminUserRolesEditorState extends State<AdminUserRolesEditor> {
+  List<Map<String, dynamic>>? _roles;
+  final Set<String> _assigned = {};
+  final Set<String> _busy = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final api = context.read<ClientStore>().api;
+      final all = await api.get('/admin/roles') as Map;
+      final mine = await api.get('/admin/users/${widget.userId}/roles') as Map;
+      if (mounted) {
+        setState(() {
+          _roles = ((all['roles'] as List?) ?? const [])
+              .map((e) => (e as Map).cast<String, dynamic>())
+              .toList();
+          _assigned
+            ..clear()
+            ..addAll(
+              ((mine['roles'] as List?) ?? const [])
+                  .map((e) => '${(e as Map)['id']}'),
+            );
+        });
+      }
+    } catch (_) {
+      // A failed load renders as an empty list; the dialog is still usable
+      // for everything else and the panel is privileged-debuggable anyway.
+      if (mounted) setState(() => _roles = const []);
+    }
+  }
+
+  Future<void> _toggle(Map<String, dynamic> role, bool assign) async {
+    final id = '${role['id']}';
+    if (_busy.contains(id)) return;
+    setState(() => _busy.add(id));
+    try {
+      final api = context.read<ClientStore>().api;
+      if (assign) {
+        await api.put('/admin/users/${widget.userId}/roles/$id', const {});
+      } else {
+        await api.delete('/admin/users/${widget.userId}/roles/$id');
+      }
+      if (mounted) {
+        setState(() {
+          if (assign) {
+            _assigned.add(id);
+          } else {
+            _assigned.remove(id);
+          }
+        });
+      }
+    } catch (e) {
+      if (mounted) showSnack(context, errorText(e));
+    } finally {
+      if (mounted) setState(() => _busy.remove(id));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final roles = _roles;
+    if (roles == null) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: Gap.sm),
+        child: LinearProgressIndicator(),
+      );
+    }
+    if (roles.isEmpty) {
+      return Text(
+        tr('No admin roles exist yet.'),
+        style: TextStyle(fontSize: 12, color: context.cs.onSurfaceVariant),
+      );
+    }
+    return AdminToggleList(
+      children: [
+        for (final role in roles)
+          AdminToggleRow(
+            label: '${role['name']}',
+            description: tr('{p} permission(s)', {
+              'p': ((role['permissions'] as Map?) ?? const {})
+                  .values
+                  .where((v) => v == true)
+                  .length,
+            }),
+            enabled: widget.enabled && !_busy.contains('${role['id']}'),
+            value: _assigned.contains('${role['id']}'),
+            onChanged: (v) => _toggle(role, v),
           ),
       ],
     );

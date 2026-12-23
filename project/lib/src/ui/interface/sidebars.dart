@@ -646,12 +646,11 @@ Future<void> showServerActionsSheet(
               title: const Text('Notification options'),
               onTap: () => Navigator.pop(c, 'notif'),
             ),
-            if (store.settings.copyId)
-              ListTile(
-                leading: const Icon(Icons.copy),
-                title: Text(tr('Copy ID')),
-                onTap: () => Navigator.pop(c, 'copy'),
-              ),
+            ListTile(
+              leading: const Icon(Icons.copy),
+              title: Text(tr('Copy ID')),
+              onTap: () => Navigator.pop(c, 'copy'),
+            ),
             ListTile(
               leading: Icon(Icons.logout, color: c.cs.error),
               title: Text(

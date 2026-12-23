@@ -515,6 +515,82 @@ class ClientStore extends ChangeNotifier {
     );
   }
 
+  /// Parsed impersonation state for the current host, or null when no valid
+  /// impersonation marker exists. The marker is validated lazily: once the
+  /// impersonated session leaves the account switcher (logout, revocation,
+  /// manual removal) the marker is inert and never surfaces in the UI.
+  ({String targetUserId, String adminUserId})? get impersonation {
+    final marker = settings.impersonationMarker;
+    if (marker.isEmpty) return null;
+    final parts = marker.split('|');
+    if (parts.length != 3) return null;
+    if (parts[0] != AccountStorageKeys.hostKey(host)) return null;
+    if (settings.sessionFor(host, parts[1]) == null) return null;
+    return (targetUserId: parts[1], adminUserId: parts[2]);
+  }
+
+  /// Whether the ACTIVE session is an impersonated one — banner visibility.
+  /// An admin who manually switches away mid-impersonation is no longer
+  /// acting as the target, so the warning must disappear with the switch.
+  bool get isImpersonating {
+    final imp = impersonation;
+    return imp != null && userId == imp.targetUserId;
+  }
+
+  /// Begins impersonating [targetUserId] with a freshly minted admin panel
+  /// session [token]. The admin's own session stays untouched in the account
+  /// switcher; the marker records the return path. A failed token login
+  /// clears the marker so a half-started impersonation cannot strand it.
+  Future<void> impersonate(String targetUserId, String token) async {
+    final adminId = userId;
+    if (adminId == null) {
+      throw const AccountAuthException(
+        AccountAuthException.missingSession,
+        'Not signed in.',
+      );
+    }
+    settings.impersonationMarker =
+        '${AccountStorageKeys.hostKey(host)}|$targetUserId|$adminId';
+    try {
+      await loginWithToken(token);
+    } catch (_) {
+      settings.impersonationMarker = '';
+      rethrow;
+    }
+  }
+
+  /// Returns from an impersonation to the admin's own account, revoking the
+  /// impersonated session server-side and dropping it from the switcher.
+  /// Re-impersonating is one click in the panel and audit-logged, so keeping
+  /// a live token around after the return would only be a liability.
+  Future<void> endImpersonation() async {
+    final imp = impersonation;
+    if (imp == null) return;
+    final targetToken = settings.sessionFor(host, imp.targetUserId)?.token;
+    final adminExists = settings.sessionFor(host, imp.adminUserId) != null;
+    if (adminExists) {
+      if (userId != imp.adminUserId) {
+        await switchToAccount(host, imp.adminUserId);
+      }
+      // Revoke with a disposable client now that the admin session is active
+      // again — revoking first would have killed the session underfoot.
+      if (targetToken != null && targetToken.isNotEmpty) {
+        try {
+          await (ApiClient(_baseUrlForHost(host))..token = targetToken)
+              .post('/auth/session/logout');
+        } catch (_) {}
+      }
+      await settings.removeSession(host, imp.targetUserId);
+      settings.impersonationMarker = '';
+    } else {
+      // The admin's own session is gone from this device, so there is nothing
+      // to return to. Logging out revokes the impersonated token through the
+      // normal path and lands on the login screen or another saved account.
+      settings.impersonationMarker = '';
+      await logout();
+    }
+  }
+
   Future<void> _completeLogin(
     Json res, {
     bool allowExisting = false,
@@ -1971,6 +2047,15 @@ class ClientStore extends ChangeNotifier {
   static const adminViewServers = 'com.dawnchat.admin.ViewServers';
   static const adminEditServers = 'com.dawnchat.admin.EditServers';
   static const adminBroadcast = 'com.dawnchat.admin.Broadcast';
+  static const adminImpersonateUsers = 'com.dawnchat.admin.ImpersonateUsers';
+  static const adminViewTickets = 'com.dawnchat.admin.ViewTickets';
+  static const adminManageTickets = 'com.dawnchat.admin.ManageTickets';
+  static const adminViewBots = 'com.dawnchat.admin.ViewBots';
+  static const adminManageBots = 'com.dawnchat.admin.ManageBots';
+  static const adminManageChangelogs = 'com.dawnchat.admin.ManageChangelogs';
+  static const adminViewDiagnostics = 'com.dawnchat.admin.ViewDiagnostics';
+  static const adminManageLegal = 'com.dawnchat.admin.ManageLegal';
+  static const adminManageDiscover = 'com.dawnchat.admin.ManageDiscover';
 
   /// Whether the current user holds an admin panel permission.
   bool canAdmin(String perm) =>
