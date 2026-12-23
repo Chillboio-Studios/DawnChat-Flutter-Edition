@@ -559,8 +559,13 @@ class _MessageComposerState extends State<MessageComposer> {
         } else {
           ids.addAll(store.users.keys);
         }
-        if (sid != null) {
-          for (final special in ['everyone', 'online']) {
+        if (sid != null &&
+            store.can(widget.channel['_id'] as String, Perm.mentionEveryone)) {
+          // Mass-mention suggestions are permission-gated: the backend
+          // rejects the send with MissingPermission otherwise, which reads
+          // as a broken composer. `@here`/`@online` both compile to the
+          // MentionsOnline flag; `@here` is the name users type.
+          for (final special in ['everyone', 'here', 'online']) {
             if (special.contains(q)) {
               out.add(
                 _Suggestion(

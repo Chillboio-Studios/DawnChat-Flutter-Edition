@@ -36,9 +36,16 @@ class _CatchUpPageState extends State<CatchUpPage> {
   void initState() {
     super.initState();
     final store = context.read<ClientStore>();
-    final unread = store.channels.values
-        .where((c) => store.isUnread(c['_id'] as String))
-        .toList();
+    // The deck exists for triaging what needs a reply: direct conversations
+    // and channels that actually pinged you. Background server chatter with
+    // no mention badge stays in the sidebar, not in the deck.
+    final unread = store.channels.values.where((c) {
+      final id = c['_id'] as String;
+      if (!store.isUnread(id)) return false;
+      final type = c['channel_type'] as String?;
+      if (type == 'DirectMessage' || type == 'Group') return true;
+      return store.mentionCount(id) > 0;
+    }).toList();
     unread.sort((a, b) {
       final aid = a['_id'] as String;
       final bid = b['_id'] as String;

@@ -1490,9 +1490,16 @@ class ClientStore extends ChangeNotifier {
     // Already read on another device — the ack cursor covers this message.
     final seen = u['last_id'] as String?;
     if (seen != null && mid.compareTo(seen) <= 0) return;
-    final mentioned = (msg['mentions'] as List?)?.contains(userId) ?? false;
+    // Mass mentions (@everyone/@here/@online) and role mentions never carry
+    // the user in the mentions array, so the explicit-array check alone
+    // dropped every mass ping for connected users — the server-side mention
+    // rows are only rehydrated at Ready.
+    final mentioned = messageMentionsUser(msg);
     u['unread'] = true;
-    if (mentioned) (u['mentions'] as List).add(mid);
+    if (mentioned) {
+      final mentions = u['mentions'] as List;
+      if (!mentions.contains(mid)) mentions.add(mid);
+    }
   }
 
   String? notificationPreferenceFor(String kind, String id) =>
@@ -1506,8 +1513,14 @@ class ClientStore extends ChangeNotifier {
     return setting.muteExpiry;
   }
 
-  bool isNotificationMuted(String kind, String id) =>
-      notificationSettings.forTarget(kind, id)?.muteActive() ?? false;
+  bool isNotificationMuted(String kind, String id) {
+    final setting = notificationSettings.forTarget(kind, id);
+    if (setting == null) {
+      return false;
+    }
+    return setting.muteActive() ||
+        setting.preference == NotificationSetting.none;
+  }
 
   bool isServerMuted(String serverId) =>
       isNotificationMuted('server', serverId);
@@ -1525,7 +1538,16 @@ class ClientStore extends ChangeNotifier {
     if (!channels.containsKey(channel)) {
       return false;
     }
-    return _effectiveNotificationSetting(channel)?.muteActive() ?? false;
+    final setting = _effectiveNotificationSetting(channel);
+    if (setting == null) {
+      return false;
+    }
+    // The None preference is this client's permanent mute — the
+    // notification menu's "mute forever" action writes exactly that — so it
+    // silences unread dots, mention badges and rings identically to a timed
+    // mute. The backend already drops pushes for it server-side.
+    return setting.muteActive() ||
+        setting.preference == NotificationSetting.none;
   }
 
   /// Effective wire preference: AllMessages | Mentions | None.

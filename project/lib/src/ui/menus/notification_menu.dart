@@ -59,11 +59,11 @@ List<MenuItem> notificationMenu(
   }
 
   void level(String? v) {
-    store.setNotificationPreference(
-      kind,
-      id,
-      v ?? NotificationSetting.mentions,
-    );
+    // The backend has no delete-override operation — rows always carry an
+    // explicit preference — so the inherit option snapshots the computed
+    // default rather than writing Mentions blindly (which silently demoted
+    // DM/group channels from their All Messages default).
+    store.setNotificationPreference(kind, id, v ?? defaultLevel);
   }
 
   return [
@@ -76,7 +76,20 @@ List<MenuItem> notificationMenu(
             ? 'Muted until ${formatDateTime(s, until)}'
             : null,
         onTap: () {
-          store.clearNotificationMute(kind, id);
+          // "Until I turn it back on" stores the None preference rather than
+          // a timed mute, so unmuting must restore the preference too —
+          // clearing only the timed mute would leave the target silenced
+          // forever with no visible way back.
+          if (own == NotificationSetting.none) {
+            store.updateNotificationSettings(
+              kind,
+              id,
+              preference: defaultLevel,
+              mutedUntil: '',
+            );
+          } else {
+            store.clearNotificationMute(kind, id);
+          }
         },
       )
     else

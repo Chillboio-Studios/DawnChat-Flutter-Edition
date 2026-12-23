@@ -121,7 +121,7 @@ final _document = md.Document(
     _Syn(r'<@([0-9A-HJKMNP-TV-Z]{26})>', 'user'),
     _Syn(r'<%([0-9A-HJKMNP-TV-Z]{26})>', 'role'),
     _Syn(r'<#([0-9A-HJKMNP-TV-Z]{26})>', 'channel'),
-    _Syn(r'@(everyone|online)\b', 'special'),
+    _Syn(r'@(everyone|online|here)\b', 'special'),
     _Syn(r':([0-9A-HJKMNP-TV-Z]{26}):', 'emoji'),
     _EmojiSyn(),
   ],
