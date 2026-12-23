@@ -173,6 +173,22 @@ discover submission uses the canonical PUT, aligning the client with the Go
 backend's exact paths; and desktop second-instance launches forward deep-link
 arguments into the running primary instance.
 
+Voice moderation client support (7dec776): server-initiated voice moderation
+now reaches the local client end-to-end. UserMoveVoiceChannel reconnects the
+moved user with the server-issued url+token (no redundant probe/join_call)
+and plays the previously dormant user_moved sound; a VoiceChannelLeave
+targeting the local user fully resets the voice session instead of stranding
+the UI in a stale disconnected state; the permission calculator applies
+member can_publish/can_receive restrictions exactly like the backend
+(administrators included, owners/privileged exempt), and VoiceManager mirrors
+them onto the local publisher — losing a publish permission force-unpublishes
+mic/camera/screenshare, a lifted mute resumes the mic when micOn intent
+persists, and camera/screenshare toggles are permission-gated. Also fixed:
+_clearKey mapped CanPublish/CanReceive to non-existent member keys so lifted
+mutes never cleared locally, and the move-to-channel picker missed
+VoiceChannel-type channels. Regression coverage is in
+`project/test/voice_restrictions_permissions_test.dart`.
+
 ## Rules for agents
 
 - Update this file when a gap lands: move it to present with the commit ref.
