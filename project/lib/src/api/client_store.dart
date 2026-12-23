@@ -1338,6 +1338,11 @@ class ClientStore extends ChangeNotifier {
     'ProfileContent' => 'profile',
     'ProfileBackground' => 'profile',
     'DisplayName' => 'display_name',
+    // Member voice-moderation fields are snake_case on the member row; the
+    // default lowercase fallback would produce "canpublish"/"canreceive" and
+    // silently never clear them, leaving a lifted server mute stuck locally.
+    'CanPublish' => 'can_publish',
+    'CanReceive' => 'can_receive',
     _ => k.toLowerCase(),
   };
 

@@ -8,6 +8,7 @@ import '../../router.dart';
 import '../../state/draft_store.dart';
 import '../../state/settings_store.dart';
 import '../../voice/voice_manager.dart';
+import '../../voice/voice_utils.dart';
 import '../modals/member_modals.dart';
 import '../modals/message_modals.dart';
 import '../profile/profile.dart';
@@ -193,7 +194,7 @@ List<MenuItem> userMenu(
   final voiceChannels = sid == null
       ? const <Json>[]
       : store.channels.values
-            .where((c) => c['server'] == sid && c['voice'] != null)
+            .where((c) => c['server'] == sid && voiceCapableChannel(c))
             .toList();
   final canBanNonMember =
       !self &&

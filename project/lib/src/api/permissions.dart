@@ -173,6 +173,27 @@ Json _previewMember(List<String> roleIds) => {
   'roles': List<String>.of(roleIds),
 };
 
+/// Server-side voice moderation restrictions, mirroring the backend's
+/// applyTimeoutAndVoiceRestrictions: a server-wide voice mute strips every
+/// publishing permission and a server-wide deafen strips listening. Applied
+/// after all role/override resolution — even administrators are restricted,
+/// while owners and privileged users bypass it through their early grant-all
+/// returns above. Member rows carry can_publish/can_receive sparsely (present
+/// only when false), so a missing key means unrestricted.
+void _applyVoiceRestrictions(Set<String> p, Json? member) {
+  if (member == null) return;
+  if (member['can_publish'] == false) {
+    p
+      ..remove(Perm.speak)
+      ..remove(Perm.video)
+      ..remove(Perm.shareScreen)
+      ..remove(Perm.shareCamera);
+  }
+  if (member['can_receive'] == false) {
+    p.remove(Perm.listen);
+  }
+}
+
 /// Mirrors backend permission resolution for a user in a channel.
 /// Returns the set of granted wire permission keys.
 ///
@@ -240,6 +261,8 @@ Set<String> channelPermissions({
     }
   }
 
+  _applyVoiceRestrictions(p, effectiveMember);
+
   final timeout = effectiveMember?['timeout'];
   if (timeout is String &&
       DateTime.tryParse(timeout)?.isAfter(DateTime.now()) == true) {
@@ -285,6 +308,8 @@ Set<String> serverPermissions({
       ..clear()
       ..addAll(Perm.all);
   }
+
+  _applyVoiceRestrictions(p, effectiveMember);
 
   final timeout = effectiveMember?['timeout'];
   if (timeout is String &&

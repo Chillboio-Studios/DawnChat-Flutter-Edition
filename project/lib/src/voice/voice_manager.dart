@@ -103,6 +103,67 @@ class VoiceManager extends ChangeNotifier {
     _lastNoiseSuppression = settings.noiseSuppression;
     settings.addListener(_applySettings);
     CallService.listen(_onCallServiceEvent);
+    _storeEventsSub = store.events.listen(_onStoreEvent);
+    store.addListener(_enforceVoiceRestrictions);
+  }
+
+  StreamSubscription<Json>? _storeEventsSub;
+
+  /// Server-initiated voice moderation targeting the local user: force-moves
+  /// carry a fresh join token, and a moderator disconnect surfaces as a
+  /// VoiceChannelLeave for ourselves.
+  void _onStoreEvent(Json e) {
+    switch (e['type']) {
+      case 'UserMoveVoiceChannel':
+        final to = e['to'] as String?;
+        final url = e['url'] as String?;
+        final token = e['token'] as String?;
+        // Only follow the move when actually in a call — a hangup racing the
+        // moderator's move must not yank the user back into voice.
+        if (to == null || !inCall) return;
+        if (url != null && token != null) {
+          unawaited(connect(to, url: url, token: token));
+        } else {
+          // Events without a resolvable node url can never complete; treat
+          // the move as a plain disconnect rather than stranding the client.
+          unawaited(disconnect());
+        }
+      case 'VoiceChannelLeave':
+        // A moderator disconnect removes us from the LiveKit room and the
+        // ingress then broadcasts this leave. RoomDisconnectedEvent alone
+        // only drops the state to disconnected with channelId still set,
+        // leaving a stale in-call UI — reset fully here. Voluntary hangups
+        // already cleared channelId, making this a no-op.
+        if (e['user'] == store.userId && e['id'] == channelId) {
+          unawaited(disconnect());
+        }
+    }
+  }
+
+  /// Mirrors server-side voice restrictions onto the local publisher: a
+  /// server mute strips Speak/Video/Share permissions, so anything still
+  /// published without its permission is unpublished immediately. The SFU
+  /// rejects the publishing too — this keeps the local mic/camera state
+  /// honest instead of silently talking to nobody.
+  void _enforceVoiceRestrictions() {
+    if (state != VoiceState.connected) return;
+    final local = room?.localParticipant;
+    if (local == null) return;
+    // The mic sync runs in both directions: losing Speak force-unpublishes
+    // (rather than early-returning with the track live), and regaining it
+    // resumes publishing when micOn intent is still set — mirroring how a
+    // lifted server-mute behaves. It no-ops when state already matches.
+    unawaited(_syncMicrophone());
+    var changed = false;
+    if (!cameraPermission && video) {
+      unawaited(local.setCameraEnabled(false));
+      changed = true;
+    }
+    if (!screensharePermission && screenshare) {
+      unawaited(local.setScreenShareEnabled(false));
+      changed = true;
+    }
+    if (changed) notifyListeners();
   }
 
   /// Hang-up / mute actions from the Android ongoing-call notification.
@@ -198,6 +259,18 @@ class VoiceManager extends ChangeNotifier {
   bool get listenPermission =>
       channelId != null && store.can(channelId!, Perm.listen);
 
+  /// Mirrors the SFU's AllowedSources rule: the legacy Video bit enables both
+  /// camera and screenshare, while the newer Share* keys gate each source
+  /// individually. Server mutes strip all of them.
+  bool get cameraPermission =>
+      channelId != null &&
+      (store.can(channelId!, Perm.video) ||
+          store.can(channelId!, Perm.shareCamera));
+  bool get screensharePermission =>
+      channelId != null &&
+      (store.can(channelId!, Perm.video) ||
+          store.can(channelId!, Perm.shareScreen));
+
   List<Participant> get participants => [
     if (room?.localParticipant != null) room!.localParticipant!,
     ...?room?.remoteParticipants.values,
@@ -270,7 +343,11 @@ class VoiceManager extends ChangeNotifier {
     );
   }
 
-  Future<void> connect(String channel) async {
+  /// [url]/[token] are the server-issued credentials carried by a
+  /// UserMoveVoiceChannel event: the move already joined the target channel
+  /// server-side, so following it skips probing and re-joining (a second
+  /// join_call would mint a redundant entry in the voice state).
+  Future<void> connect(String channel, {String? url, String? token}) async {
     await disconnect(playSound: false);
     final generation = ++_connectGeneration;
     bool current() => generation == _connectGeneration;
@@ -280,10 +357,20 @@ class VoiceManager extends ChangeNotifier {
     lastError.value = null;
     notifyListeners();
     try {
-      final node = await _probeNode();
-      if (!current()) return;
-      final auth = await store.joinCall(channel, node: node);
-      if (!current()) return;
+      final isMove = url != null && token != null;
+      final String authUrl;
+      final String authToken;
+      if (isMove) {
+        authUrl = url;
+        authToken = token;
+      } else {
+        final node = await _probeNode();
+        if (!current()) return;
+        final auth = await store.joinCall(channel, node: node);
+        if (!current()) return;
+        authUrl = auth.url;
+        authToken = auth.token;
+      }
       final r = Room(
         roomOptions: RoomOptions(
           adaptiveStream: true,
@@ -345,8 +432,8 @@ class VoiceManager extends ChangeNotifier {
           }
         });
       await r.connect(
-        auth.url,
-        auth.token,
+        authUrl,
+        authToken,
         connectOptions: const ConnectOptions(autoSubscribe: false),
       );
       if (!current()) {
@@ -372,7 +459,7 @@ class VoiceManager extends ChangeNotifier {
       if (!current()) return;
       await _syncMicrophone();
       if (!current()) return;
-      sounds.play('userJoinVoice');
+      sounds.play(isMove ? 'userMoved' : 'userJoinVoice');
     } catch (e) {
       if (!current()) return;
       _report(e);
@@ -534,13 +621,16 @@ class VoiceManager extends ChangeNotifier {
     return _micSync = _micSync
         .then((_) async {
           final r = room;
-          if (r == null ||
-              state != VoiceState.connected ||
-              !speakingPermission) {
+          if (r == null || state != VoiceState.connected) {
             return;
           }
-          final enabled =
-              settings.micOn && !settings.deafen && _keysAllowMic;
+          // A revoked Speak permission (server mute) must actively disable
+          // the mic, not just skip syncing — early-returning here would
+          // leave an already-published mic track live.
+          final enabled = speakingPermission &&
+              settings.micOn &&
+              !settings.deafen &&
+              _keysAllowMic;
           if ((r.localParticipant?.isMicrophoneEnabled() ?? false) ==
               enabled) {
             return;
@@ -665,6 +755,9 @@ class VoiceManager extends ChangeNotifier {
   Future<void> toggleCamera() async {
     final r = room;
     if (r == null) return;
+    // Turning the camera off is always allowed; turning it on requires the
+    // publish permission.
+    if (!video && !cameraPermission) return;
     try {
       await r.localParticipant?.setCameraEnabled(
         !video,
@@ -736,7 +829,7 @@ class VoiceManager extends ChangeNotifier {
     required bool audio,
   }) async {
     final r = room;
-    if (r == null) return;
+    if (r == null || !screensharePermission) return;
     final params = switch (quality) {
       'ultra' => VideoParametersPresets.h2160_169,
       'high' => VideoParametersPresets.h1080_169,
@@ -927,6 +1020,8 @@ class VoiceManager extends ChangeNotifier {
 
   @override
   void dispose() {
+    _storeEventsSub?.cancel();
+    store.removeListener(_enforceVoiceRestrictions);
     settings.removeListener(_applySettings);
     keybinds.dispose();
     disconnect(playSound: false);
