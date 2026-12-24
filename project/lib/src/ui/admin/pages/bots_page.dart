@@ -1,5 +1,4 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../../../api/client_store.dart';
@@ -7,7 +6,7 @@ import '../../../core/i18n.dart';
 import '../../../theme/tokens.dart';
 import '../../widgets.dart';
 import '../admin_base.dart';
-import '../../modals/app_dialog.dart';
+import '../bot_dialog.dart';
 
 
 class BotsView extends StatefulWidget {
@@ -50,22 +49,8 @@ class _BotsViewState extends State<BotsView> {
     }
   }
 
-  Future<void> _edit(Map<String, dynamic> b) async {
-    final owner = await promptText(
-      context,
-      tr('Change bot owner'),
-      label: tr('New owner user ID'),
-      initial: b['owner'] as String? ?? '',
-    );
-    if (owner == null || !mounted) return;
-    try {
-      await context.read<ClientStore>().api.patch('/admin/bots/${b['id']}', {
-        'owner': owner.trim(),
-      });
-      _load();
-    } catch (e) {
-      if (mounted) showSnack(context, errorText(e));
-    }
+  Future<void> _edit(Map<String, dynamic> bot) async {
+    await showAdminBotDialog(context, bot, onChanged: _load);
   }
 
   @override
@@ -106,107 +91,16 @@ class _BotsViewState extends State<BotsView> {
                 overflow: TextOverflow.ellipsis,
               ),
               isThreeLine: true,
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.edit_outlined, size: 20),
-                    tooltip: tr('Change owner'),
-                    onPressed: () => _edit(b),
-                  ),
-                  PopupMenuButton<String>(
-                    icon: const Icon(Icons.more_vert, size: 20),
-                    onSelected: (v) => _botAction(v, b),
-                    itemBuilder: (_) => [
-                      PopupMenuItem(
-                        value: 'reset_token',
-                        child: Text(tr('Reset token')),
-                      ),
-                      PopupMenuItem(
-                        value: 'delete',
-                        child: Text(
-                          tr('Delete bot'),
-                          style: TextStyle(color: context.cs.error),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+              trailing: IconButton(
+                icon: const Icon(Icons.edit_outlined, size: 20),
+                tooltip: tr('Manage bot'),
+                onPressed: () => _edit(b),
               ),
             ),
       ],
     );
   }
 
-  Future<void> _botAction(String action, Map<String, dynamic> b) async {
-    final api = context.read<ClientStore>().api;
-    if (action == 'reset_token') {
-      var confirmed = false;
-      await showAppDialog<void>(
-        context,
-        title: tr('Reset bot token?'),
-        content: Text(
-          tr(
-            'This generates a new token for {name} and immediately invalidates the old one. Any running instance of this bot will stop working.',
-            {'name': '${b['username']}#${b['discriminator']}'}),
-          ),
-        actions: [
-          DlgAction(tr('Cancel')),
-          DlgAction(
-            tr('Reset token'),
-            destructive: true,
-            onPressed: () async {
-              confirmed = true;
-              return true;
-            },
-          ),
-        ],
-      );
-      if (!confirmed || !mounted) return;
-      try {
-        final res = await api.post('/admin/bots/${b['id']}/reset-token', {})
-            as Map;
-        final token = '${res['token'] ?? ''}';
-        await Clipboard.setData(ClipboardData(text: token));
-        if (mounted) showSnack(context, tr('New token copied to clipboard.'));
-      } catch (e) {
-        if (mounted) showSnack(context, errorText(e));
-      }
-      return;
-    }
-    if (action == 'delete') {
-      var confirmed = false;
-      await showAppDialog<void>(
-        context,
-        title: tr('Delete bot permanently?'),
-        content: Text(
-          tr(
-            'This permanently deletes the bot account {name}. This cannot be undone.',
-            {'name': '${b['username']}#${b['discriminator']}'}),
-          ),
-        actions: [
-          DlgAction(tr('Cancel')),
-          DlgAction(
-            tr('Delete permanently'),
-            destructive: true,
-            onPressed: () async {
-              confirmed = true;
-              return true;
-            },
-          ),
-        ],
-      );
-      if (!confirmed || !mounted) return;
-      try {
-        await api.delete('/admin/bots/${b['id']}');
-        if (mounted) {
-          showSnack(context, tr('Bot deleted.'));
-          _load();
-        }
-      } catch (e) {
-        if (mounted) showSnack(context, errorText(e));
-      }
-    }
-  }
+
 }
 

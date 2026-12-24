@@ -4,9 +4,10 @@ import 'package:provider/provider.dart';
 import '../../../api/client_store.dart';
 import '../../../core/i18n.dart';
 import '../../../theme/tokens.dart';
-import '../../modals/app_dialog.dart';
 import '../../widgets.dart';
 import '../admin_base.dart';
+import '../admin_dialog.dart';
+import '../role_dialog.dart';
 
 /// Admin role management — named permission collections assignable to staff.
 /// All management endpoints are privileged-only, so this whole section keys
@@ -52,110 +53,22 @@ class _RolesViewState extends State<RolesView> {
           .length;
 
   Future<void> _openEditor({Map<String, dynamic>? role}) async {
-    final store = context.read<ClientStore>();
-    final isNew = role == null;
-    var name = role?['name'] as String? ?? '';
-    var colour = role?['colour'] as String? ?? '';
-    var perms = Map<String, bool>.of(
-      ((role?['permissions'] as Map?) ?? const {}).map(
-        (k, v) => MapEntry('$k', v == true),
-      ),
-    );
-    final nameCtrl = TextEditingController(text: name);
-    final colourCtrl = TextEditingController(text: colour);
-    var saved = false;
-
-    await showAppDialog<void>(
-      context,
-      title: isNew ? tr('Create role') : tr('Edit role'),
-      maxWidth: 560,
-      content: StatefulBuilder(
-        builder: (context, setDlg) => SizedBox(
-          width: 520,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextField(
-                controller: nameCtrl,
-                maxLength: 64,
-                decoration: InputDecoration(labelText: tr('Role name')),
-                onChanged: (v) => name = v,
-              ),
-              TextField(
-                controller: colourCtrl,
-                maxLength: 32,
-                decoration: InputDecoration(
-                  labelText: tr('Colour (optional)'),
-                  hintText: '#a78bfa',
-                ),
-                onChanged: (v) => colour = v,
-              ),
-              const SizedBox(height: Gap.sm),
-              Text(
-                tr('Permissions'),
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
-              Flexible(
-                child: SingleChildScrollView(
-                  child: AdminPermEditor(
-                    value: perms,
-                    onChanged: (v) => setDlg(() => perms = v),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-      actions: [
-        DlgAction(tr('Cancel')),
-        DlgAction(
-          isNew ? tr('Create') : tr('Save'),
-          onPressed: () async {
-            if (name.trim().isEmpty) {
-              if (mounted) showSnack(context, tr('Role name is required.'));
-              return false;
-            }
-            try {
-              final body = {
-                'name': name.trim(),
-                if (colour.trim().isNotEmpty) 'colour': colour.trim(),
-                'permissions': perms,
-              };
-              if (isNew) {
-                await store.api.post('/admin/roles', body);
-              } else {
-                await store.api.patch('/admin/roles/${role['id']}', body);
-              }
-              saved = true;
-              return null;
-            } catch (e) {
-              if (mounted) showSnack(context, errorText(e));
-              return false;
-            }
-          },
-        ),
-      ],
-    );
-    nameCtrl.dispose();
-    colourCtrl.dispose();
-    if (saved && mounted) _load();
+    await showAdminRoleDialog(context, role: role, onChanged: _load);
   }
+
 
   Future<void> _delete(Map<String, dynamic> role) async {
     final count = role['member_count'] as num? ?? 0;
-    final confirmed = await confirmYesNo(
+    final confirmed = await adminConfirm(
       context,
       title: tr('Delete role {name}?', {'name': '${role['name']}'}),
-      body: count > 0
+      message: count > 0
           ? tr(
               'This role is assigned to {n} staff member(s). Deleting it strips those grants immediately.',
               {'n': count},
             )
           : tr('This cannot be undone.'),
       confirmLabel: tr('Delete'),
-      destructive: true,
     );
     if (!confirmed || !mounted) return;
     try {

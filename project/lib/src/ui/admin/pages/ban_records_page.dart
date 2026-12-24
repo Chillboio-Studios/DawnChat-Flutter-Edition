@@ -6,7 +6,7 @@ import '../../../core/i18n.dart';
 import '../../../theme/tokens.dart';
 import '../../widgets.dart';
 import '../admin_base.dart';
-import '../../modals/app_dialog.dart';
+import '../admin_dialog.dart';
 
 
 class BanRecordsView extends StatefulWidget {
@@ -44,27 +44,14 @@ class _BanRecordsViewState extends State<BanRecordsView> {
   }
 
   Future<void> _lift(Map<String, dynamic> b) async {
-    var confirmed = false;
-    await showAppDialog<void>(
+    final confirmed = await adminConfirm(
       context,
       title: tr('Lift ban?'),
-      content: Text(
-        tr(
-          'Lift the ban record for {user}? The account is only re-enabled if no other active bans remain.',
-          {'user': '${b['user_id']}'},
-        ),
+      message: tr(
+        'Lift the ban record for {user}? The account is only re-enabled if no other active bans remain.',
+        {'user': '${b['user_id']}'},
       ),
-      actions: [
-        DlgAction(tr('Cancel')),
-        DlgAction(
-          tr('Lift ban'),
-          destructive: true,
-          onPressed: () async {
-            confirmed = true;
-            return true;
-          },
-        ),
-      ],
+      confirmLabel: tr('Lift ban'),
     );
     if (!confirmed || !mounted) return;
     try {
