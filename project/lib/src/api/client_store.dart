@@ -1769,6 +1769,34 @@ class ClientStore extends ChangeNotifier {
     (total, channel) => total + mentionCount(channel),
   );
 
+  /// Whether a channel belongs in catch-up triage: direct conversations
+  /// always do, server channels only when they actually pinged you. The
+  /// home-page count and the catch-up deck must agree, so both filter
+  /// through this single predicate.
+  bool isCatchUpTriage(Map<String, dynamic> channel) {
+    final id = channel['_id'] as String;
+    if (!isUnread(id)) return false;
+    final type = channel['channel_type'] as String?;
+    if (type == 'DirectMessage' || type == 'Group') return true;
+    return mentionCount(id) > 0;
+  }
+
+  /// Unread channels in catch-up triage, sorted mention-count first then
+  /// most recent activity.
+  List<Json> get catchUpChannels {
+    final list = channels.values.where(isCatchUpTriage).toList();
+    list.sort((a, b) {
+      final aid = a['_id'] as String;
+      final bid = b['_id'] as String;
+      final mentions = mentionCount(bid).compareTo(mentionCount(aid));
+      if (mentions != 0) return mentions;
+      final am = (a['last_message_id'] as String?) ?? aid;
+      final bm = (b['last_message_id'] as String?) ?? bid;
+      return bm.compareTo(am);
+    });
+    return list;
+  }
+
   Future<void> ack(String channel, String messageId) async {
     final generation = _clientGeneration;
     try {

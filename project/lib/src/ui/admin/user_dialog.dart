@@ -187,7 +187,7 @@ class _AdminUserDialogState extends State<AdminUserDialog> {
               padding: const EdgeInsets.only(top: 12),
               child: Text(
                 notice!,
-                style: const TextStyle(color: Color(0xFFA9EAC4), fontSize: 12),
+                style: const TextStyle(color: Colors.green, fontSize: 12),
               ),
             ),
         ],

@@ -195,9 +195,9 @@ class _AdminBotDialogState extends State<AdminBotDialog> {
                         Text(
                           tr('Permanently removes the bot, its user account, '
                               'and all of its messages and sessions.'),
-                          style: const TextStyle(
+                          style: TextStyle(
                             fontSize: 12,
-                            color: Color(0xFFF59D8E),
+                            color: context.cs.error,
                           ),
                         ),
                       ],
@@ -227,7 +227,7 @@ class _AdminBotDialogState extends State<AdminBotDialog> {
               padding: const EdgeInsets.only(top: 12),
               child: Text(
                 notice!,
-                style: const TextStyle(color: Color(0xFFA9EAC4), fontSize: 12),
+                style: const TextStyle(color: Colors.green, fontSize: 12),
               ),
             ),
         ],

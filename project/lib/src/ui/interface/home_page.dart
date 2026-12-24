@@ -108,9 +108,7 @@ class HomePage extends StatelessWidget {
     final store = context.watch<ClientStore>();
     final cs = context.cs;
     final inLounge = store.servers.containsKey(loungeServerId);
-    final unreadCount = store.channels.values
-        .where((c) => store.isUnread(c['_id'] as String))
-        .length;
+    final unreadCount = store.catchUpChannels.length;
     final w = MediaQuery.sizeOf(context).width;
 
     Widget tile(IconData icon, String title, String desc, VoidCallback onTap) =>

@@ -181,4 +181,50 @@ void main() {
       expect(store.isNotificationMuted('channel', 'srv'), isTrue);
     });
   });
+  group('catch-up triage', () {
+    test('unread dm is triaged', () async {
+      await seed();
+      store.handleGatewayEventForTest(event('dm', 5));
+      expect(store.isCatchUpTriage(store.channels['dm']!), isTrue);
+    });
+
+    test('unread server channel without a mention is not triaged', () async {
+      await seed();
+      store.handleGatewayEventForTest(event('srv', 5));
+      expect(store.isUnread('srv'), isTrue);
+      expect(store.isCatchUpTriage(store.channels['srv']!), isFalse);
+    });
+
+    test('server channel with a mention badge is triaged', () async {
+      await seed();
+      store.handleGatewayEventForTest(event('srv', 5, extra: {
+        'flags': {'com.dawnchat.flags.MentionsEveryone': true},
+      }));
+      expect(store.isCatchUpTriage(store.channels['srv']!), isTrue);
+    });
+
+    test('catchUpChannels excludes background chatter and sorts mentions first',
+        () async {
+      await seed();
+      store.channels['srv2'] = {
+        '_id': 'srv2',
+        'channel_type': 'TextChannel',
+        'server': 'server',
+        'last_message_id': null,
+      };
+      // Plain unread in srv — excluded.
+      store.handleGatewayEventForTest(event('srv', 5));
+      // Mention in srv2 — included.
+      store.handleGatewayEventForTest(event('srv2', 6, extra: {
+        'flags': {'com.dawnchat.flags.MentionsEveryone': true},
+      }));
+      // Plain unread DM — included.
+      store.handleGatewayEventForTest(event('dm', 7));
+      final ids = store.catchUpChannels.map((c) => c['_id']).toList();
+      expect(ids, isNot(contains('srv')));
+      expect(ids, containsAll(['srv2', 'dm']));
+      // Mention-carrying channel outranks the plain DM.
+      expect(ids.indexOf('srv2'), lessThan(ids.indexOf('dm')));
+    });
+  });
 }

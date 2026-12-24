@@ -11,48 +11,59 @@ import '../net_image.dart';
 /// and a red-tinted danger zone. Base surfaces follow the app theme; the
 /// semantic tag accents reuse the Python palette verbatim.
 
-typedef AdminTagColorSet = ({Color border, Color bg, Color fg});
+enum AdminTagKind { danger, good, admin, badge, official, verified, neutral }
 
-AdminTagColorSet _tagSet(int border, int bg, int fg) =>
-    (border: Color(border), bg: Color(bg), fg: Color(fg));
-
-/// Small mono status chip — the Python panel's `.tag` with its variants.
+/// Small status chip in the Python panel's `.tag` layout — theme-coloured:
+/// semantic kinds map onto color-scheme roles rather than the Python
+/// panel's hardcoded dark palette.
 class AdminTag extends StatelessWidget {
-  const AdminTag(this.label, this.colors, {super.key});
+  const AdminTag(this.label, this.kind, {super.key});
 
   factory AdminTag.danger(String label, {Key? key}) =>
-      AdminTag(label, _tagSet(0xFF713A32, 0xFF4A2520, 0xFFFFB5A9), key: key);
+      AdminTag(label, AdminTagKind.danger, key: key);
   factory AdminTag.good(String label, {Key? key}) =>
-      AdminTag(label, _tagSet(0xFF345446, 0xFF1C3529, 0xFFA9EAC4), key: key);
+      AdminTag(label, AdminTagKind.good, key: key);
   factory AdminTag.admin(String label, {Key? key}) =>
-      AdminTag(label, _tagSet(0xFF63552C, 0xFF352F1B, 0xFFF2D88D), key: key);
+      AdminTag(label, AdminTagKind.admin, key: key);
   factory AdminTag.badge(String label, {Key? key}) =>
-      AdminTag(label, _tagSet(0xFF415557, 0xFF1E3032, 0xFFA9DED9), key: key);
+      AdminTag(label, AdminTagKind.badge, key: key);
   factory AdminTag.official(String label, {Key? key}) =>
-      AdminTag(label, _tagSet(0xFF695735, 0xFF544322, 0xFFFFDF91), key: key);
+      AdminTag(label, AdminTagKind.official, key: key);
   factory AdminTag.verified(String label, {Key? key}) =>
-      AdminTag(label, _tagSet(0xFF31645F, 0xFF1E514B, 0xFFA1EBE0), key: key);
+      AdminTag(label, AdminTagKind.verified, key: key);
   factory AdminTag.neutral(String label, {Key? key}) =>
-      AdminTag(label, _tagSet(0xFF4A4F57, 0xFF2B2F36, 0xFFB9C0CC), key: key);
+      AdminTag(label, AdminTagKind.neutral, key: key);
 
   final String label;
-  final AdminTagColorSet colors;
+  final AdminTagKind kind;
 
   @override
   Widget build(BuildContext context) {
+    final cs = context.cs;
+    final base = switch (kind) {
+      AdminTagKind.danger => cs.error,
+      // The app has no success role; green is the established success
+      // colour elsewhere (catch-up swipe affordances).
+      AdminTagKind.good => Colors.green,
+      AdminTagKind.admin => cs.primary,
+      AdminTagKind.badge => cs.tertiary,
+      AdminTagKind.official => cs.secondary,
+      AdminTagKind.verified => cs.primary,
+      AdminTagKind.neutral => cs.onSurfaceVariant,
+    };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
       decoration: BoxDecoration(
-        color: colors.bg,
-        border: Border.all(color: colors.border),
-        borderRadius: BorderRadius.circular(2),
+        color: base.withValues(alpha: .12),
+        border: Border.all(color: base.withValues(alpha: .45)),
+        borderRadius: br(Radii.xs),
       ),
       child: Text(
         label,
         style: TextStyle(
-          color: colors.fg,
-          fontSize: 9,
-          fontFamily: 'monospace',
+          color: base,
+          fontSize: 10,
+          fontWeight: FontWeight.w600,
           height: 1.4,
         ),
       ),
@@ -72,8 +83,8 @@ class AdminEyebrow extends StatelessWidget {
       style: TextStyle(
         color: context.cs.onSurfaceVariant.withValues(alpha: .7),
         fontSize: 10,
-        fontFamily: 'monospace',
-        fontWeight: FontWeight.w500,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 1.1,
         height: 1.4,
       ),
     );
@@ -97,7 +108,7 @@ class AdminPanel extends StatelessWidget {
         border: Border.all(
           color: context.cs.outlineVariant.withValues(alpha: .6),
         ),
-        borderRadius: BorderRadius.circular(2),
+        borderRadius: br(Radii.xs),
       ),
       child: child,
     );
@@ -115,9 +126,9 @@ class AdminDangerZone extends StatelessWidget {
       width: double.infinity,
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: const Color(0xFF241C1A),
-        border: Border.all(color: const Color(0xFF68413B)),
-        borderRadius: BorderRadius.circular(2),
+        color: context.cs.error.withValues(alpha: .08),
+        border: Border.all(color: context.cs.error.withValues(alpha: .4)),
+        borderRadius: br(Radii.xs),
       ),
       child: child,
     );
@@ -130,13 +141,10 @@ InputDecoration adminInputDecoration(String label, {String? hint}) {
     labelText: label,
     hintText: hint,
     isDense: true,
-    labelStyle: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+    labelStyle: const TextStyle(fontSize: 12),
     contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-    border: OutlineInputBorder(borderRadius: BorderRadius.circular(2)),
-    enabledBorder: OutlineInputBorder(
-      borderRadius: BorderRadius.circular(2),
-      borderSide: const BorderSide(color: Color(0xFF465044), width: 1),
-    ),
+    border: OutlineInputBorder(borderRadius: br(Radii.xs)),
+    enabledBorder: OutlineInputBorder(borderRadius: br(Radii.xs)),
   );
 }
 
@@ -161,25 +169,21 @@ class AdminActionButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = context.cs;
     final (bg, fg, border) = switch (kind) {
-      AdminActionKind.primary => (
-        const Color(0xFFD1F36A),
-        const Color(0xFF17200E),
-        const Color(0xFFD1F36A),
-      ),
+      AdminActionKind.primary => (cs.primary, cs.onPrimary, cs.primary),
       AdminActionKind.danger => (
-        const Color(0xFF2B1B19),
-        const Color(0xFFF59D8E),
-        const Color(0xFF57332E),
+        cs.errorContainer,
+        cs.onErrorContainer,
+        cs.error.withValues(alpha: .4),
       ),
       AdminActionKind.success => (
-        const Color(0xFF1B3026),
-        const Color(0xFFA9EAC4),
-        const Color(0xFF345446),
+        Colors.green.withValues(alpha: .14),
+        Colors.green,
+        Colors.green.withValues(alpha: .45),
       ),
       AdminActionKind.indigo => (
-        const Color(0xFF202833),
-        const Color(0xFFC0C9D8),
-        const Color(0xFF39434F),
+        cs.tertiaryContainer,
+        cs.onTertiaryContainer,
+        cs.tertiary.withValues(alpha: .4),
       ),
       AdminActionKind.secondary => (
         cs.surfaceContainerHighest,
@@ -196,7 +200,7 @@ class AdminActionButton extends StatelessWidget {
           foregroundColor: fg,
           padding: const EdgeInsets.symmetric(horizontal: 14),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(2),
+            borderRadius: br(Radii.xs),
             side: BorderSide(color: border),
           ),
         ),
@@ -231,10 +235,6 @@ class AdminDialogShell extends StatelessWidget {
     return Dialog(
       backgroundColor: cs.surfaceContainerHigh,
       insetPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 24),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(3),
-        side: BorderSide(color: cs.outlineVariant.withValues(alpha: .8)),
-      ),
       child: ConstrainedBox(
         constraints: BoxConstraints(
           maxWidth: maxWidth,
@@ -410,7 +410,7 @@ class AdminTabs extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = context.cs;
-    const accent = Color(0xFFD1F36A);
+    final accent = cs.primary;
     return Container(
       decoration: BoxDecoration(
         border: Border(

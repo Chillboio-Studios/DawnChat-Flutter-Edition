@@ -126,17 +126,13 @@ class _AdminRoleDialogState extends State<AdminRoleDialog> {
           const SizedBox(height: 12),
           const AdminEyebrow('Granted permissions'),
           const SizedBox(height: 8),
+          // No inner scroll view: the shell already scrolls the whole dialog
+          // as one surface, and nesting scrollables makes desktop wheel input
+          // contend between the two — the inner list barely moves.
           AdminPanel(
-            padding: EdgeInsets.zero,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 320),
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.all(12),
-                child: AdminPermEditor(
-                  value: perms,
-                  onChanged: (v) => setState(() => perms = v),
-                ),
-              ),
+            child: AdminPermEditor(
+              value: perms,
+              onChanged: (v) => setState(() => perms = v),
             ),
           ),
           const SizedBox(height: 14),
