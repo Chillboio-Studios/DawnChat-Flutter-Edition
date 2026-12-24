@@ -17,9 +17,9 @@ Map<String, dynamic> msg(
   'channel': channel,
   'author': author,
   'content': 'hello',
-  if (mentions != null) 'mentions': mentions,
-  if (roleMentions != null) 'role_mentions': roleMentions,
-  if (flags != null) 'flags': flags,
+  'mentions': ?mentions,
+  'role_mentions': ?roleMentions,
+  'flags': ?flags,
 };
 
 void main() {
@@ -52,7 +52,7 @@ void main() {
       {
         'type': 'Message',
         ...msg(channel, seq),
-        if (extra != null) ...extra,
+        ...?extra,
       };
 
   group('live mass-mention badging', () {

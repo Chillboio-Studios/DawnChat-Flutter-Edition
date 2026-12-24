@@ -538,9 +538,12 @@ class ClientStore extends ChangeNotifier {
   }
 
   /// Begins impersonating [targetUserId] with a freshly minted admin panel
-  /// session [token]. The admin's own session stays untouched in the account
-  /// switcher; the marker records the return path. A failed token login
-  /// clears the marker so a half-started impersonation cannot strand it.
+  /// session [token]. The account model allows only one active session per
+  /// host, so the admin's own session is stowed — kept in the switcher — to
+  /// make room for the impersonated one; the marker records the return path.
+  /// A failed token login clears the marker and reactivates the admin account
+  /// so a half-started impersonation can strand neither the marker nor the
+  /// user on the login screen.
   Future<void> impersonate(String targetUserId, String token) async {
     final adminId = userId;
     if (adminId == null) {
@@ -549,12 +552,23 @@ class ClientStore extends ChangeNotifier {
         'Not signed in.',
       );
     }
+    if (isImpersonating) {
+      // Chaining would record the impersonated account — not the real admin —
+      // as the return path, so the way back would be lost entirely.
+      throw StateError(
+        'End the current impersonation before starting another.',
+      );
+    }
+    await stowActiveAccount();
     settings.impersonationMarker =
         '${AccountStorageKeys.hostKey(host)}|$targetUserId|$adminId';
     try {
       await loginWithToken(token);
     } catch (_) {
       settings.impersonationMarker = '';
+      try {
+        await switchToAccount(host, adminId);
+      } catch (_) {}
       rethrow;
     }
   }
