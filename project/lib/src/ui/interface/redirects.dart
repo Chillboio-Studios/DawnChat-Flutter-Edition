@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
 import '../../api/client_store.dart';
+import '../../api/permissions.dart';
 import '../../core/links.dart';
 import '../../router.dart';
 import '../../state/settings_store.dart';
@@ -154,8 +155,12 @@ Future<void> _showBot(BuildContext context, String id) async {
     final bot = ((await store.api.get('/bots/$id/invite')) as Map)
         .cast<String, dynamic>();
     if (!context.mounted) return;
+    // The backend gates bot invites on ManageServer, not ownership — the
+    // picker must offer exactly the servers the invite can succeed on.
     final mine = store.serverList
-        .where((s) => s['owner'] == store.userId)
+        .where(
+          (s) => store.canInServer(s['_id'] as String, Perm.manageServer),
+        )
         .toList();
     String? picked = mine.isEmpty ? null : mine.first['_id'] as String;
     final ok = await showDialog<bool>(

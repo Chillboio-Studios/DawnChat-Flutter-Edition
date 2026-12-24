@@ -91,10 +91,16 @@ class _DiscoverPageState extends State<DiscoverPage> {
 
   Future<void> _openEntry(DiscoverEntry entry) async {
     if (!mounted) return;
-    await showDialog<void>(
+    final action = await showDialog<String>(
       context: context,
       builder: (_) => _DiscoverDetailsDialog(entry: entry),
     );
+    // The bot flow must run from THIS context, not the dialog's: the dialog
+    // unmounts when it closes, so anything it awaited post-pop silently died
+    // on the context.mounted guard and the bot picker never appeared.
+    if (action == 'add-bot' && mounted) {
+      await showBotPrompt(context, entry.id);
+    }
   }
 
   String? _fileUrl(Map<String, dynamic>? file) {
@@ -611,10 +617,11 @@ class _DiscoverDetailsDialogState extends State<_DiscoverDetailsDialog> {
     final entry = widget.entry;
     try {
       if (entry.kind == DiscoverKind.bots) {
-        Navigator.of(context).pop();
         // The bot flow needs the target-server picker, which is a real
-        // second step rather than a redundant confirmation.
-        await showBotPrompt(context, entry.id);
+        // second step rather than a redundant confirmation. It must run
+        // from the page's context — this dialog is unmounting right now —
+        // so hand control back with a result instead of running it here.
+        Navigator.of(context).pop('add-bot');
         return;
       }
       // Discoverable servers intentionally use their server id as a
