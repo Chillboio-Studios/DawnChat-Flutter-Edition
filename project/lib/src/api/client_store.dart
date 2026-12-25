@@ -234,6 +234,13 @@ class ClientStore extends ChangeNotifier {
   String? host;
   final GatewayConnection _gateway = GatewayConnection();
   StreamSubscription<GatewayMessage>? _gwSub;
+
+  /// Single-use token from the most recent Ready, presented on the next
+  /// reconnect. When the events pod still holds this connection's zombie —
+  /// the headless survivor of the dead previous socket — the server replays
+  /// everything missed and skips the full Ready build, so reconnects cost
+  /// milliseconds instead of re-downloading the entire state.
+  String? _resumeToken;
   Future<void> _eventDecodeQueue = Future.value();
 
   /// Incremented every time the websocket/client state is torn down. Async
@@ -1004,6 +1011,7 @@ class ClientStore extends ChangeNotifier {
     _gwSub?.cancel();
     _gwSub = null;
     _gateway.close();
+    _resumeToken = null;
     users.clear();
     servers.clear();
     channels.clear();
@@ -1054,8 +1062,28 @@ class ClientStore extends ChangeNotifier {
       'notification_settings',
     ].map((field) => 'ready=$field').join('&');
     _gateway.connect(
-      '${cfg.ws}/?version=1&format=json&token=${Uri.encodeQueryComponent(api.token!)}&$readyFields',
+      buildGatewayUrl(cfg.ws, api.token!, readyFields, _resumeToken),
     );
+  }
+
+  /// Assembles the websocket connect URL. resumable=1 opts every connection
+  /// of this client into zombie parking; legacy clients connecting without
+  /// it never zombify and behave exactly as before, including zero zombie
+  /// memory cost on the pod. The single-use resume token, when present,
+  /// asks the server to replay what the dead previous socket missed instead
+  /// of paying for a full Ready.
+  @visibleForTesting
+  static String buildGatewayUrl(
+    String wsBase,
+    String token,
+    String readyFields,
+    String? resumeToken,
+  ) {
+    final resume = resumeToken == null
+        ? ''
+        : '&resume=${Uri.encodeQueryComponent(resumeToken)}';
+    return '$wsBase/?version=1&format=json&resumable=1'
+        '&token=${Uri.encodeQueryComponent(token)}&$readyFields$resume';
   }
 
   @visibleForTesting
@@ -1119,45 +1147,56 @@ class ClientStore extends ChangeNotifier {
         // backfilled from the server or they stay silently stale until the
         // user happens to reload them.
         final reconnected = ready;
-        for (final u in (e['users'] as List? ?? [])) {
-          users[u['_id']] = (u as Map).cast<String, dynamic>();
-        }
-        for (final s in (e['servers'] as List? ?? [])) {
-          servers[s['_id']] = (s as Map).cast<String, dynamic>();
-        }
-        for (final c in (e['channels'] as List? ?? [])) {
-          channels[c['_id']] = (c as Map).cast<String, dynamic>();
-        }
-        for (final m in (e['members'] as List? ?? [])) {
-          final id = m['_id'] as Map;
-          (members[id['server']] ??= {})[id['user']] = (m as Map)
-              .cast<String, dynamic>();
-        }
-        for (final em in (e['emojis'] as List? ?? [])) {
-          emojis[em['_id']] = (em as Map).cast<String, dynamic>();
-        }
-        for (final vs in (e['voice_states'] as List? ?? [])) {
-          final m = (voiceStates[vs['id']] ??= {});
-          for (final p in (vs['participants'] as List? ?? [])) {
-            m[p['id']] = (p as Map).cast<String, dynamic>();
+        // A resumed Ready means the events pod still held this connection's
+        // zombie and replayed everything the dead socket missed: the state
+        // already in memory is current and must NOT be replaced wholesale.
+        // The replayed events arriving right after this frame are ordinary
+        // events handled by their normal cases.
+        final resumed = e['resumed'] == true;
+        final newResumeToken = e['resume_token'] as String?;
+        if (newResumeToken != null) _resumeToken = newResumeToken;
+        if (!resumed) {
+          for (final u in (e['users'] as List? ?? [])) {
+            users[u['_id']] = (u as Map).cast<String, dynamic>();
+          }
+          for (final s in (e['servers'] as List? ?? [])) {
+            servers[s['_id']] = (s as Map).cast<String, dynamic>();
+          }
+          for (final c in (e['channels'] as List? ?? [])) {
+            channels[c['_id']] = (c as Map).cast<String, dynamic>();
+          }
+          for (final m in (e['members'] as List? ?? [])) {
+            final id = m['_id'] as Map;
+            (members[id['server']] ??= {})[id['user']] = (m as Map)
+                .cast<String, dynamic>();
+          }
+          for (final em in (e['emojis'] as List? ?? [])) {
+            emojis[em['_id']] = (em as Map).cast<String, dynamic>();
+          }
+          for (final vs in (e['voice_states'] as List? ?? [])) {
+            final m = (voiceStates[vs['id']] ??= {});
+            for (final p in (vs['participants'] as List? ?? [])) {
+              m[p['id']] = (p as Map).cast<String, dynamic>();
+            }
+          }
+          notificationSettings.hydrate(e['notification_settings']);
+          // Channels deleted or lost while this account was inactive never
+          // produce a live ChannelDelete event; prune their restored drafts
+          // at the authoritative Ready boundary instead of resurrecting them.
+          settings.pruneDraftsMissingChannels?.call(
+            (channelId) => channels.containsKey(channelId),
+          );
+          // Unacknowledged policy changes arrive in the Ready payload.
+          final pendingPolicies = e['policy_changes'] as List?;
+          if (pendingPolicies != null && pendingPolicies.isNotEmpty) {
+            policyChanges = [
+              for (final c in pendingPolicies)
+                (c as Map).cast<String, dynamic>(),
+            ];
           }
         }
-        notificationSettings.hydrate(e['notification_settings']);
         _invalidateNotificationTargets();
         _syncNotificationMuteTracker();
-        // Channels deleted or lost while this account was inactive never
-        // produce a live ChannelDelete event; prune their restored drafts at
-        // the authoritative Ready boundary instead of resurrecting them.
-        settings.pruneDraftsMissingChannels?.call(
-          (channelId) => channels.containsKey(channelId),
-        );
-        // Unacknowledged policy changes arrive in the Ready payload.
-        final pendingPolicies = e['policy_changes'] as List?;
-        if (pendingPolicies != null && pendingPolicies.isNotEmpty) {
-          policyChanges = [
-            for (final c in pendingPolicies) (c as Map).cast<String, dynamic>(),
-          ];
-        }
         final uid = userId;
         if (uid != null) {
           settings.markSessionValid(host, uid);
