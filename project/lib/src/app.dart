@@ -89,7 +89,24 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
     _push.appInForeground = state == AppLifecycleState.resumed;
     // Backgrounded apps get killed first under memory pressure — release
     // the byte caches proactively; they warm back up on resume.
-    if (state != AppLifecycleState.resumed) collectGarbage();
+    if (state != AppLifecycleState.resumed) {
+      collectGarbage();
+      _backgroundedAt ??= DateTime.now();
+      return;
+    }
+    // Mobile OSes suspend or freeze sockets within seconds of backgrounding —
+    // some aggressively even while the app is foreground-active — and a frozen
+    // socket blackholes every realtime event without ever reporting its death.
+    // Past half a minute in background the connection is statistically dead,
+    // so reconnect now instead of waiting up to two ping intervals for the
+    // pong watchdog; the reconnect-Ready then backfills the missed messages.
+    final backgroundedAt = _backgroundedAt;
+    _backgroundedAt = null;
+    if (backgroundedAt != null &&
+        DateTime.now().difference(backgroundedAt) >
+            const Duration(seconds: 30)) {
+      widget.store.reconnectRealtime();
+    }
   }
 
   /// Fired by the engine on Android `onTrimMemory` / iOS memory warnings.
@@ -112,6 +129,8 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
     if (_voice.inCall) unawaited(_voice.disconnect(playSound: false));
     _push.clearIncomingCall(playStop: false);
   }
+
+  DateTime? _backgroundedAt;
 
   /// Web push payloads do not identify their recipient account. The account-
   /// scoped service worker therefore opens the target URL with

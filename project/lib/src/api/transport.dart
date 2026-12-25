@@ -81,6 +81,7 @@ class GatewayConnection {
   Timer? _retry;
   bool _stopped = false;
   bool _open = false;
+  bool _awaitingPong = false;
   int _attempt = 0;
   final _pending = <String>[];
   final _controller = StreamController<GatewayMessage>.broadcast();
@@ -111,8 +112,19 @@ class GatewayConnection {
           }
           _pending.clear();
           _ping = Timer.periodic(const Duration(seconds: 20), (_) {
+            // The server priority-answers every application-level Ping with a
+            // Pong, so one full interval without ANY inbound frame means the
+            // connection is dead even if TCP never noticed — the half-open
+            // case mobile networks and OS sleep constantly produce, where the
+            // kernel keeps a blackholed socket "open" for many minutes and
+            // every realtime event silently vanishes until restart.
+            if (_awaitingPong) {
+              _killZombie(url, ch, 'pong timeout');
+              return;
+            }
             try {
               ch.sink.add('{"type":"Ping","data":0}');
+              _awaitingPong = true;
             } catch (_) {}
           });
         })
@@ -121,7 +133,10 @@ class GatewayConnection {
         });
     _sub = ch.stream.listen(
       (m) {
-        if (current()) _controller.add(GatewayMessage.text(m as String));
+        if (current()) {
+          _awaitingPong = false;
+          _controller.add(GatewayMessage.text(m as String));
+        }
       },
       onDone: () {
         if (current()) _onClosed(url, 'closed');
@@ -132,10 +147,25 @@ class GatewayConnection {
     );
   }
 
+  /// Force-closes a connection the pong watchdog proved dead. The socket
+  /// itself may stay half-open for many minutes at the kernel level, so
+  /// waiting for the stream to report it is not an option — every event in
+  /// that window would be lost with no reconnect ever firing.
+  void _killZombie(String url, WebSocketChannel ch, String reason) {
+    if (_channel != ch || _stopped) return;
+    _sub?.cancel();
+    _sub = null;
+    try {
+      ch.sink.close();
+    } catch (_) {}
+    _onClosed(url, reason);
+  }
+
   void _onClosed(String url, String reason) {
     _ping?.cancel();
     _ping = null;
     _open = false;
+    _awaitingPong = false;
     if (_stopped) return;
     _controller.add(GatewayMessage.closed(reason));
     _attempt++;
@@ -160,6 +190,7 @@ class GatewayConnection {
   void close() {
     _stopped = true;
     _open = false;
+    _awaitingPong = false;
     _pending.clear();
     _ping?.cancel();
     _ping = null;

@@ -1061,6 +1061,9 @@ class ClientStore extends ChangeNotifier {
   @visibleForTesting
   void handleGatewayEventForTest(Json e) => _handle(e);
 
+  @visibleForTesting
+  Future<void> backfillAfterReconnectForTest() => _backfillAfterReconnect();
+
   void _onGateway(GatewayMessage m) {
     final generation = _clientGeneration;
     if (m.isOpen) return;
@@ -1109,6 +1112,13 @@ class ClientStore extends ChangeNotifier {
           _expireActiveToken(api.token);
         }
       case 'Ready':
+        // True when this Ready belongs to a reconnect within the same account
+        // generation: the first Ready builds state from scratch, but every
+        // later one means the event stream had a gap — any message published
+        // while the socket was down never arrives, so loaded channels must be
+        // backfilled from the server or they stay silently stale until the
+        // user happens to reload them.
+        final reconnected = ready;
         for (final u in (e['users'] as List? ?? [])) {
           users[u['_id']] = (u as Map).cast<String, dynamic>();
         }
@@ -1158,6 +1168,7 @@ class ClientStore extends ChangeNotifier {
         _loadUnreads();
         _initialSync();
         _prefetchImages();
+        if (reconnected) unawaited(_backfillAfterReconnect());
       case 'UserSettingsUpdate':
         for (final entry in ((e['update'] as Map?) ?? const {}).entries) {
           final v = entry.value;
@@ -1461,6 +1472,51 @@ class ClientStore extends ChangeNotifier {
   }
 
   // ----- unreads -----
+
+  /// Refetches the newest end of every loaded channel after a reconnect.
+  /// NATS fanout is fire-and-forget: events published while this client was
+  /// disconnected — OS sleep, network handoff, half-open TCP — are never
+  /// replayed, so without this the gap only heals when the user manually
+  /// reloads or restarts. Each page merges by id, so live events arriving
+  /// during the walk cannot conflict with it.
+  Future<void> _backfillAfterReconnect() async {
+    final generation = _clientGeneration;
+    final targets = <String, String>{};
+    for (final entry in messages.entries) {
+      final channel = entry.key;
+      // Detached lists are intentionally non-contiguous windows (jumped or
+      // scrolled away from live) — appending the newest end to them would
+      // fabricate continuity that is not there.
+      if (detached.contains(channel)) continue;
+      String? newest;
+      for (final m in entry.value) {
+        if (m['pending'] == true || m['failed'] == true) continue;
+        final id = m['_id'];
+        if (id is! String) continue;
+        if (newest == null || id.compareTo(newest) > 0) newest = id;
+      }
+      if (newest != null) targets[channel] = newest;
+    }
+    for (final target in targets.entries) {
+      var cursor = target.value;
+      // A disconnect can span more than one page of history; walk forward
+      // until a short page proves the live edge was reached. The cap only
+      // guards against pathological paging loops.
+      for (var page = 0; page < 20; page++) {
+        if (generation != _clientGeneration) return;
+        List<Json> batch;
+        try {
+          batch = await loadMessages(target.key, after: cursor, limit: 50);
+        } catch (_) {
+          break;
+        }
+        if (batch.length < 50) break;
+        final lastId = batch.last['_id'];
+        if (lastId is! String || lastId.compareTo(cursor) <= 0) break;
+        cursor = lastId;
+      }
+    }
+  }
 
   Future<void> _loadUnreads() async {
     final generation = _clientGeneration;
