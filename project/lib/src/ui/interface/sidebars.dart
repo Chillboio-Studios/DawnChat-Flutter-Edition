@@ -12,6 +12,7 @@ import '../../router.dart';
 import '../../state/channel_ordering.dart';
 import '../../state/draft_store.dart';
 import '../../state/settings_store.dart';
+import '../../theme/app_theme.dart';
 import '../../theme/tokens.dart';
 import '../settings/server_settings.dart';
 import '../modals/server_modals.dart';
@@ -388,6 +389,22 @@ class ServerSidebar extends StatelessWidget {
       server['banner'] as Map?,
       width: 480,
     );
+    final phone =
+        screenClassOf(MediaQuery.sizeOf(context)) == ScreenClass.phone;
+    final collapseKey = 'layout.collapsedCats.$serverId';
+    final collapsed = (settings.raw<List>(collapseKey) ?? const [])
+        .whereType<String>()
+        .toSet();
+
+    void toggleCategory(String id) {
+      final list = [...collapsed];
+      if (list.contains(id)) {
+        list.remove(id);
+      } else {
+        list.add(id);
+      }
+      settings.setRaw(collapseKey, list);
+    }
 
     Widget channelTile(Map<String, dynamic> c) {
       final id = c['_id'] as String;
@@ -436,7 +453,7 @@ class ServerSidebar extends StatelessWidget {
                 tapKey: id,
                 onDoubleTap: joinOnDoubleClick,
                 child: MenuButton(
-                  height: 36,
+                  height: phone ? 48 : 36,
                   selected: id == channelId,
                   active: unread,
                   leading: Icon(
@@ -560,11 +577,48 @@ class ServerSidebar extends StatelessWidget {
                     details.globalPosition,
                     menus.categoryMenu(context, serverId, cat.toMap()),
                   ),
-                  child: _Category(cat.title.toUpperCase()),
+                  child: InkWell(
+                    onTap: () => toggleCategory(cat.id),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(
+                        Gap.lg,
+                        Gap.xl - 5,
+                        Gap.lg,
+                        Gap.md,
+                      ),
+                      child: Row(
+                        children: [
+                          AnimatedRotation(
+                            turns: collapsed.contains(cat.id) ? 0 : 0.25,
+                            duration: const Duration(milliseconds: 200),
+                            child: Icon(
+                              Icons.chevron_right,
+                              size: 16,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(width: Gap.sm),
+                          Expanded(
+                            child: Text(
+                              cat.title.toUpperCase(),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
-                for (final id in cat.channelIds)
-                  if (store.channels[id] != null)
-                    channelTile(store.channels[id]!),
+                if (!collapsed.contains(cat.id))
+                  for (final id in cat.channelIds)
+                    if (store.channels[id] != null)
+                      channelTile(store.channels[id]!),
               ],
             ],
           ),

@@ -15,7 +15,6 @@ import '../menus/context_menu.dart';
 import '../menus/user_menu.dart';
 import '../modals/server_modals.dart';
 import '../profile/profile.dart' show showUserProfile;
-import 'server_channels_screen.dart';
 import '../../core/i18n.dart';
 
 /// Primary page header shared by Home, Friends and channels.
@@ -810,10 +809,11 @@ class ServerHome extends StatelessWidget {
       });
       return const SizedBox.shrink();
     }
-    // On phones the server route is the channel-list screen (the Android
-    // app's `ServerChannelsScreen`); wider layouts redirect to a channel.
+    // On phones the interface shell renders the rail + sidebar navigation
+    // surface full-screen for this route instead of any page content, so
+    // there is nothing to build here; wider layouts redirect to a channel.
     if (screenClassOf(MediaQuery.sizeOf(context)) == ScreenClass.phone) {
-      return ServerChannelsScreen(serverId: serverId);
+      return const SizedBox.shrink();
     }
     final chans = store
         .channelsOfServer(serverId)

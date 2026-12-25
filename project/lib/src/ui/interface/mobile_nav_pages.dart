@@ -4,23 +4,34 @@ import 'package:provider/provider.dart';
 import '../../api/client_store.dart';
 import '../../core/i18n.dart';
 import '../../router.dart';
+import '../../state/settings_store.dart';
 import '../../theme/tokens.dart';
 import '../modals/server_modals.dart';
-import '../widgets.dart';
 import 'home_page.dart' show PageHeader;
+import 'server_rail.dart';
 import 'sidebars.dart';
 
-/// Phone destination listing the joined communities. This is the Flutter
-/// equivalent of the Android client's Communities tab: choosing a server opens
-/// its full-screen channel list rather than jumping directly into a channel.
-class CommunitiesPage extends StatelessWidget {
-  const CommunitiesPage({super.key});
+/// `/communities` landing. Accounts with servers never browse a separate
+/// server-list page — the rail IS the server list, one navigation system on
+/// every platform — so this route forwards to the last/first server's
+/// channel browsing surface. Only zero-server accounts see content here:
+/// the create-or-join empty state.
+class CommunitiesLanding extends StatelessWidget {
+  const CommunitiesLanding({super.key});
 
   @override
   Widget build(BuildContext context) {
     final store = context.watch<ClientStore>();
+    final settings = context.watch<SettingsStore>();
     final cs = context.cs;
-    final servers = store.serverList;
+
+    if (store.servers.isNotEmpty) {
+      final target = communitiesTargetPath(store, settings);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (context.mounted) context.goPath(target);
+      });
+      return const SizedBox.shrink();
+    }
 
     return Column(
       children: [
@@ -36,135 +47,41 @@ class CommunitiesPage extends StatelessWidget {
           ],
         ),
         Expanded(
-          child: servers.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(Gap.xl),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: Gap.md,
-                      children: [
-                        Icon(
-                          Icons.groups_outlined,
-                          size: 56,
-                          color: cs.onSurfaceVariant,
-                        ),
-                        Text(
-                          tr('No communities yet'),
-                          style: const TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        Text(
-                          tr('Create or join a server to get started.'),
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: cs.onSurfaceVariant),
-                        ),
-                        FilledButton.icon(
-                          onPressed: () => showCreateOrJoinServer(context),
-                          icon: const Icon(Icons.add),
-                          label: Text(tr('Create or join')),
-                        ),
-                      ],
+          child: Center(
+            child: Padding(
+              padding: const EdgeInsets.all(Gap.xl),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                spacing: Gap.md,
+                children: [
+                  Icon(
+                    Icons.groups_outlined,
+                    size: 56,
+                    color: cs.onSurfaceVariant,
+                  ),
+                  Text(
+                    tr('No communities yet'),
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.all(Gap.md),
-                  itemCount: servers.length,
-                  itemBuilder: (context, index) =>
-                      _CommunityTile(server: servers[index]),
-                ),
-        ),
-      ],
-    );
-  }
-}
-
-class _CommunityTile extends StatelessWidget {
-  const _CommunityTile({required this.server});
-
-  final Json server;
-
-  @override
-  Widget build(BuildContext context) {
-    final store = context.watch<ClientStore>();
-    final cs = context.cs;
-    final id = server['_id'] as String;
-    final channels = store.channelsOfServer(id);
-    final unread = channels.any((c) => store.isUnread(c['_id'] as String));
-    final mentions = channels.fold<int>(
-      0,
-      (total, c) => total + store.mentionCount(c['_id'] as String),
-    );
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: Gap.sm),
-      child: Material(
-        color: cs.surfaceContainerHigh,
-        borderRadius: br(Radii.lg),
-        child: InkWell(
-          borderRadius: br(Radii.lg),
-          onTap: () => context.goPath('/server/$id'),
-          child: Padding(
-            padding: const EdgeInsets.all(Gap.md),
-            child: Row(
-              spacing: Gap.md,
-              children: [
-                IconAvatar(
-                  url: store.api.fileUrl(
-                    'icons',
-                    server['icon'] as Map?,
-                    width: 128,
+                  Text(
+                    tr('Create or join a server to get started.'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: cs.onSurfaceVariant),
                   ),
-                  name: server['name'] as String? ?? '?',
-                  size: 44,
-                  square: false,
-                  forceCircle: true,
-                ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 2,
-                    children: [
-                      Row(
-                        children: [
-                          if (serverBadgeKind(server['flags']) != null) ...[
-                            ServerBadge(flags: server['flags'], size: 15),
-                            const SizedBox(width: 5),
-                          ],
-                          Expanded(
-                            child: Text(
-                              server['name'] as String? ?? '',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                      Text(
-                        tr('{count} channels', {'count': channels.length}),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: cs.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
+                  FilledButton.icon(
+                    onPressed: () => showCreateOrJoinServer(context),
+                    icon: const Icon(Icons.add),
+                    label: Text(tr('Create or join')),
                   ),
-                ),
-                if (unread) UnreadDot(count: mentions),
-                Icon(Icons.chevron_right, color: cs.onSurfaceVariant),
-              ],
+                ],
+              ),
             ),
           ),
         ),
-      ),
+      ],
     );
   }
 }

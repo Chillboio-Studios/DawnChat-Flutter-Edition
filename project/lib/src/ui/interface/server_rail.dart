@@ -29,6 +29,26 @@ import '../../core/i18n.dart';
 String lastServerPath(SettingsStore s, String serverId) =>
     s.raw<String>('layout.server.$serverId') ?? '/server/$serverId';
 
+/// Where the phone "Communities" tab leads: the last-viewed server when one
+/// is still joined, otherwise the first server in the user's ordering, and
+/// only then the `/communities` landing (zero-server accounts). The rail is
+/// the server list, so the tab never needs a separate server-list page.
+String communitiesTargetPath(ClientStore store, SettingsStore settings) {
+  if (store.servers.isEmpty) return '/communities';
+  final last = settings.raw<String>('layout.lastServer');
+  if (last != null && store.servers.containsKey(last)) {
+    return '/server/$last';
+  }
+  for (final e in store.ordering.orderedEntries(store.servers.keys)) {
+    if (e.isFolder) {
+      if (e.servers.isNotEmpty) return '/server/${e.servers.first}';
+    } else {
+      return '/server/${e.id}';
+    }
+  }
+  return '/server/${store.servers.keys.first}';
+}
+
 /// Left-most rail: home, user, unread DMs, servers/folders, create/join, discover and settings.
 class ServerRail extends StatefulWidget {
   const ServerRail({super.key, required this.target});

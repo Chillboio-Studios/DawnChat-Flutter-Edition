@@ -129,7 +129,7 @@ GoRouter buildRouter(ClientStore store, SettingsStore settings) {
           GoRoute(path: p('catchup'), builder: (c, s) => const CatchUpPage()),
           GoRoute(
             path: p('communities'),
-            builder: (c, s) => const CommunitiesPage(),
+            builder: (c, s) => const CommunitiesLanding(),
           ),
           GoRoute(
             path: p('conversations'),

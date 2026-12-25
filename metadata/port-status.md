@@ -189,6 +189,24 @@ mutes never cleared locally, and the move-to-channel picker missed
 VoiceChannel-type channels. Regression coverage is in
 `project/test/voice_restrictions_permissions_test.dart`.
 
+Phone navigation unification: the dual navigation on phones is retired in
+favour of the single rail + sidebar system every platform shares. With no
+channel open the navigation surface fills the screen (server channel browsing
+at `/server/x`, home/DM browsing at `/conversations`); with a channel open the
+identical surface slides in as the drawer over the chat. The phone-only
+implementations are deleted: `ServerChannelsScreen` (full-screen channel list)
+and the communities server-list page — `/communities` now forwards to the
+last-viewed (tracked via `layout.lastServer`) or first joined server, rendering
+only for zero-server accounts as the create-or-join empty state. The
+communities bottom tab targets the same server-browsing surface, server
+browsing is a tab root for system-back purposes, and the drawer closes on every
+navigation. The shared `ServerSidebar` gains the mobile-only features it
+lacked — collapsible category headers (same `layout.collapsedCats` keys) and
+phone-sized 48px channel rows — so no functionality was lost with the deleted
+pages. Admin panel access on phones is the rail's admin entry, now persistent
+on every browsing screen exactly like desktop. Regression coverage is in
+`project/test/mobile_nav_shell_test.dart`.
+
 ## Rules for agents
 
 - Update this file when a gap lands: move it to present with the commit ref.

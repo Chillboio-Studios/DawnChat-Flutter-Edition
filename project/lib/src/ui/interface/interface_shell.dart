@@ -361,13 +361,11 @@ class _InterfaceShellState extends State<InterfaceShell> {
     super.didUpdateWidget(old);
     if (old.location != widget.location) {
       _trackPath();
-      // On phone/tablet the drawer stays open while the user browses a
-      // server's channel list; it closes once a channel or another
-      // destination is chosen.
-      final target = NavTarget.parse(widget.location, _store);
-      if (target.channelId != null || target.serverId == null) {
-        _scaffold.currentState?.closeDrawer();
-      }
+      // Every navigation closes the drawer: destinations that render the
+      // navigation surface full-screen (server/channel browsing on phones)
+      // make it redundant, and every other destination means the user has
+      // chosen what they were browsing for.
+      _scaffold.currentState?.closeDrawer();
     }
   }
 
@@ -380,7 +378,10 @@ class _InterfaceShellState extends State<InterfaceShell> {
       s.lastActivePath = rel;
       recordQuickSwitchChannel(s, _channelIdFromLocation(rel));
       final m = RegExp(r'^/server/([^/]+)').firstMatch(rel);
-      if (m != null) s.setRaw('layout.server.${m.group(1)}', rel);
+      if (m != null) {
+        s.setRaw('layout.server.${m.group(1)}', rel);
+        s.setRaw('layout.lastServer', m.group(1));
+      }
       if (rel.startsWith('/discover')) s.setRaw('layout.discover', rel);
     });
   }
@@ -411,7 +412,7 @@ class _InterfaceShellState extends State<InterfaceShell> {
 
   void _openPhoneTab(int index) {
     context.goPath(switch (index) {
-      0 => '/communities',
+      0 => communitiesTargetPath(_store, context.read<SettingsStore>()),
       1 => '/conversations',
       _ => '/app',
     });
@@ -435,7 +436,8 @@ class _InterfaceShellState extends State<InterfaceShell> {
         .firstMatch(p);
     if (serverChannel != null) return '/server/${serverChannel.group(1)}';
     if (RegExp(r'^/channel/[^/]+$').hasMatch(p)) return '/conversations';
-    if (RegExp(r'^/server/[^/]+$').hasMatch(p)) return '/communities';
+    // Server browsing (/server/x) is a bottom-tab root — like the other tab
+    // roots it has no logical parent, so back backgrounds the app there.
     if (p.startsWith('/friends') ||
         p.startsWith('/drafts') ||
         p.startsWith('/catchup')) {
@@ -465,16 +467,21 @@ class _InterfaceShellState extends State<InterfaceShell> {
     final disconnected = store.connection != LinkState.connected;
     final sidebar = SidebarPanel(target: target);
     final rail = ServerRail(target: target);
-    final content = Provider<KeybindDispatcher>.value(
+    // The wrapper chain around the primary area — keybinds, share intents
+    // and the voice PiP — applies identically to page content and to the
+    // phone browsing surface, so the floating call card never disappears
+    // while browsing servers and channels.
+    Widget wrap(Widget child) => Provider<KeybindDispatcher>.value(
       value: _keybinds,
       child: ShareTargetReceiver(
         location: widget.location,
         child: VoiceOverlay(
           currentChannelId: target.channelId,
-          child: widget.child,
+          child: child,
         ),
       ),
     );
+    final content = wrap(widget.child);
 
     // Policy change review — port of the web client's `PolicyChangeModal`.
     // The server pushes `PolicyChange` events; we show the dialog once per
@@ -489,8 +496,67 @@ class _InterfaceShellState extends State<InterfaceShell> {
     if (sc != ScreenClass.desktop) {
       final isPhone = sc == ScreenClass.phone;
       final path = relPath(widget.location);
+      // Phone browsing state: with no channel open, the navigation surface —
+      // the same rail + sidebar composition desktop uses — IS the screen,
+      // rendered full-screen instead of hidden inside the drawer. One
+      // navigation system across platforms: full-screen while browsing,
+      // sliding in over the chat when a channel is open.
+      final browsing =
+          isPhone &&
+          target.channelId == null &&
+          (target.serverId != null || path == '/conversations');
       final showTabs = isPhone && _showPhoneTabs(path, target);
       final up = _upTargetFor(path);
+
+      Widget navSurface() => Row(
+        children: [
+          rail,
+          Expanded(
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(Gap.md, Gap.md, Gap.md, 0),
+                  child: Material(
+                    color: cs.surfaceContainerHighest,
+                    borderRadius: br(Radii.xxl),
+                    child: InkWell(
+                      borderRadius: br(Radii.xxl),
+                      onTap: () {
+                        _scaffold.currentState?.closeDrawer();
+                        _openQuickSwitcher();
+                      },
+                      child: SizedBox(
+                        height: 44,
+                        child: Row(
+                          children: [
+                            const SizedBox(width: Gap.l),
+                            Icon(
+                              Icons.search,
+                              size: 20,
+                              color: cs.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: Gap.l),
+                            Expanded(
+                              child: Text(
+                                tr('Where would you like to go?'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(color: cs.onSurfaceVariant),
+                              ),
+                            ),
+                            const SizedBox(width: Gap.l),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Expanded(child: sidebar),
+              ],
+            ),
+          ),
+        ],
+      );
       return PopScope(
         canPop: up == null,
         onPopInvokedWithResult: (didPop, _) {
@@ -506,72 +572,20 @@ class _InterfaceShellState extends State<InterfaceShell> {
         child: Scaffold(
           key: _scaffold,
           backgroundColor: cs.surfaceContainerHigh,
-          drawer: Drawer(
-            // Android's modal drawer sheet caps out at 360dp. Phones need the
-            // extra width fraction so the rail plus channel list remain usable
-            // on narrow screens; tablets use the standard drawer width.
-            width: isPhone ? size.width * 0.92 : 360,
-            backgroundColor: cs.surfaceContainerHigh,
-            child: SafeArea(
-              child: Row(
-                children: [
-                  rail,
-                  Expanded(
-                    child: Column(
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(
-                            Gap.md,
-                            Gap.md,
-                            Gap.md,
-                            0,
-                          ),
-                          child: Material(
-                            color: cs.surfaceContainerHighest,
-                            borderRadius: br(Radii.xxl),
-                            child: InkWell(
-                              borderRadius: br(Radii.xxl),
-                              onTap: () {
-                                _scaffold.currentState?.closeDrawer();
-                                _openQuickSwitcher();
-                              },
-                              child: SizedBox(
-                                height: 44,
-                                child: Row(
-                                  children: [
-                                    const SizedBox(width: Gap.l),
-                                    Icon(
-                                      Icons.search,
-                                      size: 20,
-                                      color: cs.onSurfaceVariant,
-                                    ),
-                                    const SizedBox(width: Gap.l),
-                                    Expanded(
-                                      child: Text(
-                                        tr('Where would you like to go?'),
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: cs.onSurfaceVariant,
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: Gap.l),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        Expanded(child: sidebar),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          drawerEnableOpenDragGesture: true,
+          // The drawer is the navigation surface sliding in over content —
+          // pointless while browsing, where that same surface already fills
+          // the screen.
+          drawer: browsing
+              ? null
+              : Drawer(
+                  // Android's modal drawer sheet caps out at 360dp. Phones need the
+                  // extra width fraction so the rail plus channel list remain usable
+                  // on narrow screens; tablets use the standard drawer width.
+                  width: isPhone ? size.width * 0.92 : 360,
+                  backgroundColor: cs.surfaceContainerHigh,
+                  child: SafeArea(child: navSurface()),
+                ),
+          drawerEnableOpenDragGesture: !browsing,
           bottomNavigationBar: showTabs
               ? NavigationBar(
                   selectedIndex: _phoneTabIndex(path, target),
@@ -595,7 +609,8 @@ class _InterfaceShellState extends State<InterfaceShell> {
                   ],
                 )
               : null,
-          floatingActionButton: isPhone && target.channelId == null
+          floatingActionButton:
+              isPhone && target.channelId == null && !browsing
               ? FloatingActionButton.small(
                   heroTag: 'quick-switcher',
                   tooltip: tr('Quick switch'),
@@ -608,7 +623,9 @@ class _InterfaceShellState extends State<InterfaceShell> {
               children: [
                 const ImpersonationBanner(),
                 Expanded(
-                  child: _DrawerContent(scaffold: _scaffold, child: content),
+                  child: browsing
+                      ? wrap(navSurface())
+                      : _DrawerContent(scaffold: _scaffold, child: content),
                 ),
               ],
             ),
