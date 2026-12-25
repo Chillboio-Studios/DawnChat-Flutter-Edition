@@ -224,8 +224,16 @@ dataSync type) keeps the process — and with it the websocket — alive in
 the background, controlled by the "Keep connection active" toggle in
 notification settings (default on, silent ongoing notification; failures
 are silent no-ops since the reconnect+backfill path stays correct without
-it). Regression coverage is in `project/test/reconnect_backfill_test.dart`
-and `project/test/badge_triage_test.dart`.
+it). Reconnects themselves are now resumable end-to-end (0d64ce2 with Go
+events ff29f1c): connections opt in with `resumable=1` and present the
+single-use resume token from the most recent Ready; when the pod still
+holds the connection's zombie the server answers a minimal resumed Ready,
+replays exactly what the dead socket missed in order, and adopts the
+zombie's still-current topic set instead of rebuilding the full state.
+Resumed Readys never replace in-memory state, fallback full Readys stay
+authoritative, and legacy clients without the opt-in are byte-for-byte
+unaffected. Regression coverage is in `project/test/reconnect_backfill_test.dart`,
+`project/test/badge_triage_test.dart` and `project/test/resume_ready_test.dart`.
 
 ## Rules for agents
 
