@@ -223,60 +223,72 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
       ),
     );
 
-    return Scaffold(
-      backgroundColor: cs.surfaceContainerHigh,
-      appBar: phone
-          ? AppBar(
-              title: Text(
-                // Entries are permission-filtered, so the current page is not
-                // guaranteed to be among them — firstWhere threw in
-                // production (GlitchTip #P).
-                entries
-                        .expand((c) => c.$2)
-                        .where((e) => e.$1 == _page.split('/').first)
-                        .map((e) => e.$2)
-                        .firstOrNull ??
-                    '',
-              ),
-              leading: IconButton(
-                icon: const Icon(Icons.close),
-                onPressed: () => Navigator.pop(context),
-              ),
-              actions: [
-                PopupMenuButton<String>(
-                  onSelected: (v) {
-                    if (v == '__delete__') {
-                      deleteServer();
-                    } else {
-                      setState(() => _page = v);
-                    }
-                  },
-                  itemBuilder: (_) => [
-                    for (final c in entries)
-                      for (final e in c.$2)
-                        PopupMenuItem(value: e.$1, child: Text(tr(e.$2))),
-                    if (store.hasOwnerPrivileges(widget.serverId)) ...[
-                      const PopupMenuDivider(),
-                      PopupMenuItem(
-                        value: '__delete__',
-                        child: Text(
-                          tr('Delete Server'),
-                          style: TextStyle(color: cs.error),
-                        ),
-                      ),
-                    ],
-                  ],
+    return PopScope(
+      // Role editors are drill-down state, not routes — on phones the
+      // system back button must return to the roles list rather than
+      // popping the whole settings page.
+      canPop: !(phone && _page.startsWith('roles/')),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _page.startsWith('roles/')) {
+          setState(() => _page = 'roles');
+        }
+      },
+      child: Scaffold(
+        backgroundColor: cs.surfaceContainerHigh,
+        appBar: phone
+            ? AppBar(
+                title: Text(
+                  // Entries are permission-filtered, so the current page is not
+                  // guaranteed to be among them — firstWhere threw in
+                  // production (GlitchTip #P).
+                  entries
+                          .expand((c) => c.$2)
+                          .where((e) => e.$1 == _page.split('/').first)
+                          .map((e) => e.$2)
+                          .firstOrNull ??
+                      '',
                 ),
-              ],
-            )
-          : null,
-      body: SafeArea(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (!phone) SizedBox(width: settingsSidebarWidth(size), child: nav),
-            Expanded(child: body),
-          ],
+                leading: IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.pop(context),
+                ),
+                actions: [
+                  PopupMenuButton<String>(
+                    onSelected: (v) {
+                      if (v == '__delete__') {
+                        deleteServer();
+                      } else {
+                        setState(() => _page = v);
+                      }
+                    },
+                    itemBuilder: (_) => [
+                      for (final c in entries)
+                        for (final e in c.$2)
+                          PopupMenuItem(value: e.$1, child: Text(tr(e.$2))),
+                      if (store.hasOwnerPrivileges(widget.serverId)) ...[
+                        const PopupMenuDivider(),
+                        PopupMenuItem(
+                          value: '__delete__',
+                          child: Text(
+                            tr('Delete Server'),
+                            style: TextStyle(color: cs.error),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ],
+              )
+            : null,
+        body: SafeArea(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (!phone)
+                SizedBox(width: settingsSidebarWidth(size), child: nav),
+              Expanded(child: body),
+            ],
+          ),
         ),
       ),
     );
