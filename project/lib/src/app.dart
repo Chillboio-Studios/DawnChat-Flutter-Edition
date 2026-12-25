@@ -14,6 +14,7 @@ import 'core/links.dart';
 import 'core/updater.dart';
 import 'desktop/desktop.dart';
 import 'push/push_service.dart';
+import 'push/realtime_keepalive.dart';
 import 'router.dart';
 import 'state/settings_store.dart';
 import 'state/account_draft_store.dart';
@@ -61,6 +62,7 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
     _push.sounds = _sounds;
     _push.voice = _voice;
     _push.init();
+    _syncRealtimeKeepalive();
     _updater.startBackgroundChecks();
     _listenForLinks();
   }
@@ -84,8 +86,29 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
     _forwardedLinkSub = DesktopIntegration.forwardedLinks.stream.listen(route);
   }
 
+  /// Drives the Android realtime foreground service from session, settings
+  /// and visibility state. The service only runs while the app is actually
+  /// backgrounded: a foreground app needs no help staying alive, Android 15
+  /// caps dataSync service runtime at 6h per rolling day (budget best spent
+  /// on background time), and users should never see the ongoing
+  /// notification while they are looking at the app itself. Idempotent and
+  /// cheap — safe to call on every store or settings notification.
+  AppLifecycleState _lifecycleState = AppLifecycleState.resumed;
+
+  void _syncRealtimeKeepalive() {
+    final backgrounded =
+        _lifecycleState == AppLifecycleState.paused ||
+        _lifecycleState == AppLifecycleState.hidden ||
+        _lifecycleState == AppLifecycleState.detached;
+    RealtimeKeepalive.instance.sync(
+      widget.store.ready && widget.settings.realtimeKeepalive && backgrounded,
+    );
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _lifecycleState = state;
+    _syncRealtimeKeepalive();
     _push.appInForeground = state == AppLifecycleState.resumed;
     // Backgrounded apps get killed first under memory pressure — release
     // the byte caches proactively; they warm back up on resume.
@@ -119,6 +142,7 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
   }
 
   void _handleClientLifecycleChange() {
+    _syncRealtimeKeepalive();
     _switchToNotificationAccountIfNeeded();
     final generation = widget.store.clientGeneration;
     if (generation == _lastClientGeneration) return;
@@ -188,6 +212,7 @@ class _DawnChatAppState extends State<DawnChatApp> with WidgetsBindingObserver {
   }
 
   void _syncLanguage() {
+    _syncRealtimeKeepalive();
     if (widget.settings.lang != I18n.code) I18n.load(widget.settings.lang);
   }
 

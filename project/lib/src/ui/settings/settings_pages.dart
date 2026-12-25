@@ -1972,6 +1972,18 @@ class NotificationsPage extends StatelessWidget {
               action: _Check(s.pushNotifications == 'allowed'),
               onTap: () => push.togglePush(context),
             ),
+            if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android)
+              CategoryButton(
+                icon: const Icon(Icons.bolt_outlined),
+                title: Text(tr('Keep connection active')),
+                description: Text(
+                  tr(
+                    'Messages arrive instantly, even with the app in the background. Shows a silent ongoing notification.',
+                  ),
+                ),
+                action: _Check(s.realtimeKeepalive),
+                onTap: () => s.realtimeKeepalive = !s.realtimeKeepalive,
+              ),
           ],
         ),
         if (s.desktopNotifications != 'unsupported' ||

@@ -207,6 +207,26 @@ pages. Admin panel access on phones is the rail's admin entry, now persistent
 on every browsing screen exactly like desktop. Regression coverage is in
 `project/test/mobile_nav_shell_test.dart`.
 
+Realtime resilience batch (fcc0d3b, fee9395 + keepalive): the gateway
+transport verifies ping/pong liveness — one full ping interval with zero
+inbound frames proves the TCP connection dead and forces an immediate
+reconnect, closing the half-open-socket hole where OS sleep blackholed
+events while the app appeared connected; resuming after 30s+ in the
+background forces the same reconnect instead of waiting for the watchdog;
+and a re-Ready now backfills every live channel forward from its newest
+known message id through the `after` cursor (multi-page gaps, merge-by-id,
+detached/jumped windows skipped) so events missed during any disconnect
+heal instead of staying invisible until restart. Unread badges everywhere
+(server rail entries, folder pills, desktop app badge) apply catch-up
+triage semantics: DM/Group unreads always count, server channels only when
+pinged. On Android a dedicated foreground service (`RealtimeService`,
+dataSync type) keeps the process — and with it the websocket — alive in
+the background, controlled by the "Keep connection active" toggle in
+notification settings (default on, silent ongoing notification; failures
+are silent no-ops since the reconnect+backfill path stays correct without
+it). Regression coverage is in `project/test/reconnect_backfill_test.dart`
+and `project/test/badge_triage_test.dart`.
+
 ## Rules for agents
 
 - Update this file when a gap lands: move it to present with the commit ref.

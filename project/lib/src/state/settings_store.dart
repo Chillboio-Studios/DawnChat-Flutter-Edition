@@ -728,6 +728,14 @@ class SettingsStore extends ChangeNotifier {
   String get pushNotifications =>
       _get('settings.notifications:push', 'default');
   set pushNotifications(String v) => _set('settings.notifications:push', v);
+
+  /// Whether the Android foreground service keeps the realtime connection
+  /// alive in the background. Default on: realtime delivery is the point of
+  /// a chat app, and the cost is only the silent persistent notification.
+  bool get realtimeKeepalive =>
+      _get('settings.notifications:realtime_keepalive', true);
+  set realtimeKeepalive(bool v) =>
+      _set('settings.notifications:realtime_keepalive', v);
   String get unicodeEmoji =>
       _get('settings.appearance:unicode_emoji', 'fluent-3d');
   set unicodeEmoji(String v) => _set('settings.appearance:unicode_emoji', v);

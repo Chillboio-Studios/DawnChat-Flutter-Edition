@@ -39,6 +39,23 @@ class MainActivity : FlutterActivity() {
 
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
+            "dawnchat/realtime_service",
+        ).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "start" -> {
+                    RealtimeService.start(this)
+                    result.success(null)
+                }
+                "stop" -> {
+                    RealtimeService.stop(this)
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
             "dawnchat/clipboard",
         ).setMethodCallHandler { call, result ->
             ClipboardReader.handle(this, call, result)
