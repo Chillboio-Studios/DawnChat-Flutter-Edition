@@ -337,11 +337,13 @@ class _ServerRailState extends State<ServerRail> {
       final s = store.servers[serverId]!;
       final chs = store.channelsOfServer(serverId);
       final muted = store.isServerMuted(serverId);
-      final unread = chs.any((c) => store.isUnread(c['_id'] as String));
       final mentions = chs.fold<int>(
         0,
         (a, c) => a + store.mentionCount(c['_id'] as String),
       );
+      // Badges follow catch-up triage: server channels only light the rail
+      // when they pinged — plain chatter no longer raises any indicator.
+      final badgeAlert = mentions > 0;
       final voice = context.watch<VoiceManager>();
       final voiceConnected = chs.any((c) => voice.channelId == c['_id']);
       var voiceStatus = serverVoiceStatus(chs, store.voiceStates);
@@ -365,7 +367,7 @@ class _ServerRailState extends State<ServerRail> {
         key: _key(serverId),
         child: entry(
           selected: target.serverId == serverId,
-          alert: unread,
+          alert: badgeAlert,
           tooltipRich: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -517,7 +519,9 @@ class _ServerRailState extends State<ServerRail> {
         child: entry(
           tooltip: name,
           selected: collapsed && holdsSelected,
-          alert: collapsed && unread,
+          // Badges follow catch-up triage: only pings light the folder,
+          // plain unread chatter in member servers no longer does.
+          alert: collapsed && mentions > 0,
           onTap: () {
             store.ordering.toggleFolder(f.id);
             store.refresh();

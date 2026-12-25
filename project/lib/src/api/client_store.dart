@@ -1820,10 +1820,12 @@ class ClientStore extends ChangeNotifier {
       ? (unreads[channel]?['mentions'] as List?)?.length ?? 0
       : 0;
 
-  /// Channels currently contributing an unread indicator. The sync API does
-  /// not expose per-channel unread message counts, so desktop badges use this
-  /// channel count as the non-mention unread count.
-  int get unreadChannelCount => channels.keys.where(isUnread).length;
+  /// Channels currently contributing an unread badge under catch-up triage
+  /// semantics: direct conversations always count, server channels only when
+  /// they pinged. Plain server chatter must never light badges — the sync API
+  /// does not expose per-channel unread message counts, so desktop badges use
+  /// this channel count as the non-mention unread count.
+  int get unreadChannelCount => channels.values.where(isCatchUpTriage).length;
 
   /// Total mention badges across every unmuted channel.
   int get unreadMentionCount => channels.keys.fold<int>(
