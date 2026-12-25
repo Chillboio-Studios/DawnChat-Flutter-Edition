@@ -136,7 +136,8 @@ class _InterfaceShellState extends State<InterfaceShell> {
         animation: updater,
         builder: (c, _) {
           final status = updater.status;
-          final busy = status == UpdateStatus.downloading ||
+          final busy =
+              status == UpdateStatus.downloading ||
               status == UpdateStatus.applying;
           final ready = status == UpdateStatus.readyToApply;
           final pct = (updater.downloadProgress * 100).toStringAsFixed(0);
@@ -215,9 +216,7 @@ class _InterfaceShellState extends State<InterfaceShell> {
                           await updater.applyAndRestart();
                         }
                       },
-                child: Text(
-                  ready ? tr('Restart & install') : tr('Update now'),
-                ),
+                child: Text(ready ? tr('Restart & install') : tr('Update now')),
               ),
             ],
           );
@@ -418,6 +417,34 @@ class _InterfaceShellState extends State<InterfaceShell> {
     });
   }
 
+  /// Logical parent for system-back "up" navigation. In-app navigation uses
+  /// `go` everywhere, so without this the Android back button either exits
+  /// the app or jumps somewhere meaningless instead of walking up the
+  /// hierarchy the way every mobile user expects. Returns null at the top
+  /// level, where the system default (background the app) is correct.
+  static String? _upTargetFor(String path) {
+    String stripMessage(String p) {
+      // /server/x/channel/y/<message> and /channel/y/<message> lose the
+      // deep-linked message segment first, then walk up normally.
+      final m = RegExp(r'^(.*)/channel/([^/]+)/[^/]+$').firstMatch(p);
+      return m != null ? '${m.group(1)}/channel/${m.group(2)}' : p;
+    }
+
+    final p = stripMessage(path);
+    final serverChannel = RegExp(r'^/server/([^/]+)/channel/[^/]+$')
+        .firstMatch(p);
+    if (serverChannel != null) return '/server/${serverChannel.group(1)}';
+    if (RegExp(r'^/channel/[^/]+$').hasMatch(p)) return '/conversations';
+    if (RegExp(r'^/server/[^/]+$').hasMatch(p)) return '/communities';
+    if (p.startsWith('/friends') ||
+        p.startsWith('/drafts') ||
+        p.startsWith('/catchup')) {
+      return '/conversations';
+    }
+    if (p.startsWith('/discover') || p.startsWith('/admin')) return '/app';
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = context.watch<ClientStore>();
@@ -463,112 +490,128 @@ class _InterfaceShellState extends State<InterfaceShell> {
       final isPhone = sc == ScreenClass.phone;
       final path = relPath(widget.location);
       final showTabs = isPhone && _showPhoneTabs(path, target);
-      return Scaffold(
-        key: _scaffold,
-        backgroundColor: cs.surfaceContainerHigh,
-        drawer: Drawer(
-          // Android's modal drawer sheet caps out at 360dp. Phones need the
-          // extra width fraction so the rail plus channel list remain usable
-          // on narrow screens; tablets use the standard drawer width.
-          width: isPhone ? size.width * 0.92 : 360,
+      final up = _upTargetFor(path);
+      return PopScope(
+        canPop: up == null,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) return;
+          // An open drawer consumes the back press first — closing it is
+          // the universal expectation, not navigating behind it.
+          if (_scaffold.currentState?.isDrawerOpen ?? false) {
+            _scaffold.currentState?.closeDrawer();
+            return;
+          }
+          if (up != null) context.goPath(up);
+        },
+        child: Scaffold(
+          key: _scaffold,
           backgroundColor: cs.surfaceContainerHigh,
-          child: SafeArea(
-            child: Row(
-              children: [
-                rail,
-                Expanded(
-                  child: Column(
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(
-                          Gap.md,
-                          Gap.md,
-                          Gap.md,
-                          0,
-                        ),
-                        child: Material(
-                          color: cs.surfaceContainerHighest,
-                          borderRadius: br(Radii.xxl),
-                          child: InkWell(
+          drawer: Drawer(
+            // Android's modal drawer sheet caps out at 360dp. Phones need the
+            // extra width fraction so the rail plus channel list remain usable
+            // on narrow screens; tablets use the standard drawer width.
+            width: isPhone ? size.width * 0.92 : 360,
+            backgroundColor: cs.surfaceContainerHigh,
+            child: SafeArea(
+              child: Row(
+                children: [
+                  rail,
+                  Expanded(
+                    child: Column(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            Gap.md,
+                            Gap.md,
+                            Gap.md,
+                            0,
+                          ),
+                          child: Material(
+                            color: cs.surfaceContainerHighest,
                             borderRadius: br(Radii.xxl),
-                            onTap: () {
-                              _scaffold.currentState?.closeDrawer();
-                              _openQuickSwitcher();
-                            },
-                            child: SizedBox(
-                              height: 44,
-                              child: Row(
-                                children: [
-                                  const SizedBox(width: Gap.l),
-                                  Icon(
-                                    Icons.search,
-                                    size: 20,
-                                    color: cs.onSurfaceVariant,
-                                  ),
-                                  const SizedBox(width: Gap.l),
-                                  Expanded(
-                                    child: Text(
-                                      tr('Where would you like to go?'),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: cs.onSurfaceVariant,
+                            child: InkWell(
+                              borderRadius: br(Radii.xxl),
+                              onTap: () {
+                                _scaffold.currentState?.closeDrawer();
+                                _openQuickSwitcher();
+                              },
+                              child: SizedBox(
+                                height: 44,
+                                child: Row(
+                                  children: [
+                                    const SizedBox(width: Gap.l),
+                                    Icon(
+                                      Icons.search,
+                                      size: 20,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                    const SizedBox(width: Gap.l),
+                                    Expanded(
+                                      child: Text(
+                                        tr('Where would you like to go?'),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: cs.onSurfaceVariant,
+                                        ),
                                       ),
                                     ),
-                                  ),
-                                  const SizedBox(width: Gap.l),
-                                ],
+                                    const SizedBox(width: Gap.l),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
                         ),
-                      ),
-                      Expanded(child: sidebar),
-                    ],
+                        Expanded(child: sidebar),
+                      ],
+                    ),
                   ),
+                ],
+              ),
+            ),
+          ),
+          drawerEnableOpenDragGesture: true,
+          bottomNavigationBar: showTabs
+              ? NavigationBar(
+                  selectedIndex: _phoneTabIndex(path, target),
+                  onDestinationSelected: _openPhoneTab,
+                  destinations: [
+                    NavigationDestination(
+                      icon: const Icon(Icons.groups_outlined),
+                      selectedIcon: const Icon(Icons.groups),
+                      label: tr('Communities'),
+                    ),
+                    NavigationDestination(
+                      icon: const Icon(Icons.chat_bubble_outline),
+                      selectedIcon: const Icon(Icons.chat_bubble),
+                      label: tr('Conversations'),
+                    ),
+                    NavigationDestination(
+                      icon: const Icon(Icons.home_outlined),
+                      selectedIcon: const Icon(Icons.home),
+                      label: tr('Overview'),
+                    ),
+                  ],
+                )
+              : null,
+          floatingActionButton: isPhone && target.channelId == null
+              ? FloatingActionButton.small(
+                  heroTag: 'quick-switcher',
+                  tooltip: tr('Quick switch'),
+                  onPressed: _openQuickSwitcher,
+                  child: const Icon(Icons.search),
+                )
+              : null,
+          body: SafeArea(
+            child: Column(
+              children: [
+                const ImpersonationBanner(),
+                Expanded(
+                  child: _DrawerContent(scaffold: _scaffold, child: content),
                 ),
               ],
             ),
-          ),
-        ),
-        drawerEnableOpenDragGesture: true,
-        bottomNavigationBar: showTabs
-            ? NavigationBar(
-                selectedIndex: _phoneTabIndex(path, target),
-                onDestinationSelected: _openPhoneTab,
-                destinations: [
-                  NavigationDestination(
-                    icon: const Icon(Icons.groups_outlined),
-                    selectedIcon: const Icon(Icons.groups),
-                    label: tr('Communities'),
-                  ),
-                  NavigationDestination(
-                    icon: const Icon(Icons.chat_bubble_outline),
-                    selectedIcon: const Icon(Icons.chat_bubble),
-                    label: tr('Conversations'),
-                  ),
-                  NavigationDestination(
-                    icon: const Icon(Icons.home_outlined),
-                    selectedIcon: const Icon(Icons.home),
-                    label: tr('Overview'),
-                  ),
-                ],
-              )
-            : null,
-        floatingActionButton: isPhone && target.channelId == null
-            ? FloatingActionButton.small(
-                heroTag: 'quick-switcher',
-                tooltip: tr('Quick switch'),
-                onPressed: _openQuickSwitcher,
-                child: const Icon(Icons.search),
-              )
-            : null,
-        body: SafeArea(
-          child: Column(
-            children: [
-              const ImpersonationBanner(),
-              Expanded(child: _DrawerContent(scaffold: _scaffold, child: content)),
-            ],
           ),
         ),
       );
@@ -714,10 +757,7 @@ class _ConnectingState extends State<_Connecting> {
               style: TextStyle(color: cs.onSurfaceVariant, height: 1.4),
             ),
             const SizedBox(height: 20),
-            FilledButton(
-              onPressed: _retry,
-              child: Text(tr('Try again')),
-            ),
+            FilledButton(onPressed: _retry, child: Text(tr('Try again'))),
             TextButton(
               onPressed: () => context.read<ClientStore>().logout(),
               child: Text(tr('Sign out')),

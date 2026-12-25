@@ -104,6 +104,12 @@ List<SettingsCategory> userSettingsList(BuildContext context) {
         id: 'keybinds',
         icon: Icons.keyboard_outlined,
         title: tr('Keybinds'),
+        // Keybinds capture physical keyboard chords, which touch-only
+        // devices do not have; upstream issue #37.
+        hidden:
+            !kIsWeb &&
+            (defaultTargetPlatform == TargetPlatform.android ||
+                defaultTargetPlatform == TargetPlatform.iOS),
       ),
       SettingsEntry(
         id: 'appearance',
@@ -244,18 +250,29 @@ class _SettingsPageState extends State<SettingsPage> {
             list: list,
           );
 
-    return Scaffold(
-      backgroundColor: cs.surfaceContainerHigh,
-      body: SafeArea(
-        child: phone
-            ? (_phoneDetail && current != null ? content : sidebar)
-            : Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  SizedBox(width: settingsSidebarWidth(size), child: sidebar),
-                  Expanded(child: content),
-                ],
-              ),
+    return PopScope(
+      // On phones the detail view is internal state, not a route — the
+      // system back button must return to the settings list rather than
+      // popping the whole settings page from under the user.
+      canPop: !(phone && _phoneDetail),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _phoneDetail) {
+          setState(() => _phoneDetail = false);
+        }
+      },
+      child: Scaffold(
+        backgroundColor: cs.surfaceContainerHigh,
+        body: SafeArea(
+          child: phone
+              ? (_phoneDetail && current != null ? content : sidebar)
+              : Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(width: settingsSidebarWidth(size), child: sidebar),
+                    Expanded(child: content),
+                  ],
+                ),
+        ),
       ),
     );
   }

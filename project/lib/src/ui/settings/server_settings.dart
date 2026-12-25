@@ -203,7 +203,9 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
                     'discover' => DiscoverableStatus(
                       id: widget.serverId,
                       kind: 'server',
-                      listed: store.servers[widget.serverId]?['discoverable'] == true,
+                      listed:
+                          store.servers[widget.serverId]?['discoverable'] ==
+                          true,
                     ),
                     'channels' => _ChannelOrder(serverId: widget.serverId),
                     'emojis' => _Emojis(serverId: widget.serverId),
@@ -226,10 +228,15 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
       appBar: phone
           ? AppBar(
               title: Text(
+                // Entries are permission-filtered, so the current page is not
+                // guaranteed to be among them — firstWhere threw in
+                // production (GlitchTip #P).
                 entries
-                    .expand((c) => c.$2)
-                    .firstWhere((e) => e.$1 == _page.split('/').first)
-                    .$2,
+                        .expand((c) => c.$2)
+                        .where((e) => e.$1 == _page.split('/').first)
+                        .map((e) => e.$2)
+                        .firstOrNull ??
+                    '',
               ),
               leading: IconButton(
                 icon: const Icon(Icons.close),
@@ -267,11 +274,7 @@ class _ServerSettingsPageState extends State<ServerSettingsPage> {
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (!phone)
-              SizedBox(
-                width: settingsSidebarWidth(size),
-                child: nav,
-              ),
+            if (!phone) SizedBox(width: settingsSidebarWidth(size), child: nav),
             Expanded(child: body),
           ],
         ),
@@ -679,8 +682,7 @@ class _EmojisState extends State<_Emojis> {
                       onPressed: () => showEmojiPreview(
                         context,
                         name: '${e['name']}',
-                        url:
-                            '${store.api.config?.filesUrl}/emojis/${e['_id']}',
+                        url: '${store.api.config?.filesUrl}/emojis/${e['_id']}',
                       ),
                     ),
                     IconButton(

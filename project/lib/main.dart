@@ -22,7 +22,22 @@ Future<void> main(List<String> args) async {
       (options) => options
         ..dsn = _sentryDsn
         ..tracesSampleRate = 0.01
-        ..enableAutoSessionTracking = false,
+        ..enableAutoSessionTracking = false
+        ..beforeSend = (event, hint) {
+          // media_kit 1.2.6 (latest, unfixed upstream) races its own
+          // teardown: the video controller's widListener can seek while the
+          // player is mid-dispose, throwing this assertion from library
+          // internals. The widget is being destroyed either way, so there
+          // is no user impact and nothing actionable — pure noise
+          // (GlitchTip #8, 24x on Quest/Android).
+          for (final exc in event.exceptions ?? const <SentryException>[]) {
+            if (exc.type == 'AssertionError' &&
+                (exc.value ?? '').contains('has been disposed')) {
+              return null;
+            }
+          }
+          return event;
+        },
       appRunner: () => _run(args),
     );
     return;

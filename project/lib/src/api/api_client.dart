@@ -37,7 +37,10 @@ class InstanceConfig {
       (raw['instance'] as Map?)?.cast<String, dynamic>() ?? {};
   Map<String, dynamic> get services =>
       (raw['services'] as Map?)?.cast<String, dynamic>() ?? {};
-  String get ws => instance['ws'] as String;
+  // Missing/legacy server configs crashed the connect path with a cast
+  // error (GlitchTip #I); an empty URL fails through the normal connection
+  // error path instead, which the UI already surfaces.
+  String get ws => (instance['ws'] as String?) ?? '';
   String get app => (instance['app'] as String?) ?? '';
   String get vapid =>
       ((raw['push'] as Map?)?['vapid_public_key'] as String?) ?? '';

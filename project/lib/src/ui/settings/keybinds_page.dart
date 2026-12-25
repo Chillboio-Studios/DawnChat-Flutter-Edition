@@ -49,8 +49,11 @@ class KeybindsPage extends StatelessWidget {
       AppKeybindAction.voiceToggleDeafen,
     ];
 
-    return ListView(
-      padding: const EdgeInsets.only(bottom: 32),
+    // The settings scaffold already scrolls; returning a ListView here
+    // crashes layout with an unbounded-height viewport and the page renders
+    // empty everywhere (upstream issue #37).
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         SectionTitle(tr('Voice')),
         CategoryGroup(

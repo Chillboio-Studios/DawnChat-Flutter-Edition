@@ -590,8 +590,9 @@ class ClientStore extends ChangeNotifier {
       // again — revoking first would have killed the session underfoot.
       if (targetToken != null && targetToken.isNotEmpty) {
         try {
-          await (ApiClient(_baseUrlForHost(host))..token = targetToken)
-              .post('/auth/session/logout');
+          await (ApiClient(
+            _baseUrlForHost(host),
+          )..token = targetToken).post('/auth/session/logout');
         } catch (_) {}
       }
       await settings.removeSession(host, imp.targetUserId);
@@ -1511,7 +1512,13 @@ class ClientStore extends ChangeNotifier {
     final mentioned = messageMentionsUser(msg);
     u['unread'] = true;
     if (mentioned) {
-      final mentions = u['mentions'] as List;
+      // Server-rehydrated entries can carry a null/absent mentions array —
+      // the cast crashed in production (GlitchTip #3).
+      var mentions = u['mentions'];
+      if (mentions is! List) {
+        mentions = <dynamic>[];
+        u['mentions'] = mentions;
+      }
       if (!mentions.contains(mid)) mentions.add(mid);
     }
   }
@@ -1760,8 +1767,7 @@ class ClientStore extends ChangeNotifier {
   /// Channels currently contributing an unread indicator. The sync API does
   /// not expose per-channel unread message counts, so desktop badges use this
   /// channel count as the non-mention unread count.
-  int get unreadChannelCount =>
-      channels.keys.where(isUnread).length;
+  int get unreadChannelCount => channels.keys.where(isUnread).length;
 
   /// Total mention badges across every unmuted channel.
   int get unreadMentionCount => channels.keys.fold<int>(
